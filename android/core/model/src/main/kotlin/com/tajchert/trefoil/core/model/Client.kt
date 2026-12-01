@@ -349,6 +349,26 @@ data class ClientState(
      * sends none. Never cached: cleared on disconnect and whenever the config stream is not live.
      */
     val hostPressure: HostPressure? = null,
+    /** Server-paged older history of the selected thread; see [ThreadHistoryState] and [TrefoilClient.loadEarlierHistory]. */
+    val threadHistory: ThreadHistoryState = ThreadHistoryState(),
+)
+
+/** State of the selected thread's server history paging (`GET /api/orchestration/threads/{id}/history`). */
+enum class HistoryLoadState { Idle, Loading, Error }
+
+/**
+ * Older-history paging for [threadId]. [hasMore] says the server holds rows older than the loaded ones. [message] is
+ * user-facing text for [HistoryLoadState.Error], never server detail. [supported] is false on servers without the
+ * history routes, where the control stays hidden. [cursorKey] changes each time the cursor advances, so a UI can
+ * trigger at most one automatic load per cursor.
+ */
+data class ThreadHistoryState(
+    val threadId: String? = null,
+    val hasMore: Boolean = false,
+    val load: HistoryLoadState = HistoryLoadState.Idle,
+    val message: String? = null,
+    val supported: Boolean = true,
+    val cursorKey: Int = 0,
 )
 
 private val ACTIVE_RUN_STATUSES = setOf("preparing", "starting", "running", "waiting")
@@ -430,6 +450,12 @@ interface TrefoilClient {
     suspend fun stopPortForward(remotePort: Int) {}
     /** Read a body withheld from the synchronized projection, without dispatching a mutation. */
     suspend fun loadActivity(itemId: String) { error("Activity details are unavailable") }
+    /**
+     * Loads the next older page(s) of the selected thread's history from the server and merges them into the
+     * conversation, until a turn start arrives. A read: allowed while connected (even stale), refused while
+     * disconnected, never queued or replayed. Progress and errors also show in [ClientState.threadHistory].
+     */
+    suspend fun loadEarlierHistory(): Result<Unit> = Result.failure(UnsupportedOperationException())
     /** Streams a signed asset into caller-owned storage; failures may leave partial bytes. */
     suspend fun downloadFile(reference: RemoteFileReference, output: java.io.OutputStream, environmentId: String, threadId: String, onProgress: (FileDownloadProgress) -> Unit = {}): DownloadedFile { error("File downloads are unavailable") }
     suspend fun sendMessage(text: String)
