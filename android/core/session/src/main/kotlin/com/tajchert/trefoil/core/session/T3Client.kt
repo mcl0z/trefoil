@@ -1985,6 +1985,21 @@ class T3Client(
         catch (error: Exception) { if (error is CancellationException) throw error }
     }
     /**
+     * Deletes the side chat [target] (`thread.delete`, no `onlyIfUnused`: the user chose it knowing it may hold messages). Sent once
+     * through [mutation] and never replayed: an uncertain outcome fails the session and the shell shows whether the row is gone.
+     * Refused locally for anything that is not a live side chat of the connected machine, or while the shell is not writable.
+     */
+    suspend fun deleteSideChat(target: ThreadTarget): Unit = mutating {
+        val (epoch, payload) = synchronized(lifecycleLock) {
+            requireThreadWrite()
+            check(state.value.environment?.id == target.environmentId) { "Machine changed; reopen the action" }
+            val row = state.value.threads.firstOrNull { it.id == target.threadId && it.deletedAt == null } ?: error("Thread is unavailable")
+            check(row.sideThreadKind() == SideThreadKind.SideChat) { "Only a side chat can be deleted here" }
+            generation to threadCommand("thread.delete", target.threadId)
+        }
+        mutation(epoch, "delete side chat") { requireReceipt(rpc("orchestration.dispatchCommand", payload, epoch, guard = ::threadWritable)) }
+    }
+    /**
      * T3 `dispatchThreadMessage`: while the thread works, [FollowUpMode.Queue] is `queue_after_active` and
      * [FollowUpMode.Steer] is `start_immediately` with `deliveryIntent: "steer"`, refused locally unless
      * [ClientState.canSteer]. An idle thread starts immediately either way.

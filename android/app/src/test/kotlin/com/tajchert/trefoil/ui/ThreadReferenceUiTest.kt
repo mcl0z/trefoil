@@ -4,7 +4,15 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.filterToOne
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasSetTextAction
@@ -23,6 +31,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -183,6 +192,41 @@ class ThreadReferenceUiTest {
     @Test fun theSideChatRowShowsAWaitingChatsDotInItsDescription() {
         compose.setContent { MaterialTheme { Conversation(state(sideChat("s1", "Plan", request = "approval")), {}, {}, { _, _, _ -> }, onOpenThread = {}) } }
         compose.onNodeWithContentDescription("Side chat: Plan, Needs approval").assertIsDisplayed()
+    }
+
+    @Test fun longPressingASideChatDeletesItOnlyAfterConfirmation() {
+        val deleted = mutableListOf<ThreadTarget>()
+        val opened = mutableListOf<String>()
+        val writable = state(sideChat("s1", "Plan")).copy(canWriteThreads = true)
+        compose.setContent { MaterialTheme { Conversation(writable, {}, {}, { _, _, _ -> }, onOpenThread = { opened += it }, sideChat = SideChatUi(delete = { deleted += it })) } }
+        compose.onNodeWithContentDescription("Side chat: Plan").performTouchInput { longClick() }
+        compose.onNodeWithText("Delete side chat").performClick()
+        compose.onNodeWithText("Delete this side chat?").assertIsDisplayed()
+        compose.runOnIdle { assertTrue(deleted.isEmpty()) }
+        compose.onNodeWithText("Cancel").performClick()
+        compose.runOnIdle { assertTrue(deleted.isEmpty()); assertTrue(opened.isEmpty()) }
+        compose.onNodeWithContentDescription("Side chat: Plan").performTouchInput { longClick() }
+        compose.onNodeWithText("Delete side chat").performClick()
+        compose.onAllNodesWithText("Delete side chat").filterToOne(hasAnyAncestor(isDialog())).performClick()
+        compose.runOnIdle { assertEquals(listOf(ThreadTarget("env", "s1")), deleted) }
+    }
+
+    @Test fun aSideChatCanBeDeletedFromTheAccessibilityActions() {
+        val deleted = mutableListOf<ThreadTarget>()
+        val writable = state(sideChat("s1", "Plan")).copy(canWriteThreads = true)
+        compose.setContent { MaterialTheme { Conversation(writable, {}, {}, { _, _, _ -> }, onOpenThread = {}, sideChat = SideChatUi(delete = { deleted += it })) } }
+        val custom = compose.onNodeWithContentDescription("Side chat: Plan").fetchSemanticsNode().config[SemanticsActions.CustomActions]
+        assertEquals(listOf("Delete side chat"), custom.map { it.label })
+        compose.runOnUiThread { custom.single().action() }
+        compose.onNodeWithText("Delete this side chat?").assertIsDisplayed()
+        compose.runOnIdle { assertTrue(deleted.isEmpty()) }
+    }
+
+    @Test fun aSideChatCannotBeDeletedWhileTheThreadIsNotWritable() {
+        val offline = state(sideChat("s1", "Plan")).copy(canWriteThreads = true, connection = ConnectionStatus.Disconnected)
+        compose.setContent { MaterialTheme { Conversation(offline, {}, {}, { _, _, _ -> }, onOpenThread = {}, sideChat = SideChatUi(delete = { fail() })) } }
+        compose.onNodeWithContentDescription("Side chat: Plan").performTouchInput { longClick() }
+        compose.onAllNodesWithText("Delete side chat").assertCountEquals(0)
     }
 
     @Test fun theSideChatRowIsHiddenWithoutSideChatsOrWithoutAWayToOpenThem() {

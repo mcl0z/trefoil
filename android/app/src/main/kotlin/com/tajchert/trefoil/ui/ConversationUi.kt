@@ -259,6 +259,10 @@ internal fun Conversation(
     var sideSubmitted by rememberSaveable(environmentId, composerKey) { mutableStateOf(false) }
     var sideRevision by rememberSaveable(environmentId, composerKey) { mutableStateOf(0) }
     val openSideChat by rememberUpdatedState(onOpenThread)
+    // Long-press a chip to delete it; offered only while the shell can write (the same gate as the thread actions).
+    val deleteSideChat: ((ThreadSummary) -> Unit)? = state.environment?.id?.takeIf {
+        !readOnly && state.canWriteThreads && state.connection == ConnectionStatus.Connected && !state.busy
+    }?.let { environmentId -> { chat -> sideChat.delete(ThreadTarget(environmentId, chat.id)) } }
     fun startSideChat(question: String) {
         if (sideChat.inFlight || readOnly || draft != null) return
         sideNotice = null
@@ -512,7 +516,7 @@ internal fun Conversation(
                     if (readOnlyNotice != null) { ReadOnlyInspectorBar(readOnlyNotice); return@Column }
                     QuickReplies(state.requests, canSend, respond)
                     val providerSubagent = thread != null && thread.isProviderNativeSubagentThread()
-                    if (!providerSubagent && onOpenThread != null && sideChats.isNotEmpty()) ReadingDock(phoneHorizontal = 12.dp, top = 4.dp) { SideChatsRow(sideChats, onOpenThread) }
+                    if (!providerSubagent && onOpenThread != null && sideChats.isNotEmpty()) ReadingDock(phoneHorizontal = 12.dp, top = 4.dp) { SideChatsRow(sideChats, onOpenThread, onDelete = deleteSideChat) }
                     if (providerSubagent) ReadOnlySubagentBar(thread!!, clock, onOpenParent)
                     else ConversationComposer(state, draft, text, ::editText, submitted != null, stopPending, onSetRuntimeMode, onSetModel, onSetModelOption, onSetModelFavorite,
                         stop = interrupt, onSend = { mode -> submit(text, mode) }, canWriteNow = rawState.canWrite, queueBusy = stopKey(state.environment?.id, state.selectedThreadId) in queueOperationKeys, onCancelQueued = onCancelQueued, onSteerQueued = onSteerQueued, onResumeQueue = onResumeQueue, promptSuggestions = promptSuggestions,

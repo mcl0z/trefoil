@@ -1,6 +1,20 @@
 package com.tajchert.trefoil.ui
 
 import androidx.compose.foundation.BorderStroke
+import com.tajchert.trefoil.core.model.ThreadTarget
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.key
+import androidx.compose.runtime.getValue
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -138,6 +152,8 @@ class SideChatUi(
     val result: SideChatResult? = null,
     val start: (String) -> Unit = {},
     val consume: () -> Unit = {},
+    /** Deletes a side chat of the open thread (`thread.delete`, sent once); the row disappears from the shell once the server confirms. */
+    val delete: (ThreadTarget) -> Unit = {},
 )
 
 /** "Add to chat": [reference] goes into the composer of [parentThreadId] in [environmentId] once, then [Conversation] reports it done. */
@@ -187,18 +203,18 @@ internal fun sideChatMark(thread: ThreadSummary): SideChatMark = when (threadInd
 
 /** The side chats of the open thread, newest first: one chip each, with an approval or input dot while it waits for the user. */
 @Composable
-internal fun SideChatsRow(chats: List<ThreadSummary>, onOpen: (String) -> Unit, modifier: Modifier = Modifier) {
+internal fun SideChatsRow(chats: List<ThreadSummary>, onOpen: (String) -> Unit, modifier: Modifier = Modifier, onDelete: ((ThreadSummary) -> Unit)? = null) {
     val description = stringResource(R.string.side_chats_row_description)
     Row(
         modifier.fillMaxWidth().testTag("side-chats-row").horizontalScroll(rememberScrollState()).semantics { contentDescription = description },
         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
-        chats.forEach { chat -> SideChatChip(chat) { onOpen(chat.id) } }
+        chats.forEach { chat -> key(chat.id) { SideChatChip(chat, onDelete?.let { delete -> { delete(chat) } }) { onOpen(chat.id) } } }
     }
 }
 
 @Composable
-private fun SideChatChip(chat: ThreadSummary, onClick: () -> Unit) {
+private fun SideChatChip(chat: ThreadSummary, onDelete: (() -> Unit)?, onClick: () -> Unit) {
     val c = Tf.colors
     val mark = sideChatMark(chat)
     val title = chat.title.ifBlank { stringResource(R.string.side_chat_untitled) }
@@ -211,10 +227,21 @@ private fun SideChatChip(chat: ThreadSummary, onClick: () -> Unit) {
     }
     val description = if (status == null) stringResource(R.string.side_chat_chip_description, title) else stringResource(R.string.side_chat_chip_description_status, title, status)
     val shape = RoundedCornerShape(16.dp)
+    var menu by remember { mutableStateOf(false) }
+    var confirm by remember { mutableStateOf(false) }
+    val actionsLabel = stringResource(R.string.side_chat_actions, title)
+    val deleteLabel = stringResource(R.string.side_chat_delete)
+    Box {
     Row(
         Modifier.heightIn(min = 40.dp).clip(shape).background(c.s2).border(BorderStroke(1.dp, c.line), shape)
-            .focusRing(shape).handPointer().clickable(role = Role.Button, onClickLabel = stringResource(R.string.side_chat_open), onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 6.dp).semantics(mergeDescendants = true) { contentDescription = description },
+            .focusRing(shape).handPointer()
+            .combinedClickable(role = Role.Button, onClickLabel = stringResource(R.string.side_chat_open), onClick = onClick,
+                onLongClick = onDelete?.let { { menu = true } }, onLongClickLabel = onDelete?.let { actionsLabel })
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .semantics(mergeDescendants = true) {
+                contentDescription = description
+                if (onDelete != null) customActions = listOf(CustomAccessibilityAction(deleteLabel) { menu = false; confirm = true; true })
+            },
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Icon(TfIcons.Agents, null, Modifier.size(14.dp), tint = c.muted)
@@ -227,6 +254,15 @@ private fun SideChatChip(chat: ThreadSummary, onClick: () -> Unit) {
             SideChatMark.None -> {}
         }
     }
+    if (onDelete != null) DropdownMenu(menu, { menu = false }) {
+        DropdownMenuItem(text = { Text(deleteLabel, color = c.red) }, leadingIcon = { Icon(TfIcons.Trash, null, Modifier.size(18.dp), tint = c.red) },
+            onClick = { menu = false; confirm = true })
+    }
+    }
+    if (confirm && onDelete != null) AlertDialog(onDismissRequest = { confirm = false }, title = { Text(stringResource(R.string.side_chat_delete_title)) },
+        text = { Text(stringResource(R.string.side_chat_delete_body, title)) },
+        confirmButton = { TextButton(onClick = { confirm = false; onDelete() }) { Text(deleteLabel, color = c.red) } },
+        dismissButton = { TextButton(onClick = { confirm = false }) { Text(stringResource(R.string.side_chat_delete_cancel)) } })
 }
 
 /* ---------- Reference chips in the composer ---------- */

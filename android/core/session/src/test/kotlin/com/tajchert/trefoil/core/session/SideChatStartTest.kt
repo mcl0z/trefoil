@@ -132,6 +132,28 @@ class SideChatStartTest {
         }
     }
 
+    @Test fun deletesASideChatWithOneCommand() = runBlocking<Unit> {
+        Fixture().use { f ->
+            f.connect()
+            f.client.deleteSideChat(ThreadTarget("env", "side"))
+            val delete = f.commands("thread.delete").single()
+            assertEquals(setOf("type", "commandId", "threadId"), delete.keys)
+            assertEquals("side", delete.string("threadId"))
+            assertTrue(delete.string("commandId").isNotBlank())
+        }
+    }
+
+    @Test fun deleteRefusesWhatIsNotALiveSideChatOfThisMachine() = runBlocking<Unit> {
+        Fixture().use { f ->
+            f.connect()
+            assertTrue(failure { f.client.deleteSideChat(ThreadTarget("env", "parent")) }.message.orEmpty().contains("side chat"))
+            assertTrue(failure { f.client.deleteSideChat(ThreadTarget("env", "sub")) }.message.orEmpty().contains("side chat"))
+            assertTrue(failure { f.client.deleteSideChat(ThreadTarget("env", "gone")) }.message.orEmpty().contains("unavailable"))
+            assertTrue(failure { f.client.deleteSideChat(ThreadTarget("elsewhere", "side")) }.message.orEmpty().contains("Machine changed"))
+            assertTrue(f.commands("thread.delete").isEmpty())
+        }
+    }
+
     @Test fun noMessageWhenTheShellNeverListsTheSideChat() = runBlocking<Unit> {
         Fixture().use { f ->
             f.connect(); f.select()
