@@ -218,3 +218,7 @@ Not included: issue comments and state changes, saved views, and tracker connect
 - An assistant reply has a Share button that opens the system share sheet with its text (capped at 100,000 characters).
 - Long-press a side chat chip (or use its accessibility action) for Delete side chat, confirmed in a dialog and sent once as `thread.delete`; offered only while the shell is writable.
 - Not included: the `html_render` theme subscription (`subscribeHtmlPreviewTheme`, capability `htmlPreviewTheme`).
+
+## Thread handoff
+
+Shipped (unreleased): a thread moving to another linked machine shows a banner. While a move is pending the composer stays open with "Keep it here". While it is departing or departed, the composer closes, and a departed copy offers "Open on <machine>" when that machine is saved in Trefoil. The agent's `handoff_request` renders as a card, and the move message in the continuation renders as a divider. Departed copies whose continuation is listed are hidden from the thread list. Everything is gated on the server's linked-environment capabilities. Wire contract: [thread handoff](../protocol/SPEC.md#thread-handoff).

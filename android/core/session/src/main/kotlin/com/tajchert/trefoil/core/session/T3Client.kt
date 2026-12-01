@@ -624,6 +624,7 @@ class T3Client(
             val pullRequestsCapable = (config.obj("environment").obj("capabilities")["pullRequests"] as? JsonPrimitive)?.booleanOrNull == true
             val pullRequestChecksCapable = (config.obj("environment").obj("capabilities")["pullRequestChecks"] as? JsonPrimitive)?.booleanOrNull == true
             val issues = (config.obj("environment").obj("capabilities")["issues"] as? JsonPrimitive)?.booleanOrNull == true
+            val handoffSupported = threadHandoffSupported(config)
             val issueLinkedThreads = issues && (config.obj("environment").obj("capabilities")["issueLinkedThreads"] as? JsonPrimitive)?.booleanOrNull == true
             // The capability only says the server honors `enablePreviewTunnel` (absent where the tunnel cannot be switched off);
             // whether the tunnel is off comes from the config's effective value.
@@ -645,7 +646,7 @@ class T3Client(
                 configProviders = config.objects("providers")
                 // An early shell synchronized before its origin was known has a checkpoint without its cursor.
                 if (shellSynced) checkpointShell(marker = false)
-                update { it.copy(connection = ConnectionStatus.Connected, threadActionsConfigured = true, activeRoute = route, canReadUsage = mayReadUsage, models = models, providers = providers, defaultRuntimeMode = defaultMode, defaultModelSelection = defaultModel, projectDefaults = projectDefaults, modelPreferences = preferences, threadStopSupported = threadStop, sideChatsSupported = sideChats, issuesSupported = issues, issueLinkedThreadsSupported = issueLinkedThreads, pullRequestsSupported = pullRequestsCapable, pullRequestChecksSupported = pullRequestChecksCapable, canWriteSourceControl = mayWriteSourceControl, previewTunnelSetting = tunnel.capability, previewTunnelDisabled = tunnel.disabled,
+                update { it.copy(connection = ConnectionStatus.Connected, threadActionsConfigured = true, activeRoute = route, canReadUsage = mayReadUsage, models = models, providers = providers, defaultRuntimeMode = defaultMode, defaultModelSelection = defaultModel, projectDefaults = projectDefaults, modelPreferences = preferences, threadStopSupported = threadStop, sideChatsSupported = sideChats, issuesSupported = issues, issueLinkedThreadsSupported = issueLinkedThreads, pullRequestsSupported = pullRequestsCapable, pullRequestChecksSupported = pullRequestChecksCapable, threadHandoffSupported = handoffSupported, canWriteSourceControl = mayWriteSourceControl, previewTunnelSetting = tunnel.capability, previewTunnelDisabled = tunnel.disabled,
                     selectedModel = it.selectedModel?.let { selected -> models.firstOrNull { m -> m.instanceId == selected.instanceId && m.model == selected.model } ?: selected }) }
                 // Route hints (a second config snapshot and the link-state read) would compete with the snapshot on a slow
                 // link; they wait for the shell's synchronized marker.
@@ -1242,7 +1243,7 @@ class T3Client(
         }
         syncPromptSuggestion()
     }
-    private fun showEmptySelection(threadId: String?) = update { projectionLive = false; it.copy(selectedThreadId = threadId, messages = emptyList(), requests = emptyList(), activities = emptyList(), runs = emptyList(), attempts = emptyList(), subagents = emptyList(), backgroundWork = emptyList(), queuedMessages = emptyList(), queueHeld = false, canSteer = false, canStop = false, activeRunId = null, canWrite = false, selectedRuntimeMode = null, selectedModel = null, selectedModelOptions = emptyMap(), selectedProviderLocked = false, checkpoints = emptyList(), threadPullRequests = emptyList()) }
+    private fun showEmptySelection(threadId: String?) = update { projectionLive = false; it.copy(selectedThreadId = threadId, messages = emptyList(), requests = emptyList(), activities = emptyList(), runs = emptyList(), attempts = emptyList(), subagents = emptyList(), backgroundWork = emptyList(), queuedMessages = emptyList(), queueHeld = false, canSteer = false, canStop = false, activeRunId = null, canWrite = false, selectedRuntimeMode = null, selectedModel = null, selectedModelOptions = emptyMap(), selectedProviderLocked = false, checkpoints = emptyList(), threadPullRequests = emptyList(), selectedThreadHandoff = null) }
     /** Drops the selection of a thread the synchronized shell no longer lists, without touching the connection. Caller holds [lifecycleLock]. */
     private fun clearThreadSelection() {
         threadSubscription?.let { streams.remove(it); runCatching { send(EffectRpc.signal("Interrupt", it)) } }
@@ -1494,7 +1495,7 @@ class T3Client(
             selectedModel = selectedModel(shown.modelSelection, it.models),
             selectedModelOptions = shown.modelOptions,
             selectedProviderLocked = shown.providerLocked,
-            checkpoints = checkpoints, threadPullRequests = pullRequests) }
+            checkpoints = checkpoints, threadPullRequests = pullRequests, selectedThreadHandoff = threadHandoff(thread["handoff"])) }
         reconcilePendingModelSelections(threadId)
     }
     /** T3 `thread.modelSelection {instanceId, model}`; prefers the server catalog entry for its label. */
@@ -1838,6 +1839,8 @@ class T3Client(
         catch (_: Exception) { throw IllegalStateException(if (current()) "File download failed. The file may be unavailable or access may have been denied." else "Connection or selected thread changed; download cancelled") }
     }
     private fun requireWrite() { check(state.value.canWrite) { "Wait for a fresh connection before writing" } }
+    /** T3 `threadHandoffClosesComposer`: a thread moving, or moved, to another machine takes no messages here. */
+    private fun requireNotMoved() { check(!state.value.selectedHandoff.closesComposer) { "This thread moved to another machine" } }
     /**
      * Every thread event marks the projection stale until its refetch lands, which is routine while an
      * agent works. A write issued in that gap waits briefly for the refresh instead of failing. It only
@@ -1910,7 +1913,7 @@ class T3Client(
     }
     override suspend fun sendMessage(text: String) {
         require(text.isNotBlank()) { "Message is empty" }
-        dispatch("message.dispatch", "message") { buildJsonObject {
+        dispatch("message.dispatch", "message") { requireNotMoved(); buildJsonObject {
             provenance()
             put("messageId", UUID.randomUUID().toString()); put("text", text); put("attachments", JsonArray(emptyList()))
             threadContext(text)
@@ -2014,6 +2017,7 @@ class T3Client(
     override suspend fun sendMessage(text: String, mode: FollowUpMode) {
         require(text.isNotBlank()) { "Message is empty" }
         dispatchSelected("message") {
+            requireNotMoved()
             val current = state.value
             val busy = messageDispatchMode(current) == "queue_after_active"
             val steer = busy && mode == FollowUpMode.Steer

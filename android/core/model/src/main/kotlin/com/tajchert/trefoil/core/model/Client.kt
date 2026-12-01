@@ -65,6 +65,8 @@ data class ThreadSummary(
     val monitorHoldsWakeCompletion: Boolean = false,
     /** T3 shell `issues[]`: the issues this thread links. Defaults keep old shell caches decodable. */
     val issues: List<ThreadIssueLink> = emptyList(),
+    /** T3 shell `handoff`: the thread is moving, or moved, to a linked environment. Newer than the pin, optional. */
+    val handoff: ThreadHandoff? = null,
     /** Derived from child shells for presentation; never supplied by a shell row, so never cached. */
     @Transient val pendingChildRequestKind: String? = null,
 )
@@ -76,6 +78,10 @@ data class ConversationMessage(
     val attachments: List<RemoteFileReference> = emptyList(),
     /** User messages only: T3 `inputIntent` (`steer`, `promoted_queued_to_steer`, `queued_turn`, ...), when sent. */
     val inputIntent: String? = null,
+    /** T3 `linkedSender`: a message a linked environment's thread sent here (e.g. the one that opens a moved thread). */
+    val linkedSender: Boolean = false,
+    /** T3 `linkedSender.environmentId`: the linked environment that sent it. */
+    val linkedSenderEnvironmentId: String? = null,
 )
 data class ToolActivity(
     val id: String, val title: String, val detail: String = "",
@@ -100,6 +106,8 @@ data class ToolActivity(
     val updatedAt: String? = null,
     /** `system_notice` items only: T3 `level` (`info`, or absent/other for a warning). */
     val noticeLevel: String? = null,
+    /** `handoff_request` items only. */
+    val handoffRequest: HandoffRequest? = null,
 )
 /** How a message sent while the thread works is delivered (T3 `ActiveTurnComposerAction` `queue` / `steer`). */
 enum class FollowUpMode { Queue, Steer }
@@ -322,6 +330,13 @@ data class ClientState(
     val pullRequestChecksSupported: Boolean = false,
     /** Session grants `source-control:write`, which PR mutations (`runAction`, `comment`) require. */
     val canWriteSourceControl: Boolean = false,
+    /**
+     * Server advertises `capabilities.peerLinks` and `threadImport` and has `settings.linkedEnvironmentsEnabled`, so its
+     * threads can move to linked environments (`threadHandoff.*`). False when not reported.
+     */
+    val threadHandoffSupported: Boolean = false,
+    /** Selected thread's projection `thread.handoff`; null when none or not read. Read it through [selectedHandoff]. */
+    val selectedThreadHandoff: ThreadHandoff? = null,
 )
 
 private val ACTIVE_RUN_STATUSES = setOf("preparing", "starting", "running", "waiting")

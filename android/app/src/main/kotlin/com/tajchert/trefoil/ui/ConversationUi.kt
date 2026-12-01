@@ -161,6 +161,8 @@ internal fun Conversation(
     onThreadReferenceInserted: () -> Unit = {},
     /** Opens a tapped timeline link as an issue when it names a known one and returns true; false leaves it to the platform handler. */
     onOpenIssueLink: ((String) -> Boolean)? = null,
+    /** Thread moves: the selected thread's move bar, `handoff_request` cards and their actions; see [HandoffUi]. */
+    handoff: HandoffUi = HandoffUi(),
 ) {
     val c = Tf.colors
     val readOnly = readOnlyNotice != null
@@ -172,7 +174,9 @@ internal fun Conversation(
     val base = if (draft == null) rawState else rawState.copy(messages = emptyList(), activities = emptyList(), requests = emptyList(), activeRunId = null, runs = emptyList(), attempts = emptyList())
     // A draft launches a new thread, which needs only the shell; an open thread rides out its refresh gaps. Read-only never writes.
     val steadyWrite = rememberSteadyCanWrite(base)
-    val writable = if (readOnly) false else if (draft != null) base.canLaunchThreads else steadyWrite
+    // A thread moving, or moved, to another machine takes no messages here (T3 `threadHandoffClosesComposer`).
+    val selectedHandoff = if (readOnly || draft != null) null else rawState.selectedHandoff
+    val writable = if (readOnly) false else if (draft != null) base.canLaunchThreads else steadyWrite && !selectedHandoff.closesComposer
     val state = if (writable == base.canWrite) base else base.copy(canWrite = writable)
     if (state.selectedThreadId == null && draft == null) {
         Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
@@ -479,8 +483,10 @@ internal fun Conversation(
                         }
                         val entryRow: @Composable (ConversationEntry) -> Unit = { entry ->
                             when (entry) {
-                                is ConversationEntry.Message -> MessageRow(entry.message, entry.stacked, showMetadata = entry.message.id in metadataIds)
-                                is ConversationEntry.Activities -> ProseBlock {
+                                is ConversationEntry.Message -> if (entry.message.role == "user" && isThreadMoveMessage(entry.message.id, entry.message.linkedSender)) ProseBlock { ThreadMovedDivider(entry.message.linkedSenderEnvironmentId?.let(handoff.machineNames::get)) }
+                                    else MessageRow(entry.message, entry.stacked, showMetadata = entry.message.id in metadataIds)
+                                is ConversationEntry.Activities -> if (entry.activities.size == 1 && entry.activities[0].handoffRequest != null) ProseBlock { HandoffRequestCard(entry.activities[0].handoffRequest!!, if (readOnly) HandoffUi(machineNames = handoff.machineNames) else handoff) }
+                                else ProseBlock {
                                     if (entry.isSubagentGroup) SubagentActivityRows(entry.activities, state.subagents, onOpenThread, onOpenAgents)
                                     else WorkGroup(entry.activities, live = state.activeRunId != null && entry.activities.first().runId == state.activeRunId, canLoadActivity = canLoadActivity, onLoadActivity = onLoadActivity)
                                 }
@@ -514,6 +520,7 @@ internal fun Conversation(
                 // The composer owns its bottom insets: it rides above the keyboard, or above the navigation bar when closed.
                 Column(Modifier.windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))) {
                     if (readOnlyNotice != null) { ReadOnlyInspectorBar(readOnlyNotice); return@Column }
+                    if (selectedHandoff != null && state.selectedThreadId != null) { ThreadHandoffBar(selectedHandoff, state.selectedThreadId!!, handoff); if (selectedHandoff.closesComposer) return@Column }
                     QuickReplies(state.requests, canSend, respond)
                     val providerSubagent = thread != null && thread.isProviderNativeSubagentThread()
                     if (!providerSubagent && onOpenThread != null && sideChats.isNotEmpty()) ReadingDock(phoneHorizontal = 12.dp, top = 4.dp) { SideChatsRow(sideChats, onOpenThread, onDelete = deleteSideChat) }

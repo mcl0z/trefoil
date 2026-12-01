@@ -94,3 +94,20 @@ Alerts depend on transitions between snapshots. A transition into an attention p
 ## Issue trackers
 
 Issue reads, thread issue links and the link/unlink commands are specified in [issue trackers](ISSUES.md). Clients should hide all issue UI unless the server advertises `environment.capabilities.issues`.
+
+## Thread handoff
+
+Everything in this section is newer than this pin and optional. Older servers omit it, and the client then behaves as before.
+
+- **Gate.** Handoff actions show only when the first config has `environment.capabilities.peerLinks` and `environment.capabilities.threadImport` both JSON `true`, and `settings.linkedEnvironmentsEnabled` is `true` (T3 `offersLinkedEnvironments` plus `threadImport`). The client reads them once per connect.
+- **State.** Thread detail (`thread.handoff`) and shell rows (`handoff`) may carry `{state: pending|departing|departed|failed, handoffId, environmentId, label, projectId?, threadId?, lastError?}`. If the value is absent or malformed, has an unknown state or has no `environmentId`, the thread counts as not moved. `threadId` is read only when the state is departed, and `lastError` only when it is failed.
+- **Departing or departed.** The composer closes behind a banner, and sends are refused locally with no RPC.
+- **Pending.** The composer stays open; sending a message keeps the thread here. "Keep it here" sends `threadHandoff.cancel` `{threadId}`.
+- **Moved copies.** A departed copy is hidden from the thread list when its continuation (`environmentId`, `threadId`) is listed. With one connected environment that applies only when the continuation is on the same server.
+- **`handoff_request` item.** A turn item `{type:"handoff_request", handoffStatus: pending|accepted|declined|cancelled, environmentId?, label?, projectId?, acceptedEnvironmentId?, acceptedLabel?, sourceThreadId?, sourceItemId?}` renders as a standalone card. An unknown status falls back to the generic activity row. A projected row whose `visibility` is not `local` (inherited or synthetic) is read-only ("Waiting in the original thread").
+  - Answering it uses `sourceThreadId`, falling back to the item's thread, and `sourceItemId`, falling back to the item id, as `turnItemId`.
+  - Accepting is `threadHandoff.start` `{threadId, environmentId, projectId?, turnItemId}`. Declining is `threadHandoff.cancel` `{threadId, turnItemId}`.
+- **Move message.** In the continuation, the user message with id `thread:import:<hex>:continue` from a linked sender (`linkedSender: true`, optionally with `linkedSenderEnvironmentId`) renders as a "Thread moved from …" divider instead of a bubble.
+- **RPCs.**
+  - `threadHandoff.options` `{threadId}` → `{options: [{environmentId, label, projectId?, reason?, projectSelectionRequired?, projectChoices?: [{id, title, workspaceRoot}]}]}`. A row with `reason` is not movable unless `projectSelectionRequired` is true, in which case the user must pick one of `projectChoices`. Malformed rows are skipped.
+  - `threadHandoff.start` and `threadHandoff.cancel` are mutations. Each is sent once, only while connected and writable, and never replayed after a disconnect. A `ThreadHandoffError` rejection is shown and keeps the session open.

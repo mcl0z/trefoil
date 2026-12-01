@@ -58,8 +58,11 @@ internal fun relativeThreadTime(value: String?, now: Long = System.currentTimeMi
     val minutes = ((now - time).coerceAtLeast(0) / 60_000)
     return when { minutes < 1 -> "now"; minutes < 60 -> "${minutes}m"; minutes < 1440 -> "${minutes / 60}h"; minutes < 10080 -> "${minutes / 1440}d"; else -> "${minutes / 10080}w" }
 }
-/** T3 hides child conversations before searching, counting or partitioning its lists. */
-internal fun threadListRows(threads: List<ThreadSummary>): List<ThreadSummary> {
+/**
+ * T3 hides child conversations before searching, counting or partitioning its lists, and the copy a moved thread left in
+ * [environmentId] once its continuation is listed too (T3 `movedThreadCopyKeys`).
+ */
+internal fun threadListRows(threads: List<ThreadSummary>, environmentId: String? = null): List<ThreadSummary> {
     val active = threads.filter { !it.archived && it.archivedAt == null && it.deletedAt == null }
     val byId = active.associateBy { it.id }
     val requests = mutableMapOf<String, String>()
@@ -81,7 +84,8 @@ internal fun threadListRows(threads: List<ThreadSummary>): List<ThreadSummary> {
             parent = if (row?.relationshipToParent == "subagent" || row?.sideChat == true) row.parentThreadId else null
         }
     }
-    return threads.filter { it.deletedAt == null && it.relationshipToParent != "subagent" && !it.sideChat }.map {
+    val movedCopies = movedThreadCopyIds(threads, environmentId)
+    return threads.filter { it.deletedAt == null && it.relationshipToParent != "subagent" && !it.sideChat && it.id !in movedCopies }.map {
         val request = requests[it.id] ?: it.pendingChildRequestKind
         if (request == it.pendingChildRequestKind) it else it.copy(pendingChildRequestKind = request)
     }
@@ -248,7 +252,7 @@ internal fun ThreadList(
     var filter by rememberSaveable(state.environment?.id) { mutableStateOf(ThreadFilter.All) }
     val projects = remember(state.projects) { state.projects.associateBy { it.id } }
     LaunchedEffect(projects, projectId) { if (projectId != null && projectId !in projects) projectId = null }
-    val listed = remember(state.threads) { threadListRows(state.threads) }
+    val listed = remember(state.threads, state.environment?.id) { threadListRows(state.threads, state.environment?.id) }
     val inProject = remember(listed, projectId) { listed.filter { projectId == null || it.projectId == projectId } }
     val filtered = remember(query, inProject, projects) {
         inProject.filter { thread -> query.isBlank() || listOf(thread.title, thread.latestMessage, projects[thread.projectId]?.title.orEmpty(), thread.branch.orEmpty()).any { it.contains(query.trim(), ignoreCase = true) } }

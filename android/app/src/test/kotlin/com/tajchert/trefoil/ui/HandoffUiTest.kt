@@ -1,0 +1,133 @@
+package com.tajchert.trefoil.ui
+
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createComposeRule
+import com.tajchert.trefoil.core.model.*
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class HandoffUiTest {
+    @get:Rule val compose = createComposeRule()
+
+    private fun state(handoff: ThreadHandoff?, messages: List<ConversationMessage> = listOf(ConversationMessage("m", "user", "Hello")), activities: List<ToolActivity> = emptyList()) =
+        ClientState(selectedThreadId = "t", canWrite = true, connection = ConnectionStatus.Connected, messages = messages, activities = activities,
+            threads = listOf(ThreadSummary("t", "p", "T", handoff = handoff)))
+
+    @Test fun handoffRequestIsStandaloneAndNeverGroupedWithWork() {
+        val work = ToolActivity("a", "Read", kind = "command_execution", runId = "r", ordinal = 1)
+        val request = ToolActivity("b", "Move", kind = "handoff_request", runId = "r", ordinal = 2, handoffRequest = HandoffRequest("b", "t", HandoffRequestStatus.Pending))
+        val entries = conversationTimeline(emptyList(), listOf(work, request))
+        assertEquals(2, entries.size)
+        assertTrue(request.standalone)
+    }
+
+    @Test fun movedCopiesHideFromTheListOnlyWhenTheContinuationIsListed() {
+        val copy = ThreadSummary("old", "p", "Copy", handoff = ThreadHandoff(HandoffState.Departed, "h", "env", "Here", threadId = "new"))
+        val continuation = ThreadSummary("new", "p", "Continues")
+        assertEquals(listOf("old", "new"), threadListRows(listOf(copy, continuation)).map { it.id })
+        assertEquals(listOf("new"), threadListRows(listOf(copy, continuation), "env").map { it.id })
+        assertEquals(listOf("old"), threadListRows(listOf(copy), "env").map { it.id })
+    }
+
+    @Test fun aDepartedThreadReplacesTheComposerAndOpensTheContinuation() {
+        var opened: Pair<String, String>? = null
+        val moved = ThreadHandoff(HandoffState.Departed, "h", "env-b", "Mac mini", threadId = "t2")
+        compose.setContent { MaterialTheme { Conversation(state(moved), {}, {}, { _, _, _ -> }, handoff = HandoffUi(machineNames = mapOf("env-b" to "Mac mini"), onOpenThere = { e, t -> opened = e to t })) } }
+        compose.onNodeWithText("This thread continues on Mac mini").assertExists()
+        compose.onAllNodesWithText("Reply…").assertCountEquals(0)
+        compose.onNodeWithText("Open on Mac mini").performClick()
+        compose.runOnIdle { assertEquals("env-b" to "t2", opened) }
+    }
+
+    @Test fun aDepartedThreadOnAnUnsavedMachineSaysHowToFollowIt() {
+        val moved = ThreadHandoff(HandoffState.Departed, "h", "env-b", "Mac mini", threadId = "t2")
+        compose.setContent { MaterialTheme { Conversation(state(moved), {}, {}, { _, _, _ -> }) } }
+        compose.onNodeWithText("This copy is read-only. Add Mac mini in Trefoil to follow it there.").assertExists()
+        compose.onAllNodesWithText("Open on Mac mini").assertCountEquals(0)
+    }
+
+    @Test fun aDepartingThreadClosesTheComposer() {
+        compose.setContent { MaterialTheme { Conversation(state(ThreadHandoff(HandoffState.Departing, "h", "env-b", "Mac mini")), {}, {}, { _, _, _ -> }) } }
+        compose.onNodeWithText("Moving to Mac mini…").assertExists()
+        compose.onAllNodesWithText("Reply…").assertCountEquals(0)
+    }
+
+    @Test fun aPendingMoveKeepsTheComposerAndOffersKeepItHere() {
+        var cancelled: Pair<String, String?>? = null
+        compose.setContent { MaterialTheme { Conversation(state(ThreadHandoff(HandoffState.Pending, "h", "env-b", "Mac mini")), {}, {}, { _, _, _ -> }, handoff = HandoffUi(canMove = true, onCancel = { t, i -> cancelled = t to i })) } }
+        compose.onNodeWithText("Moving to Mac mini when this turn ends").assertExists()
+        compose.onNodeWithText("Reply…").assertExists()
+        compose.onNodeWithText("Keep it here").performClick()
+        compose.runOnIdle { assertEquals("t" to null, cancelled) }
+    }
+
+    @Test fun aFailedMoveCanBeDismissed() {
+        compose.setContent { MaterialTheme { Conversation(state(ThreadHandoff(HandoffState.Failed, "h", "env-b", "Mac mini", lastError = "Disk full")), {}, {}, { _, _, _ -> }) } }
+        compose.onNodeWithText("Could not move to Mac mini").assertExists()
+        compose.onNodeWithText("Disk full").assertExists()
+        compose.onAllNodesWithText("Try again").assertCountEquals(0)
+        compose.onNodeWithText("Dismiss").performClick()
+        compose.onAllNodesWithText("Could not move to Mac mini").assertCountEquals(0)
+    }
+
+    @Test fun withoutAHandoffNothingChanges() {
+        compose.setContent { MaterialTheme { Conversation(state(null), {}, {}, { _, _, _ -> }) } }
+        compose.onNodeWithText("Reply…").assertExists()
+        compose.onAllNodes(hasTestTag("thread-handoff:pending") or hasTestTag("thread-handoff:departed")).assertCountEquals(0)
+    }
+
+    @Test fun theMoveMessageRendersAsADivider() {
+        val messages = listOf(ConversationMessage("thread:import:0a1b:continue", "user", "Continue from here", linkedSender = true, linkedSenderEnvironmentId = "env-a"))
+        compose.setContent { MaterialTheme { Conversation(state(null, messages), {}, {}, { _, _, _ -> }, handoff = HandoffUi(machineNames = mapOf("env-a" to "Laptop"))) } }
+        compose.onNodeWithText("Thread moved from Laptop").assertExists()
+        compose.onAllNodesWithText("Continue from here").assertCountEquals(0)
+    }
+
+    @Test fun pendingRequestMovesToThePickedMachineOrDeclines() {
+        val request = HandoffRequest("i", "t", HandoffRequestStatus.Pending, environmentId = "b", label = "B", projectId = "p9")
+        val starts = mutableListOf<List<String?>>()
+        val cancels = mutableListOf<Pair<String, String?>>()
+        val options = listOf(ThreadHandoffOption("a", "A"), ThreadHandoffOption("b", "B"), ThreadHandoffOption("c", "C", reason = "Offline"))
+        compose.setContent { MaterialTheme { HandoffRequestCard(request, HandoffUi(canMove = true, options = mapOf("t" to HandoffOptionsLoad.Loaded(options)),
+            onStart = { t, e, p, i -> starts += listOf(t, e, p, i) }, onCancel = { t, i -> cancels += t to i })) } }
+        compose.onNodeWithTag("handoff-target:c").assertIsNotEnabled()
+        // The agent's suggestion comes with its project.
+        compose.onNodeWithText("Move").performClick()
+        compose.onNodeWithTag("handoff-target:a").performClick()
+        compose.onNodeWithText("Move").performClick()
+        compose.onNodeWithText("Not now").performClick()
+        compose.runOnIdle {
+            assertEquals(listOf(listOf("t", "b", "p9", "i"), listOf("t", "a", null, "i")), starts)
+            assertEquals(listOf("t" to "i"), cancels)
+        }
+    }
+
+    @Test fun pendingRequestNeedsAProjectPickWhenTheMachineAsks() {
+        val request = HandoffRequest("i", "t", HandoffRequestStatus.Pending)
+        val starts = mutableListOf<List<String?>>()
+        val option = ThreadHandoffOption("a", "A", reason = "No project", projectSelectionRequired = true, projectChoices = listOf(HandoffProjectChoice("p1", "Trefoil", "/src/trefoil")))
+        compose.setContent { MaterialTheme { HandoffRequestCard(request, HandoffUi(canMove = true, options = mapOf("t" to HandoffOptionsLoad.Loaded(listOf(option))), onStart = { t, e, p, i -> starts += listOf(t, e, p, i) })) } }
+        compose.onNodeWithTag("handoff-target:a").performClick()
+        compose.onNodeWithText("Move").assertIsNotEnabled()
+        compose.onNodeWithTag("handoff-project:p1").performClick()
+        compose.onNodeWithText("Move").performClick()
+        compose.runOnIdle { assertEquals(listOf(listOf("t", "a", "p1", "i")), starts) }
+    }
+
+    @Test fun answeredAndInheritedRequestsAreOneLine() {
+        compose.setContent { MaterialTheme { androidx.compose.foundation.layout.Column {
+            HandoffRequestCard(HandoffRequest("a", "t", HandoffRequestStatus.Accepted, acceptedLabel = "B"), HandoffUi(canMove = true))
+            HandoffRequestCard(HandoffRequest("b", "t", HandoffRequestStatus.Pending, inherited = true), HandoffUi(canMove = true))
+        } } }
+        compose.onNodeWithText("Move this thread · Accepted for B").assertExists()
+        compose.onNodeWithText("Move this thread · Waiting in the original thread").assertExists()
+        compose.onAllNodesWithText("Not now").assertCountEquals(0)
+    }
+}

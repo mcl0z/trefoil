@@ -148,6 +148,7 @@ internal fun threadSummary(value: JsonObject, archived: Boolean = false) = Threa
     latestUserAuthoredMessageAtPresent = "latestUserAuthoredMessageAt" in value,
     completionHeldBackgroundWork = pendingBackgroundWorkHoldsCompletion(value.objects("pendingBackgroundTasks")),
     latestRunStopRequested = value.literalTrue("latestRunStopRequested"),
+    handoff = threadHandoff(value["handoff"]),
     latestRunBackgroundWake = value.literalTrue("latestRunBackgroundWake"),
     pendingRequestUserOnly = value.obj("pendingRuntimeRequest").literalTrue("userOnly"),
     workflowStep = value.obj("lineage").literalTrue("workflowStep"),
@@ -184,6 +185,7 @@ internal fun presentationItems(projection: JsonObject): List<JsonObject> {
                 row["position"]?.let { "ordinal" to it },
                 row["sourceThreadId"]?.let { "sourceThreadId" to it },
                 row["sourceItemId"]?.let { "sourceItemId" to it },
+                row["visibility"]?.let { "_trefoilVisibility" to it },
                 item["id"]?.let { "id" to it } ?: row["sourceItemId"]?.let { "id" to it },
             ).toMap())
         }
@@ -286,6 +288,7 @@ internal fun conversationMessages(projection: JsonObject, items: List<JsonObject
                 item["updatedAt"]?.let { put("updatedAt", it) }
                 item["runId"]?.let { put("runId", it) }
                 item["attachments"]?.let { put("attachments", it) }
+                item["linkedSender"]?.let { put("linkedSender", it) }
             }
         }
     } else messages
@@ -299,6 +302,8 @@ internal fun conversationMessages(projection: JsonObject, items: List<JsonObject
             nodeId = item?.optionalText("nodeId"), providerTurnId = item?.optionalText("providerTurnId"),
             runAttemptId = item?.let(resolveAttempt),
             inputIntent = message.optionalText("inputIntent") ?: item?.optionalText("inputIntent"),
+            linkedSender = message["linkedSender"] is JsonObject || item?.get("linkedSender") is JsonObject,
+            linkedSenderEnvironmentId = ((message["linkedSender"] ?: item?.get("linkedSender")) as? JsonObject)?.optionalText("environmentId"),
             attachments = ((message["attachments"] as? JsonArray) ?: (item?.get("attachments") as? JsonArray)).orEmpty().mapNotNull { element ->
                 val attachment = element as? JsonObject ?: return@mapNotNull null
                 val id = attachment.optionalText("id") ?: return@mapNotNull null
@@ -405,6 +410,7 @@ internal fun toolActivities(projection: JsonObject, items: List<JsonObject> = pr
             subagentId = if (kind == "subagent") item.optionalText("subagentId") else null,
             updatedAt = item.optionalText("updatedAt"),
             noticeLevel = if (kind == "system_notice") item.optionalText("level") else null,
+            handoffRequest = if (kind == "handoff_request") handoffRequest(item, projection.obj("thread").string("id"), item.optionalText("_trefoilVisibility")) else null,
         )
     }
 }
