@@ -15,6 +15,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -82,6 +83,8 @@ internal fun MessageRow(message: ConversationMessage, stacked: Boolean, showMeta
                 if (!user) Box(if (layout.wide && time == null) Modifier.offset(x = (-16).dp) else Modifier) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         TfIconButton(Icons.Default.ContentCopy, "Copy response", { clipboard.setText(AnnotatedString(message.text)) }, iconSize = 15.dp, tint = c.muted)
+                        if (message.text.isNotBlank()) { val context = androidx.compose.ui.platform.LocalContext.current
+                            TfIconButton(Icons.Default.Share, "Share response", { shareText(context, message.text) }, iconSize = 15.dp, tint = c.muted) }
                         val onCite = LocalAssistantCiting.current.onCite
                         if (onCite != null && message.text.isNotBlank()) TfIconButton(TfIcons.Quote, stringResource(R.string.citation_cite_action), { onCite(message) }, iconSize = 15.dp, tint = c.muted)
                     }
