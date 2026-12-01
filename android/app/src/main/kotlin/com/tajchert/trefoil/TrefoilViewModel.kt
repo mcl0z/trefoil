@@ -943,8 +943,8 @@ class TrefoilViewModel internal constructor(
     fun steerQueued(runId: String) = queueOperation("Could not send the queued message now. Check the queue before trying again.") { client.steerQueuedMessage(runId) }
     fun resumeQueue() = queueOperation("Could not resume the queue. Check the thread status before trying again.") { client.resumeQueue() }
     fun loadActivity(id: String) = action("Could not load activity output. Reconnect and try again.") { client.loadActivity(id) }
-    // TODO(history): stub until core lands; replace the block with `client.loadEarlierHistory()`. A read, never queued or replayed.
-    fun loadEarlierHistory() = action("Could not load earlier messages. Reconnect and try again.") { }
+    // A read, never queued or replayed; failures show in the history row from `ClientState.threadHistory`.
+    fun loadEarlierHistory() = action("Could not load earlier messages. Reconnect and try again.") { client.loadEarlierHistory() }
     /** Streams a side thread of the selected thread into the inspector pane (read-only; never a mutation, so a failure only shows a notice). */
     fun openInspector(id: String) = action("Could not open the thread. Check the connection and try again.") { client.openInspector(id) }
     fun closeInspector() = client.closeInspector()

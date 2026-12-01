@@ -15,7 +15,6 @@ import android.view.Menu
 import com.tajchert.trefoil.ui.shell.keyboardShortcutGroups
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import com.tajchert.trefoil.core.model.ThreadHistoryState
 import com.tajchert.trefoil.widget.*
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -288,7 +287,7 @@ class MainActivity : ComponentActivity() {
                 handoff = handoffUi,
                 onUndoSettlement = model::undoSettlement,
                 onLoadActivity = model::loadActivity,
-                history = ThreadHistoryState(), // TODO(history): `state.threadHistory` once core lands
+                history = state.threadHistory,
                 onLoadEarlierHistory = model::loadEarlierHistory,
                 screenViewer = screenViewer,
                 onRefreshScreens = model.screenSessions::refresh,
