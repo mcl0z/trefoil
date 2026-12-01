@@ -96,7 +96,11 @@ internal fun usageAccessBlockedNote(state: ClientState, usage: UsageUiState): St
     return "Usage access is off for some agents. This connection can't change it; allow it in T3 Code's Settings → Providers."
 }
 
-internal fun usageProviderLabel(driver: String): String = driver.replaceFirstChar { it.titlecase(Locale.ROOT) }
+internal fun usageProviderLabel(driver: String): String = when (driver) {
+    "cursor" -> "Grok Build"
+    "grok" -> "Grok Build (legacy ACP)"
+    else -> driver.replaceFirstChar { it.titlecase(Locale.ROOT) }
+}
 
 internal fun usageShare(value: Double, total: Double): Float =
     if (!value.isFinite() || !total.isFinite() || total <= 0) 0f else (value / total).coerceIn(0.0, 1.0).toFloat()

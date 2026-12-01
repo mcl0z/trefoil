@@ -17,7 +17,7 @@ object UsageWidgetSamples {
         val codex = UsageWidgetProvider("codex", "codex", "Codex", ProviderUsageLimits(at(-3), listOf(
             UsageLimitWindow("weekly", "weekly", "Weekly", 20.0, at(5 * 1440 + 30), 10080),
         )))
-        val cursor = UsageWidgetProvider("cursor", "cursor", "Cursor", ProviderUsageLimits(at(-3), unavailableReason = "unsupported"))
+        val cursor = UsageWidgetProvider("cursor", "cursor", "Grok Build", ProviderUsageLimits(at(-3), unavailableReason = "unsupported"))
         return UsageWidgetSnapshot(
             environmentId = "sample", machineName = "Studio", updatedAtMillis = now - 4 * 60_000, limitsUpdatedAtMillis = now - 3 * 60_000,
             providers = listOf(claude, codex, cursor),

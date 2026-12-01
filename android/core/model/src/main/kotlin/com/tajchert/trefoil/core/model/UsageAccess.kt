@@ -34,7 +34,7 @@ fun anyLimitsNeedUsageAccess(providers: List<ProviderInstance>): Boolean =
 
 /** What usage access lets T3 Code read for an agent, as the short note beside its switch. */
 fun usageAccessReadsLabel(driver: String): String = when (driver) {
-    "claudeAgent", "grok" -> "Session history and sign-in"
+    "claudeAgent" -> "Session history and sign-in"
     "opencode" -> "Usage database and Go key"
     "antigravity" -> "Conversation history"
     "cursor" -> "Account usage from Grok Build"

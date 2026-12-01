@@ -37,7 +37,7 @@ internal fun threadProviders(thread: ThreadSummary, catalog: List<ProviderInstan
     return previous.mapNotNull { id -> catalog.firstOrNull { it.instanceId == id } } + current
 }
 internal fun providerDisplayName(provider: ProviderInstance): String {
-    val kind = when (provider.driver) { "codex" -> "Codex"; "claudeAgent" -> "Claude"; "opencode" -> "OpenCode"; "cursor" -> "Cursor"; "grok" -> "Grok"; else -> humanizeProviderSlug(provider.driver) }
+    val kind = when (provider.driver) { "codex" -> "Codex"; "claudeAgent" -> "Claude"; "opencode" -> "OpenCode"; "cursor" -> "Grok Build"; "grok" -> "Grok Build (legacy ACP)"; else -> humanizeProviderSlug(provider.driver) }
     val supplied = provider.displayName?.trim()?.takeIf { it.isNotEmpty() }
     if (supplied != null && supplied != kind) return supplied
     if (provider.instanceId != provider.driver) return humanizeProviderSlug(provider.instanceId).ifBlank { supplied ?: kind }

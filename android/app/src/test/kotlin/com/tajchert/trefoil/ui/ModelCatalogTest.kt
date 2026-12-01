@@ -40,7 +40,8 @@ class ModelCatalogTest {
     @Test fun sectionsFollowDriverRankThenCatalogOrder() {
         assertEquals(listOf("claudeAgent", "codex", "antigravity", "cursor"), catalog().sections.map { it.instanceId })
         val grok = buildModelCatalog(models + m("g", "grok-4", "Grok 4"), providers + ProviderInstance("g", "grok"), none, null)
-        assertEquals(listOf("claudeAgent", "codex", "antigravity", "g", "cursor"), grok.sections.map { it.instanceId })
+        // Grok Build (the cursor driver) follows the first-party agents; the retired Grok ACP driver comes last.
+        assertEquals(listOf("claudeAgent", "codex", "antigravity", "cursor", "g"), grok.sections.map { it.instanceId })
     }
 
     @Test fun sectionTitleUsesDisplayNameOrInstanceId() {

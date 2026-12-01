@@ -21,6 +21,14 @@ class ThreadDetailsTest {
         assertEquals("59m", formatWorkDuration(3_599_999))
         assertEquals("1h 1m", formatWorkDuration(3_660_000))
     }
+    @Test fun grokBuildIsTheCursorDriverAndGrokIsLegacy() {
+        assertEquals("Grok Build", providerDisplayName(ProviderInstance("cursor", "cursor")))
+        assertEquals("Grok Build (legacy ACP)", providerDisplayName(ProviderInstance("grok", "grok")))
+        assertEquals("A name the server or user chose wins", "Work", providerDisplayName(ProviderInstance("cursor", "cursor", "Work")))
+        assertEquals("Grok Build", usageProviderLabel("cursor"))
+        assertEquals("Grok Build (legacy ACP)", usageProviderLabel("grok"))
+        assertEquals("Codex", usageProviderLabel("codex"))
+    }
     @Test fun providerStackUsesCatalogAndKeepsOnlyTwoPreviousInstances() {
         val providers = listOf(ProviderInstance("team", "codex", "Work"), ProviderInstance("old", "claudeAgent"), ProviderInstance("another", "cursor"))
         val thread = ThreadSummary("t", "p", "Work", model = "claude-model-name-is-not-the-provider",

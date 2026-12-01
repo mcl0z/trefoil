@@ -34,7 +34,7 @@ object UsageFixtures {
         ProviderInstance("codex", "codex", "Codex", usageLimits = ProviderUsageLimits(at(-3), listOf(
             window("weekly", "weekly", "Weekly", 20.0, 5 * 1440 + 30, 10080),
         ))),
-        ProviderInstance("cursor", "cursor", "Cursor", usageLimits = ProviderUsageLimits(at(-3), unavailableReason = "unsupported")),
+        ProviderInstance("cursor", "cursor", "Grok Build", usageLimits = ProviderUsageLimits(at(-3), unavailableReason = "unsupported")),
     )
 
     val nearLimit = listOf(

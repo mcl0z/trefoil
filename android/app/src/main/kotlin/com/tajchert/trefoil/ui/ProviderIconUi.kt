@@ -30,8 +30,10 @@ import com.tajchert.trefoil.core.model.ProviderInstance
 internal fun providerMonoIcon(driver: String): Int? = when (driver) {
     "codex" -> R.drawable.ic_provider_codex
     "claudeAgent" -> R.drawable.ic_provider_claude
+    // The `cursor` driver is Grok Build now; its official mark is this cube (the file name predates the rename).
     "cursor" -> R.drawable.ic_provider_cursor
-    "grok" -> R.drawable.ic_provider_grok
+    // The retired Grok ACP driver, and xAI itself (Grok voice), keep the xAI mark.
+    "grok", "xai" -> R.drawable.ic_provider_grok
     "opencode" -> R.drawable.ic_provider_opencode
     "antigravity" -> R.drawable.ic_provider_antigravity
     "fx" -> R.drawable.ic_provider_fx

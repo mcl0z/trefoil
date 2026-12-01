@@ -107,7 +107,7 @@ internal object FormFactorFixtures {
         ProviderInstance("claude", "claudeAgent", "Claude", usageLimits = ProviderUsageLimits(at(-3), listOf(
             window("session", "session", "5h", 62.0, 125), window("weekly", "weekly", "Weekly", 41.0, 3 * 1440 + 200)))),
         ProviderInstance("codex", "codex", "Codex", usageLimits = ProviderUsageLimits(at(-3), listOf(window("weekly", "weekly", "Weekly", 20.0, 5 * 1440 + 30)))),
-        ProviderInstance("cursor", "cursor", "Cursor", usageLimits = ProviderUsageLimits(at(-3), unavailableReason = "unsupported")),
+        ProviderInstance("cursor", "cursor", "Grok Build", usageLimits = ProviderUsageLimits(at(-3), unavailableReason = "unsupported")),
     )
 
     private val reportNow = Instant.parse("2026-06-15T12:00:00Z").toEpochMilli()

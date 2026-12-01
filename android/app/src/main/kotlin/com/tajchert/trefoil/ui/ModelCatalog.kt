@@ -16,7 +16,9 @@ internal data class ModelCatalog(val favorites: List<ModelOption>, val sections:
 
 private val separators = Regex("[\\s\\-_()]+")
 private val numeric = Regex("^\\d+(\\.\\d+)*$")
-private val driverRank = mapOf("claudeAgent" to 0, "codex" to 1, "antigravity" to 2, "grok" to 3)
+private val driverRank = mapOf("claudeAgent" to 0, "codex" to 1, "antigravity" to 2, "cursor" to 3)
+/** The retired Grok ACP driver (T3 replaced it with `cursor`, now "Grok Build"): listed after every other agent. */
+private const val LEGACY_GROK_DRIVER = "grok"
 private val tierWords = mapOf(
     "claudeAgent" to listOf("fable", "opus", "sonnet", "haiku"),
     "codex" to listOf("sol", "astra", "terra", "luna"),
@@ -87,7 +89,7 @@ internal fun buildModelCatalog(models: List<ModelOption>, providers: List<Provid
     val sections = visible.groupBy { it.instanceId }.map { (instanceId, members) ->
         val driver = providers.firstOrNull { it.instanceId == instanceId }?.driver ?: instanceId
         ProviderSection(instanceId, driver, instanceHeader(instanceId, providers), sectionFamilies(driver, instanceId, members, prefs))
-    }.sortedBy { driverRank[it.driver] ?: 4 }
+    }.sortedBy { if (it.driver == LEGACY_GROK_DRIVER) 6 else driverRank[it.driver] ?: 4 }
     val favorites = prefs.favorites.distinct().mapNotNull { key -> models.firstOrNull { ModelKey.of(it) == key } }
     return ModelCatalog(favorites, sections)
 }
