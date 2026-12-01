@@ -344,6 +344,11 @@ data class ClientState(
     val threadHandoffSupported: Boolean = false,
     /** Selected thread's projection `thread.handoff`; null when none or not read. Read it through [selectedHandoff]. */
     val selectedThreadHandoff: ThreadHandoff? = null,
+    /**
+     * Live host pressure from the config stream's `hostPressureUpdated` (opt-in `hostPressure`); null when the server
+     * sends none. Never cached: cleared on disconnect and whenever the config stream is not live.
+     */
+    val hostPressure: HostPressure? = null,
 )
 
 private val ACTIVE_RUN_STATUSES = setOf("preparing", "starting", "running", "waiting")

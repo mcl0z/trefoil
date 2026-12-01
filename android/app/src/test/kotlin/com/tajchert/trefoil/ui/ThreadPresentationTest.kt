@@ -1,5 +1,6 @@
 package com.tajchert.trefoil.ui
 
+import com.tajchert.trefoil.core.model.ConnectionStatus
 import com.tajchert.trefoil.core.model.ThreadSummary
 import org.junit.Assert.*
 import org.junit.Test
@@ -141,6 +142,33 @@ class ThreadPresentationTest {
         assertEquals(sections.flatMap { it.threads }.map { it.id }.sorted(), shelves.flatMap { it.threads }.map { it.id }.sorted())
         assertEquals(listOf("pinned-work", "work"), threadSections(shelves, ThreadFilter.Working).single().threads.map { it.id })
         assertEquals(mapOf(ThreadFilter.All to 7, ThreadFilter.NeedsYou to 2, ThreadFilter.Working to 2), threadFilterCounts(shelves))
+    }
+    @Test fun activeThreadShowsConnectionStatusWhileTheEnvironmentIsNotLive() {
+        val running = ThreadSummary("r", "p", "R", "running")
+        assertEquals("Working", threadIndicator(running).label)
+        assertEquals("Working", threadIndicator(running, ConnectionStatus.Connected).label)
+        assertEquals("Connecting", threadIndicator(running, ConnectionStatus.Connecting).label)
+        assertEquals("Reconnecting", threadIndicator(running, ConnectionStatus.Reconnecting).label)
+        assertEquals("reconnecting", threadIndicator(running, ConnectionStatus.Reconnecting).kind)
+        assertEquals("Offline", threadIndicator(running, ConnectionStatus.Disconnected).label)
+        assertEquals("Offline", threadIndicator(running, ConnectionStatus.Error).label)
+        assertEquals(RowMark.None, threadRowMark(running, ConnectionStatus.Reconnecting))
+        assertEquals("Reconnecting", threadStatusLabel(running, 0L, ConnectionStatus.Reconnecting))
+        // Every active run status, and idle on background work holding completion, is untrustworthy; queued too.
+        for (status in listOf("preparing", "queued", "starting", "running", "waiting"))
+            assertEquals(status, "Offline", threadIndicator(ThreadSummary("r", "p", "R", status), ConnectionStatus.Disconnected).label)
+        val held = ThreadSummary("h", "p", "H", "idle", completionHeldBackgroundWork = true)
+        assertEquals("Offline", threadIndicator(held, ConnectionStatus.Disconnected).label)
+        assertEquals("Waiting", threadIndicator(held).label)
+        // Settled threads keep their own status: a finished or idle one has nothing live to distrust.
+        for (row in listOf(ThreadSummary("d", "p", "D", "completed"), ThreadSummary("i", "p", "I", "idle"), ThreadSummary("f", "p", "F", "failed"),
+            held.copy(status = "failed")))
+            assertEquals(row.status, threadIndicator(row).label, threadIndicator(row, ConnectionStatus.Disconnected).label)
+        // Needs approval / input still win: the question is real even when the connection is not.
+        assertEquals("Needs approval", threadIndicator(running.copy(pendingRequestKind = "approval"), ConnectionStatus.Reconnecting).label)
+        assertEquals("Needs input", threadIndicator(running.copy(pendingRequestKind = "user_input"), ConnectionStatus.Disconnected).label)
+        // Waiting on another thread is part of the active run: not trusted offline either.
+        assertEquals("Offline", threadIndicator(running.copy(blockedOnThreadWait = true), ConnectionStatus.Disconnected).label)
     }
     @Test fun rowMarksAndTimesFollowStatus() {
         val now = java.time.Instant.parse("2026-11-07T12:00:00Z").toEpochMilli()

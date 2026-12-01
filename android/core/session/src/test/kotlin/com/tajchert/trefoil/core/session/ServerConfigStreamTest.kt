@@ -1,5 +1,7 @@
 package com.tajchert.trefoil.core.session
 
+import com.tajchert.trefoil.core.model.HostPressureKind
+import com.tajchert.trefoil.core.model.HostPressureLevel
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
@@ -45,7 +47,23 @@ class ServerConfigStreamTest {
     }
 
     @Test fun theSubscriptionAsksForTheSlimShapeAndNeverOmitsProviders() {
-        assertEquals(setOf("workspaceSnapshotsOnDemand", "providerCatalogsOnDemand", "providerCatalogDigests", "providerStatusDeltas"), SERVER_CONFIG_SUBSCRIPTION_INPUT.keys)
+        assertEquals(setOf("workspaceSnapshotsOnDemand", "providerCatalogsOnDemand", "providerCatalogDigests", "providerStatusDeltas", "omitKeybindings", "hostPressure"), SERVER_CONFIG_SUBSCRIPTION_INPUT.keys)
         assertNull(SERVER_CONFIG_SUBSCRIPTION_INPUT["omitProviders"])
+    }
+
+    @Test fun hostPressureParsesLeniently() {
+        val full = parseHostPressure(event("""{"memory":"severe","cpu":"elevated","io":"none","disk":"severe","diskFreeBytes":4096,
+            "heaviestAgents":[{"threadId":"t1","agent":"claude","memoryBytes":2048,"cpuCores":1.5},{"threadId":null,"agent":"codex","memoryBytes":1,"cpuCores":null},{"agent":""},{"agent":"x","threadId":"t2"}],
+            "severeSince":{"memory":123,"disk":456,"cpu":"bad"}}"""))!!
+        assertEquals(HostPressureLevel.Severe, full.memory); assertEquals(HostPressureLevel.Elevated, full.cpu)
+        assertEquals(HostPressureLevel.None, full.io); assertEquals(4096L, full.diskFreeBytes)
+        assertEquals(listOf("t1", null, "t2"), full.heaviestAgents.map { it.threadId })
+        assertEquals(1.5, full.heaviestAgents[0].cpuCores!!, 0.0); assertNull(full.heaviestAgents[1].cpuCores)
+        assertEquals(mapOf(HostPressureKind.Memory to 123L, HostPressureKind.Disk to 456L), full.severeSince)
+        // An older server omits the episodes, an additive level reads as none, unknown keys are ignored.
+        val old = parseHostPressure(event("""{"memory":"severe","cpu":"future","io":"none","disk":"none","diskFreeBytes":null,"heaviestAgents":[],"extra":1}"""))!!
+        assertNull(old.severeSince); assertNull(old.diskFreeBytes); assertEquals(HostPressureLevel.None, old.cpu)
+        assertNull("Not a pressure", parseHostPressure(event("""{"unrelated":true}""")))
+        assertNull(parseHostPressure(null))
     }
 }

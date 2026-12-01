@@ -3,6 +3,7 @@
  */
 package com.tajchert.trefoil.ui
 
+import com.tajchert.trefoil.core.model.ConnectionStatus
 import com.tajchert.trefoil.core.model.ProviderInstance
 import com.tajchert.trefoil.core.model.ThreadSummary
 import java.time.Instant
@@ -20,8 +21,8 @@ internal fun formatWorkDuration(elapsedMillis: Long): String {
     val minutes = seconds / 60
     return when { seconds < 60 -> "${seconds}s"; minutes < 60 -> "${minutes}m"; else -> "${minutes / 60}h ${minutes % 60}m" }
 }
-internal fun threadStatusLabel(thread: ThreadSummary, now: Long): String {
-    val status = threadIndicator(thread)
+internal fun threadStatusLabel(thread: ThreadSummary, now: Long, connection: ConnectionStatus = ConnectionStatus.Connected): String {
+    val status = threadIndicator(thread, connection)
     val anchor = when (status.kind) {
         "working" -> threadWorkStartedAt(thread)
         "waiting" -> thread.latestRunCompletedAt

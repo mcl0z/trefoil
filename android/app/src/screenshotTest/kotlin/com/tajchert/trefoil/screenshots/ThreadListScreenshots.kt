@@ -3,20 +3,28 @@ package com.tajchert.trefoil.screenshots
 import android.content.res.Configuration
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.tooling.preview.Preview
 import com.android.tools.screenshot.PreviewTest
 import com.tajchert.trefoil.core.model.ConnectionStatus
+import com.tajchert.trefoil.core.model.HostPressure
+import com.tajchert.trefoil.core.model.HostPressureAgent
+import com.tajchert.trefoil.core.model.HostPressureKind
+import com.tajchert.trefoil.core.model.HostPressureLevel
 import com.tajchert.trefoil.core.model.ProviderInstance
 import com.tajchert.trefoil.core.model.ProviderUsageLimits
 import com.tajchert.trefoil.core.model.UsageLimitWindow
 import com.tajchert.trefoil.core.session.ComposerDraft
 import com.tajchert.trefoil.core.session.ComposerDraftKey
 import com.tajchert.trefoil.ui.ComposerDraftUi
+import com.tajchert.trefoil.ui.HostPressurePill
 import com.tajchert.trefoil.ui.ThreadList
 import com.tajchert.trefoil.ui.TrefoilTheme
 import com.tajchert.trefoil.ui.adaptive.LocalCompactHeight
@@ -206,3 +214,57 @@ fun ThreadList_SelectedRow_340x800_Dark() = WideList(dark = true, selectedId = "
 @Preview(showBackground = true, widthDp = 340, heightDp = 800)
 @Composable
 fun ThreadList_FontScale13_340x800() = WideList(chrome = navChrome, selectedId = "t-recent", fontScale = 1.3f)
+
+/** The environment is not live: active threads say Reconnecting / Offline instead of Working, settled ones are unchanged. */
+private fun activeThreads() = listOf(
+    ScreenshotFixtures.thread("t-run", "Add SSH host key check", status = "running", updatedMinutesAgo = 2, latestMessage = "Reading the pinned fingerprints", branch = "feat/host-keys"),
+    ScreenshotFixtures.thread("t-ask", "Pick a release name", pendingRequestKind = "user_input", updatedMinutesAgo = 12, latestMessage = "Which codename should 0.15 use?"),
+    ScreenshotFixtures.thread("t-done", "Rotate pairing tokens", updatedMinutesAgo = 90, latestMessage = "Tokens rotate on every pairing now."),
+)
+
+@PreviewTest
+@Preview(showBackground = true, widthDp = 400, heightDp = 420)
+@Composable
+fun ThreadList_Reconnecting_Light() {
+    TrefoilTheme(darkTheme = false) { ThreadList(ScreenshotFixtures.connectedState(activeThreads()).copy(connection = ConnectionStatus.Reconnecting), select = {}, create = {}) }
+}
+
+@PreviewTest
+@Preview(showBackground = true, widthDp = 400, heightDp = 420, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+fun ThreadList_Offline_Dark() {
+    TrefoilTheme(darkTheme = true) { ThreadList(ScreenshotFixtures.connectedState(activeThreads()).copy(connection = ConnectionStatus.Disconnected), select = {}, create = {}) }
+}
+
+private fun pressureState(pressure: HostPressure) = ScreenshotFixtures.connectedState(activeThreads()).copy(hostPressure = pressure)
+private val memoryPressure = HostPressure(
+    memory = HostPressureLevel.Severe, severeSince = mapOf(HostPressureKind.Memory to 1_000L),
+    heaviestAgents = listOf(HostPressureAgent("t-run", "claude", 3_221_225_472, 1.5), HostPressureAgent(null, "codex", 805_306_368, null)),
+)
+
+/** Severe memory pressure: a collapsed pill above the FAB, and a warning icon on the thread whose agent is the heaviest. */
+@PreviewTest
+@Preview(showBackground = true, widthDp = 400, heightDp = 560)
+@Composable
+fun ThreadList_HostPressure_Light() {
+    TrefoilTheme(darkTheme = false) { ThreadList(pressureState(memoryPressure), select = {}, create = {}) }
+}
+
+@PreviewTest
+@Preview(showBackground = true, widthDp = 400, heightDp = 560, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+fun ThreadList_HostPressure_Dark() {
+    TrefoilTheme(darkTheme = true) { ThreadList(pressureState(memoryPressure), select = {}, create = {}) }
+}
+
+@PreviewTest
+@Preview(showBackground = true, widthDp = 400, heightDp = 560)
+@Composable
+fun HostPressurePill_Expanded_Light() {
+    val pressure = memoryPressure.copy(disk = HostPressureLevel.Severe, diskFreeBytes = 536_870_912)
+    TrefoilTheme(darkTheme = false) {
+        Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.BottomStart) {
+            HostPressurePill(pressure, pressure.severeKinds, activeThreads(), onHide = {}, onOpenThread = {}, startExpanded = true)
+        }
+    }
+}

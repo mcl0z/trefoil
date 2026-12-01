@@ -3,27 +3,70 @@
  */
 package com.tajchert.trefoil.core.session
 
+import com.tajchert.trefoil.core.model.HostPressure
+import com.tajchert.trefoil.core.model.HostPressureAgent
+import com.tajchert.trefoil.core.model.HostPressureKind
+import com.tajchert.trefoil.core.model.HostPressureLevel
 import com.tajchert.trefoil.core.model.ModelOption
 import com.tajchert.trefoil.core.protocol.objects
 import com.tajchert.trefoil.core.protocol.string
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 
 /**
  * `subscribeServerConfig` opt-ins of T3 mobile (#35072): providers without per-cwd `workspaceSnapshots`, a
  * `catalogDigest` in place of machine slash commands and skills (Trefoil reads neither), and provider changes as
  * `providerStatusDeltas`. All are `Schema.optional`; older servers drop the keys and send the full shape.
+ *
+ * Also `omitKeybindings` (Trefoil has no keybinding UI, so the rules and their updates are dead weight) and
+ * `hostPressure` (the server then streams `hostPressureUpdated`). The `hostPressure` capability is only advertised in
+ * the config this very subscription returns, so the opt-in cannot wait for it: like the others it is optional and an
+ * older server drops it, sending no such events. Everything that consumes the events checks they arrive.
  */
 internal val SERVER_CONFIG_SUBSCRIPTION_INPUT: JsonObject = buildJsonObject {
     put("workspaceSnapshotsOnDemand", true)
     put("providerCatalogsOnDemand", true)
     put("providerCatalogDigests", true)
     put("providerStatusDeltas", true)
+    put("omitKeybindings", true)
+    put("hostPressure", true)
+}
+
+/**
+ * T3 `HostPressure` of a `hostPressureUpdated` payload or a snapshot's `hostPressure`, leniently: unknown levels read
+ * as `none` (additive wire), unreadable agents are skipped, and a payload without any level is not a pressure at all.
+ */
+internal fun parseHostPressure(value: JsonElement?): HostPressure? {
+    val pressure = value as? JsonObject ?: return null
+    fun level(key: String) = when ((pressure[key] as? JsonPrimitive)?.contentOrNull) {
+        "severe" -> HostPressureLevel.Severe
+        "elevated" -> HostPressureLevel.Elevated
+        else -> HostPressureLevel.None
+    }
+    if (listOf("memory", "cpu", "io", "disk").none { pressure[it] is JsonPrimitive }) return null
+    val agents = pressure.objects("heaviestAgents").mapNotNull { agent ->
+        val name = agent.string("agent").takeIf { it.isNotBlank() } ?: return@mapNotNull null
+        HostPressureAgent(
+            threadId = (agent["threadId"] as? JsonPrimitive)?.takeUnless { it is JsonNull }?.contentOrNull?.takeIf { it.isNotBlank() },
+            agent = name,
+            memoryBytes = (agent["memoryBytes"] as? JsonPrimitive)?.longOrNull ?: 0L,
+            cpuCores = (agent["cpuCores"] as? JsonPrimitive)?.doubleOrNull,
+        )
+    }
+    val since = (pressure["severeSince"] as? JsonObject)?.let { episodes ->
+        HostPressureKind.entries.mapNotNull { kind -> (episodes[kind.wire] as? JsonPrimitive)?.longOrNull?.let { kind to it } }.toMap()
+    }
+    return HostPressure(level("memory"), level("cpu"), level("io"), level("disk"),
+        diskFreeBytes = (pressure["diskFreeBytes"] as? JsonPrimitive)?.longOrNull, heaviestAgents = agents, severeSince = since)
 }
 
 /** The provider lists a `providerStatusDeltas` entry may leave out when they equal the last list sent. */

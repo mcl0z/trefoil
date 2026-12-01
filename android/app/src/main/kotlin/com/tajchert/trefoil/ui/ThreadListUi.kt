@@ -37,13 +37,36 @@ import kotlin.coroutines.coroutineContext
 internal data class ThreadShelf(val title: String, val threads: List<ThreadSummary>)
 internal data class ThreadIndicator(val label: String, val kind: String)
 
-internal fun threadIndicator(thread: ThreadSummary): ThreadIndicator {
+/** Indicator kinds [threadConnectionIndicator] produces. */
+internal val ThreadConnectionKinds = setOf("connecting", "reconnecting", "offline")
+
+/**
+ * T3 `resolveThreadConnectionStatus`: a thread the agent is still running (or idle on background work holding its
+ * completion) shows the environment's connection instead, since its status can no longer be trusted. Null when the
+ * connection is live or the thread is not active.
+ */
+internal fun threadConnectionIndicator(thread: ThreadSummary, connection: ConnectionStatus): ThreadIndicator? {
+    val held = thread.completionHeldBackgroundWork && thread.status != "failed"
+    val status = (thread.activityRunStatus ?: thread.status).lowercase(Locale.ROOT)
+    if (!held && status !in setOf("preparing", "queued", "starting", "running", "waiting")) return null
+    return when (connection) {
+        ConnectionStatus.Connected -> null
+        ConnectionStatus.Connecting -> ThreadIndicator("Connecting", "connecting")
+        ConnectionStatus.Reconnecting -> ThreadIndicator("Reconnecting", "reconnecting")
+        ConnectionStatus.Disconnected, ConnectionStatus.Error -> ThreadIndicator("Offline", "offline")
+    }
+}
+
+/** [connection] defaults to live, which leaves the indicator on the thread's own status. */
+internal fun threadIndicator(thread: ThreadSummary, connection: ConnectionStatus = ConnectionStatus.Connected): ThreadIndicator {
     val requests = listOfNotNull(thread.pendingRequestKind, thread.pendingChildRequestKind).map { it.lowercase(Locale.ROOT) }
     val status = (if (thread.completionHeldBackgroundWork && thread.status != "failed") "idle" else thread.activityRunStatus ?: thread.status).lowercase(Locale.ROOT)
+    val offline = threadConnectionIndicator(thread, connection)
     return when {
         requests.any { it.contains("approval") } || status.contains("approval") -> ThreadIndicator("Needs approval", "attention")
         requests.any { it.contains("input") } || status in setOf("waiting_for_input", "awaiting_input") -> ThreadIndicator("Needs input", "input")
         requests.isNotEmpty() -> ThreadIndicator("Needs attention", "attention")
+        offline != null -> offline
         thread.blockedOnThreadWait == true -> ThreadIndicator("Waiting", "waiting")
         status in setOf("preparing", "queued", "starting", "running", "waiting", "working", "streaming") -> ThreadIndicator(if (status == "queued") "Queued" else "Working", "working")
         status in setOf("failed", "error", "interrupted") -> ThreadIndicator(if (status == "interrupted") "Interrupted" else "Failed", "error")
@@ -328,6 +351,9 @@ internal fun ThreadList(
                     }
                 }
             }
+            // The FAB sits at the end; the pill leaves room for it and for the system bars.
+            HostPressureHost(state, now, select, Modifier.align(Alignment.BottomStart).navigationBarsPadding()
+                .padding(start = 16.dp, end = if (railBeside) 16.dp else 88.dp, bottom = 16.dp).avoidSnackbar())
             if (!railBeside) NewThreadFab(canCreate, create, Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(end = 16.dp, bottom = 16.dp).avoidSnackbar())
         }
     }

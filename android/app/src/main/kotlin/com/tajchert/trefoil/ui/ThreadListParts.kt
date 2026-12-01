@@ -248,7 +248,7 @@ internal fun threadAwaitsWork(thread: ThreadSummary): Boolean =
         thread.blockedOnThreadWait == true && (thread.activityRunStatus ?: thread.status).lowercase(java.util.Locale.ROOT) in
             setOf("preparing", "queued", "starting", "running", "waiting", "working", "streaming")
 
-internal fun threadRowMark(thread: ThreadSummary): RowMark = when (threadIndicator(thread).kind) {
+internal fun threadRowMark(thread: ThreadSummary, connection: ConnectionStatus = ConnectionStatus.Connected): RowMark = when (threadIndicator(thread, connection).kind) {
     "working" -> RowMark.Working
     "error" -> RowMark.Error
     "waiting" -> if (threadAwaitsWork(thread)) RowMark.Waiting else doneMark(thread)
@@ -259,8 +259,8 @@ private fun doneMark(thread: ThreadSummary) =
     if (thread.latestRunCompletedAt != null || thread.status.equals("completed", ignoreCase = true)) RowMark.Done else RowMark.None
 
 /** Right-aligned row time: work duration while working, otherwise time since the last update. */
-internal fun threadRowTime(thread: ThreadSummary, now: Long): String {
-    if (threadIndicator(thread).kind == "working") threadWorkStartedAt(thread)?.let(::validThreadInstant)?.let { return formatWorkDuration(now - it) }
+internal fun threadRowTime(thread: ThreadSummary, now: Long, connection: ConnectionStatus = ConnectionStatus.Connected): String {
+    if (threadIndicator(thread, connection).kind == "working") threadWorkStartedAt(thread)?.let(::validThreadInstant)?.let { return formatWorkDuration(now - it) }
     return relativeThreadTime(thread.updatedAt ?: thread.latestRunCompletedAt ?: thread.createdAt, now)
 }
 
@@ -269,8 +269,8 @@ internal fun threadRowTime(thread: ThreadSummary, now: Long): String {
 internal fun ThreadRow(state: ClientState, thread: ThreadSummary, project: Project?, now: Long, selected: Boolean,
                        onAction: (ThreadTarget, ThreadAction, String?) -> Unit, replyDraft: ComposerDraft? = null, tabletChrome: Boolean = false, select: () -> Unit) {
     val c = Tf.colors
-    val indicator = threadIndicator(thread)
-    val mark = threadRowMark(thread)
+    val indicator = threadIndicator(thread, state.connection)
+    val mark = threadRowMark(thread, state.connection)
     val title = thread.title.ifBlank { "Untitled conversation" }
     val compact = LocalCompactHeight.current
     var menu by remember { mutableStateOf(false) }
@@ -299,7 +299,8 @@ internal fun ThreadRow(state: ClientState, thread: ThreadSummary, project: Proje
                 Column(Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(title, Modifier.weight(1f), style = TrefoilType.rowTitle, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        RowTime(thread, indicator, mark, now)
+                        hostPressureThreadNote(state, thread)?.let { HostPressureRowIcon(it) }
+                        RowTime(thread, indicator, mark, now, state.connection)
                     }
                     val preview = thread.latestMessage.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() }
                     val needs = indicator.kind in setOf("attention", "input")
@@ -312,6 +313,12 @@ internal fun ThreadRow(state: ClientState, thread: ThreadSummary, project: Proje
                             DraftPreview(draftLine, Modifier.weight(1f, fill = false))
                         }
                         draftLine != null -> DraftPreview(draftLine)
+                        // The agent's status is unknown while the environment is not live: say so, keep the preview beside it.
+                        indicator.kind in ThreadConnectionKinds -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Icon(TfIcons.WifiOff, null, Modifier.size(14.dp), tint = c.muted)
+                            Text(indicator.label, style = TrefoilType.preview, color = c.muted, maxLines = 1, softWrap = false)
+                            if (preview != null) Text("· $preview", Modifier.weight(1f, fill = false), style = TrefoilType.preview, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
                         // A waiting thread always names what it wants; the label keeps its width and the preview gives way.
                         needs -> Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(indicator.label, style = TrefoilType.preview, color = c.amber, maxLines = 1, softWrap = false)
@@ -412,10 +419,10 @@ internal fun DraftRow(draft: ComposerDraft, project: Project, now: Long, onOpen:
 }
 
 @Composable
-private fun RowTime(thread: ThreadSummary, indicator: ThreadIndicator, mark: RowMark, now: Long) {
+private fun RowTime(thread: ThreadSummary, indicator: ThreadIndicator, mark: RowMark, now: Long, connection: ConnectionStatus) {
     val c = Tf.colors
-    val time = threadRowTime(thread, now)
-    val status = if (indicator.kind == "ready") "" else threadStatusLabel(thread, now)
+    val time = threadRowTime(thread, now, connection)
+    val status = if (indicator.kind == "ready") "" else threadStatusLabel(thread, now, connection)
     val description = when { status.isBlank() -> time; time.isBlank() || status.endsWith(time) -> status; else -> "$status, $time" }
     Row(Modifier.semantics(mergeDescendants = true) { contentDescription = description },
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
