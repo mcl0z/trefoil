@@ -348,12 +348,10 @@ internal fun RequestCard(request: RuntimeRequest, enabled: Boolean, respond: (St
                     Icon(TfIcons.Terminal, null, Modifier.size(18.dp), tint = c.amber)
                     Text(request.title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
                 }
-                if (request.detail.isNotBlank()) SelectionContainer {
-                    Text(request.detail, Modifier.fillMaxWidth().background(c.s2, RoundedCornerShape(10.dp)).padding(horizontal = 10.dp, vertical = 8.dp), style = TrefoilType.mono, maxLines = 6, overflow = TextOverflow.Ellipsis)
-                }
+                if (request.detail.isNotBlank()) ApprovalDetailText(request.detail, TrefoilType.mono, c.text, Modifier.fillMaxWidth().background(c.s2, RoundedCornerShape(10.dp)).padding(horizontal = 10.dp, vertical = 8.dp))
             } else {
                 Text(request.title, style = MaterialTheme.typography.titleSmall)
-                if (request.detail.isNotBlank()) SelectionContainer { Text(request.detail, style = MaterialTheme.typography.bodyMedium, color = c.muted) }
+                if (request.detail.isNotBlank()) ApprovalDetailText(request.detail, MaterialTheme.typography.bodyMedium, c.muted)
             }
             if (!request.canApprove) Text("This request is not supported here. Open another T3 client to respond.", style = MaterialTheme.typography.bodySmall, color = c.muted)
             else {
