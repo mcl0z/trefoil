@@ -207,3 +207,12 @@ The keep-alive notification still shows only the machine name. Agent alerts use 
 Shipped (unreleased): issue chips on the thread header open a links sheet, where each link can be unlinked behind a confirmation. An Issues destination (fifth rail or drawer entry) appears only when the server advertises `capabilities.issues`. It has a list with filters (state, involvement, project, labels, assignee, sort), search, pagination and pull to refresh. Issue detail shows the body, activity (comments and events), older comments, linked PRs and linked threads. From detail, the current thread can be linked or unlinked. "Start thread" opens the New thread sheet with the composer prefilled, and the issue is linked once the thread exists. Issue links in chat open the issue screen when they match a known tracker. Wire contract: [issue trackers](../protocol/ISSUES.md).
 
 Not included: issue comments and state changes, saved views, and tracker connect or settings. Those are set up in T3 on a computer.
+
+## Catch-up with T3 Code, stream D (unreleased)
+
+- Send now / Steer are not offered into a turn that is already stopping (a pending interrupt request), except for slash commands, as in T3.
+- Approval and input text names the characters a screen would not draw (`U+XXXX`, `\r`, `\b`, `\e`) and caps very long text to a head and a tail with a hidden-count note; emoji joiners stay inside emoji.
+- Snooze has an "Indefinitely" preset, sent as T3's `9999-12-31T23:59:59.000Z` sentinel; `indefiniteSnoozeLabel` gives the ∞ label, but Trefoil shows no snooze wake time anywhere yet, so nothing displays it.
+- An assistant reply has a Share button that opens the system share sheet with its text (capped at 100,000 characters).
+- Long-press a side chat chip (or use its accessibility action) for Delete side chat, confirmed in a dialog and sent once as `thread.delete`; offered only while the shell is writable.
+- Not included: the `html_render` theme subscription (`subscribeHtmlPreviewTheme`, capability `htmlPreviewTheme`).
