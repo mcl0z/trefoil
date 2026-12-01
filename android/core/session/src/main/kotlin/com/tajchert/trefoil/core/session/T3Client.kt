@@ -245,8 +245,17 @@ class T3Client(
     private var historyLoading = false
     private var historyError: String? = null
     private var historyCursorKey = 0
-    /** Connection generation whose server lacks `/api/orchestration/threads/{id}/bounded` (404 without a typed body). */
+    /**
+     * Identity of the history top: the key of the oldest held row (or, with nothing held, of the window's oldest row).
+     * The server encodes its snapshot sequence into each cursor, so a refetch returns a new cursor string for the same top;
+     * the held cursor stays valid and is kept while this identity is unchanged.
+     */
+    private var historyTopKey: String? = null
+    /** Connection generation whose server lacks the orchestration thread routes (two consecutive 404s without a typed body). */
     private var historyUnsupportedEpoch = -1L
+    /** Consecutive untyped 404s from the thread routes in [historyMissEpoch]; one can be a proxy during a server restart. */
+    private var historyRouteMisses = 0
+    private var historyMissEpoch = -1L
     /** The server rejected the held cursor: the next window replaces the held history instead of keeping it. */
     private var historyResetPending = false
     // Memory only: navigation/foreground refreshes retain content without writing transcripts to disk. A retained state
@@ -1363,8 +1372,9 @@ class T3Client(
     private class BoundedWindow(val projection: JsonObject, val cursor: String?, val hasMore: Boolean)
     /**
      * Reads the selected thread's latest window: `GET /api/orchestration/threads/{id}/bounded` (which also reports the
-     * history cursor), or the `orchestration.getThreadProjection` RPC on a server without that route (a 404 without a
-     * typed body), which then stays in use for the rest of the connection and hides older history. A read; never replayed.
+     * history cursor), or the `orchestration.getThreadProjection` RPC when that route answers a 404 without a typed body.
+     * After two consecutive such 404s the RPC stays in use for the connection and older history is hidden; an RPC answer
+     * too large to read clears that, so the next refetch tries the route again. A read; never replayed.
      */
     private suspend fun boundedWindow(threadId: String, epoch: Long): BoundedWindow {
         val route = synchronized(lifecycleLock) {
@@ -1377,13 +1387,34 @@ class T3Client(
             try {
                 val body = authorizedFetch(environment, "GET", url, requestTimeoutMillis, headers = ORCHESTRATION_HEADERS)
                 val projection = body["projection"] as? JsonObject ?: error("Thread refresh returned no projection")
+                synchronized(lifecycleLock) { routeAnswered(epoch) }
                 return BoundedWindow(projection, body.cursor("historyCursor"), body.flagTrue("hasMoreHistory"))
             } catch (error: HttpFailure) {
                 if (error.status != 404 || error.body?.get("_tag") != null) throw error
-                synchronized(lifecycleLock) { if (epoch == generation && historyUnsupportedEpoch != epoch) { historyUnsupportedEpoch = epoch; publishHistory() } }
+                synchronized(lifecycleLock) { routeMissing(epoch) }
             }
         }
-        return BoundedWindow(rpc("orchestration.getThreadProjection", buildJsonObject { put("threadId", threadId) }, epoch).jsonObject, null, false)
+        try {
+            return BoundedWindow(rpc("orchestration.getThreadProjection", buildJsonObject { put("threadId", threadId) }, epoch).jsonObject, null, false)
+        } catch (error: FrameTooLarge) {
+            // The full transcript does not fit; the bounded route is the only way to open this thread, so try it again.
+            synchronized(lifecycleLock) { if (epoch == generation) { historyRouteMisses = 0; if (historyUnsupportedEpoch == epoch) { historyUnsupportedEpoch = -1L; publishHistory() } } }
+            throw error
+        }
+    }
+    /** A thread route answered: earlier untyped 404s were transient. Caller holds [lifecycleLock]. */
+    private fun routeAnswered(epoch: Long) {
+        if (epoch == generation && historyMissEpoch == epoch) historyRouteMisses = 0
+    }
+    /**
+     * A thread route answered 404 without a typed body. The second in a row on this connection marks the routes missing
+     * (an older server). Returns whether they now count as missing. Caller holds [lifecycleLock].
+     */
+    private fun routeMissing(epoch: Long): Boolean {
+        if (epoch != generation) return false
+        if (historyMissEpoch != epoch) { historyMissEpoch = epoch; historyRouteMisses = 0 }
+        if (++historyRouteMisses >= 2 && historyUnsupportedEpoch != epoch) { historyUnsupportedEpoch = epoch; publishHistory() }
+        return historyUnsupportedEpoch == epoch
     }
     /**
      * Shows a fresh bounded [window] of the selected thread, keeping held older rows that still connect to it (see
@@ -1391,18 +1422,27 @@ class T3Client(
      */
     private fun applyWindow(window: JsonObject, cursor: String?, hasMore: Boolean) {
         historyWindow = window
-        val held = if (historyResetPending) HeldHistory.EMPTY else heldHistory
-        val (value, next) = ThreadHistoryMerge.reconcileWindow(window, held, cursor, hasMore)
-        // A load of a cursor this window replaced is dropped when it answers; it no longer counts as loading.
-        if (next.cursor != heldHistory.cursor) historyLoading = false
+        val reset = historyResetPending
+        val held = if (reset) HeldHistory.EMPTY else heldHistory
+        val (value, reconciled) = ThreadHistoryMerge.reconcileWindow(window, held, cursor, hasMore)
+        val top = ThreadHistoryMerge.topKey(if (reconciled.expanded) reconciled.olderRows else ThreadHistoryMerge.visibleRows(value))
+        // Same top: the held cursor (and a load reading it) stays; the window's new cursor string names the same place.
+        val sameTop = !reset && top != null && top == historyTopKey && heldHistory.cursor != null && (reconciled.expanded || hasMore)
+        val next = if (sameTop && !reconciled.expanded) reconciled.copy(cursor = heldHistory.cursor, hasMore = heldHistory.hasMore) else reconciled
+        if (!sameTop && (next.cursor != heldHistory.cursor || top != historyTopKey)) {
+            // A load of the top this window replaced is dropped when it answers; it no longer counts as loading.
+            historyLoading = false
+            historyCursorKey++
+        }
         historyResetPending = false
-        setHeldHistory(next)
+        heldHistory = next; historyTopKey = top
         applyProjection(value)
         publishHistory()
     }
+    /** A page merged: a new history top. Caller holds [lifecycleLock]. */
     private fun setHeldHistory(next: HeldHistory) {
-        if (next.cursor != heldHistory.cursor) historyCursorKey++
-        heldHistory = next
+        historyCursorKey++
+        heldHistory = next; historyTopKey = ThreadHistoryMerge.topKey(next.olderRows)
     }
     /**
      * Drops the selected thread's older rows and paging state, so the next window starts from its snapshot. A thread
@@ -1418,7 +1458,7 @@ class T3Client(
             threadProjections.put(environmentId to threadId, CachedThread(window, threadPresentation(window)))
         }
         if (heldHistory.cursor != null) historyCursorKey++
-        heldHistory = HeldHistory.EMPTY; historyWindow = null; historyLoading = false; historyError = null; historyResetPending = false
+        heldHistory = HeldHistory.EMPTY; historyTopKey = null; historyWindow = null; historyLoading = false; historyError = null; historyResetPending = false
     }
     /** Publishes [ClientState.threadHistory] for the selected thread. Caller holds [lifecycleLock]. */
     private fun publishHistory() {
@@ -1468,6 +1508,7 @@ class T3Client(
                 pages++
                 val page = try { historyPage(read, requestCursor) } catch (error: CancellationException) { throw error }
                 catch (error: Exception) { return historyFailed(read, requestCursor, error) }
+                synchronized(lifecycleLock) { routeAnswered(read.epoch) }
                 val keepPaging = page.hasMore && !ThreadHistoryMerge.startsTurn(page.items)
                 if (keepPaging && (page.nextCursor == null || page.nextCursor == requestCursor)) return historyFinished(read, requestCursor, HISTORY_NOT_ADVANCED)
                 val more = keepPaging && pages < MAX_HISTORY_PAGES
@@ -1501,8 +1542,11 @@ class T3Client(
         val failure = error as? HttpFailure
         return when {
             failure?.status == 404 && failure.body?.get("_tag") == null -> synchronized(lifecycleLock) {
-                // The route is missing: an older server. Hide older history for the rest of the connection.
-                if (read.epoch == generation) { historyUnsupportedEpoch = generation; if (historyCurrent(read, cursor)) historyLoading = false; publishHistory() }
+                // A second untyped 404 in a row means the route is missing (an older server): hide older history for the
+                // rest of the connection. A single one may be a proxy while the server restarts; it stays retryable.
+                if (!routeMissing(read.epoch)) return historyFinished(read, cursor, HISTORY_FAILED)
+                if (historyCurrent(read, cursor)) historyLoading = false
+                publishHistory()
                 Result.failure(UnsupportedOperationException(HISTORY_FAILED))
             }
             failure?.status == 404 -> historyFinished(read, cursor, HISTORY_THREAD_GONE)

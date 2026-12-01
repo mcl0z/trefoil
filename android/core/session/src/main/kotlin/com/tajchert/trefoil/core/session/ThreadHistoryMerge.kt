@@ -101,14 +101,21 @@ internal object ThreadHistoryMerge {
     fun reconcileWindow(window: JsonObject, held: HeldHistory, windowCursor: String?, windowHasMore: Boolean): Pair<JsonObject, HeldHistory> {
         val reset = window to HeldHistory(emptyList(), windowCursor, windowHasMore)
         if (!held.expanded) return reset
-        val rows = visibleRows(window)
-        // A window can carry stop requests from before its range; they say nothing about where it starts.
-        val oldest = (rows.firstOrNull { it.obj("item").string("type") != "run_interrupt_request" } ?: rows.firstOrNull()) ?: return reset
+        val oldest = oldestRow(visibleRows(window)) ?: return reset
         val overlap = held.olderRows.indexOfFirst { rowKey(it) == rowKey(oldest) }
         if (overlap < 0) return reset
         val merged = mergeOlderPage(window, HistoryPage(held.olderRows.subList(0, overlap), held.cursor, held.hasMore, held.subagents, 0))
         return merged to HeldHistory(visibleRows(merged), held.cursor, held.hasMore, held.subagents)
     }
+
+    /**
+     * Identity of the history top of position-ordered [rows]: the key of the oldest row. A window can carry stop requests
+     * from before its range; they say nothing about where it starts, so the oldest other row counts.
+     */
+    fun topKey(rows: List<JsonObject>): String? = oldestRow(rows)?.let(::rowKey)
+
+    private fun oldestRow(rows: List<JsonObject>): JsonObject? =
+        rows.firstOrNull { it.obj("item").string("type") != "run_interrupt_request" } ?: rows.firstOrNull()
 
     /** Visible rows in position order (the stable sort keeps wire order for rows without one). */
     fun visibleRows(projection: JsonObject): List<JsonObject> =

@@ -18,7 +18,7 @@ import java.util.concurrent.atomic.AtomicInteger
 class ThreadHistorySessionTest {
     private class Fixture(val snapshotCursor: String = "c-1") : AutoCloseable {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        val client = T3Client(scope)
+        val client = T3Client(scope, maxFrameChars = 16_384)
         val server = MockWebServer()
         val historyRequests = CopyOnWriteArrayList<RecordedRequest>()
         val boundedRequests = AtomicInteger()
@@ -26,6 +26,8 @@ class ThreadHistorySessionTest {
         @Volatile var subscribePayload: JsonObject? = null
         @Volatile var threadSocket: Pair<WebSocket, String>? = null
         @Volatile var boundedRoute = true
+        /** The projection RPC answers with more than the client's frame limit. */
+        @Volatile var bigRpc = false
         @Volatile var history: (String) -> MockResponse = { json(IssueWireTest.fixture("history-page.json").toString()) }
         /** When set, a history request waits for it before answering. */
         @Volatile var gate: CountDownLatch? = null
@@ -74,7 +76,8 @@ class ThreadHistorySessionTest {
                     }
                     "orchestration.getThreadProjection" -> {
                         projectionRpcs.incrementAndGet()
-                        complete(webSocket, id, bounded(snapshotCursor).obj("projection").toString())
+                        val projection = bounded(snapshotCursor).obj("projection")
+                        complete(webSocket, id, (if (bigRpc) JsonObject(projection + ("pad" to JsonPrimitive("a".repeat(20_000)))) else projection).toString())
                     }
                 }
             }
@@ -100,6 +103,13 @@ class ThreadHistorySessionTest {
             fun complete(ws: WebSocket, id: String, value: String) { ws.send("""{"_tag":"Exit","requestId":"$id","exit":{"_tag":"Success","value":$value}}""") }
             fun chunk(ws: WebSocket, id: String, value: String) { ws.send("""{"_tag":"Chunk","requestId":"$id","values":[$value]}""") }
             fun bounded(cursor: String?): JsonObject = JsonObject(IssueWireTest.fixture("bounded-snapshot.json") + ("historyCursor" to JsonPrimitive(cursor)))
+            /** A window that slid past the fixture's rows: it holds only [indices]. */
+            fun slid(cursor: String, indices: List<Int>): JsonObject {
+                val body = bounded(cursor)
+                val rows = indices.mapIndexed { position, index -> JsonObject(row(index) + ("position" to JsonPrimitive(position))) }
+                val projection = JsonObject(body.obj("projection") + mapOf("visibleTurnItems" to JsonArray(rows), "turnItems" to JsonArray(rows.map { it.obj("item") })))
+                return JsonObject(body + ("projection" to projection))
+            }
             fun snapshot(body: JsonObject) = buildJsonObject {
                 put("kind", "snapshot"); put("projection", body.obj("projection"))
                 put("historyCursor", body["historyCursor"]!!); put("hasMoreHistory", body["hasMoreHistory"]!!)
@@ -197,15 +207,15 @@ class ThreadHistorySessionTest {
             f.open()
             val load = async { f.client.loadEarlierHistory() }
             assertTrue(withContext(Dispatchers.IO) { f.historyArrived.await(5, TimeUnit.SECONDS) })
-            // The window slid past everything held: a new cursor replaces the one the page was read for.
+            // The window slid past everything held: a new top replaces the one the page was read for.
             val loadingKey = f.client.state.value.threadHistory.cursorKey
-            f.pushSnapshot(Fixture.bounded("c-new"))
+            f.pushSnapshot(Fixture.slid("c-new", listOf(10, 11)))
             withTimeout(5000) { f.client.state.first { it.threadHistory.load == HistoryLoadState.Idle && it.threadHistory.cursorKey != loadingKey } }
             val key = f.client.state.value.threadHistory.cursorKey
             f.gate!!.countDown()
             assertTrue(load.await().isSuccess)
             val state = f.client.state.value
-            assertEquals(listOf("message-3", "message-4"), ids(state))
+            assertEquals(listOf("message-10", "message-11"), ids(state))
             assertEquals(key, state.threadHistory.cursorKey)
             // The next load reads the new cursor.
             f.gate = null
@@ -270,10 +280,13 @@ class ThreadHistorySessionTest {
         Fixture().use { f ->
             f.history = { MockResponse().setResponseCode(404) }
             f.open()
+            // One untyped 404 may be a proxy while the server restarts: still retryable.
+            assertEquals(HISTORY_FAILED, f.client.loadEarlierHistory().exceptionOrNull()?.message)
+            assertTrue(f.client.state.value.threadHistory.supported)
             assertTrue(f.client.loadEarlierHistory().isFailure)
             assertFalse(f.client.state.value.threadHistory.supported)
             assertTrue(f.client.loadEarlierHistory().isSuccess)
-            assertEquals(1, f.historyRequests.size)
+            assertEquals(2, f.historyRequests.size)
         }
     }
 
@@ -282,8 +295,12 @@ class ThreadHistorySessionTest {
             f.boundedRoute = false
             f.open()
             f.pushEvent()
-            val state = withTimeout(5000) { f.client.state.first { !it.threadHistory.supported } }
             withTimeout(5000) { while (f.projectionRpcs.get() == 0) delay(20) }
+            assertTrue(f.client.state.value.threadHistory.supported)
+            f.pushEvent()
+            val state = withTimeout(5000) { f.client.state.first { !it.threadHistory.supported } }
+            withTimeout(5000) { while (f.projectionRpcs.get() < 2) delay(20) }
+            assertEquals(2, f.boundedRequests.get())
             assertEquals(listOf("message-3", "message-4"), ids(state))
             assertTrue(f.client.loadEarlierHistory().isSuccess)
             assertTrue(f.historyRequests.isEmpty())
@@ -301,6 +318,53 @@ class ThreadHistorySessionTest {
             val state = f.client.state.value
             assertEquals((0..4).map { "message-$it" }, ids(state))
             assertEquals(key, state.threadHistory.cursorKey)
+        }
+    }
+
+    @Test fun refetchWithANewCursorForTheSameTopKeepsTheLoad() = runBlocking<Unit> {
+        Fixture().use { f ->
+            f.gate = CountDownLatch(1)
+            f.open()
+            val load = async { f.client.loadEarlierHistory() }
+            assertTrue(withContext(Dispatchers.IO) { f.historyArrived.await(5, TimeUnit.SECONDS) })
+            val key = f.client.state.value.threadHistory.cursorKey
+            // The server encodes its snapshot sequence into the cursor: same window top, new cursor string.
+            f.pushSnapshot(Fixture.bounded("c-1-seq-12"))
+            f.pushEvent()
+            withTimeout(5000) { while (f.boundedRequests.get() == 0) delay(20) }
+            withTimeout(5000) { f.client.state.first { it.canWrite } }
+            assertEquals(key, f.client.state.value.threadHistory.cursorKey)
+            assertEquals(HistoryLoadState.Loading, f.client.state.value.threadHistory.load)
+            f.gate!!.countDown()
+            assertTrue(load.await().isSuccess)
+            val state = f.client.state.value
+            assertEquals((0..4).map { "message-$it" }, ids(state))
+            assertNotEquals(key, state.threadHistory.cursorKey)
+            assertEquals(listOf("c-1"), f.historyRequests.map { it.requestUrl!!.queryParameter("cursor") })
+        }
+    }
+
+    @Test fun anOversizedFallbackRetriesTheBoundedRoute() = runBlocking<Unit> {
+        Fixture().use { f ->
+            f.boundedRoute = false
+            f.open()
+            f.pushEvent()
+            withTimeout(5000) { while (f.projectionRpcs.get() < 1) delay(20) }
+            f.pushEvent()
+            withTimeout(5000) { f.client.state.first { !it.threadHistory.supported } }
+            withTimeout(5000) { while (f.projectionRpcs.get() < 2) delay(20) }
+            // Stuck on the RPC, the long thread no longer fits: it closes and the routes count as present again.
+            f.bigRpc = true
+            f.pushEvent()
+            withTimeout(5000) { f.client.state.first { it.error == THREAD_TOO_LARGE } }
+            assertTrue(f.client.state.value.threadHistory.supported)
+            f.bigRpc = false; f.boundedRoute = true
+            val before = f.boundedRequests.get()
+            f.client.selectThread(Fixture.THREAD)
+            withTimeout(5000) { f.client.state.first { it.selectedThreadId == Fixture.THREAD && it.canWrite } }
+            f.pushEvent()
+            withTimeout(5000) { while (f.boundedRequests.get() == before) delay(20) }
+            assertTrue(f.client.state.value.threadHistory.supported)
         }
     }
 }
