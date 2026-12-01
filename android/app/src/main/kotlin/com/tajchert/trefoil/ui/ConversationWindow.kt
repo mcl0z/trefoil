@@ -3,6 +3,9 @@
  */
 package com.tajchert.trefoil.ui
 
+import com.tajchert.trefoil.core.model.HistoryLoadState
+import com.tajchert.trefoil.core.model.ThreadHistoryState
+
 /** User turns shown when a thread opens, and how many more each "Load earlier turns" tap reveals. */
 internal const val TURN_WINDOW_PAGE = 10
 
@@ -92,4 +95,41 @@ internal data class TurnWindowState(val requested: Int = TURN_WINDOW_PAGE, val s
     /** One tap: [TURN_WINDOW_PAGE] more turns than are shown now (which may already exceed [requested]). */
     fun expanded(turnCount: Int, window: TimelineWindow): TurnWindowState =
         settled(turnCount, window).let { it.copy(requested = it.requested + TURN_WINDOW_PAGE) }
+}
+
+/** How close to the top of the list (in rows) the first visible row must be for the server history row to load by itself. */
+internal const val HISTORY_TRIGGER_ITEMS = 3
+
+/** What the server-history row at the top of the timeline shows. Absent (null) when there is nothing to load. */
+internal enum class HistoryRowState { Idle, Loading, Error }
+
+/**
+ * The server-history row: shown only once the client [window] has revealed every loaded row, the server reports more
+ * ([ThreadHistoryState.hasMore], or a failed load the reader can retry) and the selected thread is the one the state
+ * describes. Hidden when the server cannot page.
+ */
+internal fun historyRowState(window: TimelineWindow, history: ThreadHistoryState, selectedThreadId: String?): HistoryRowState? {
+    if (window.hasEarlier || !history.supported || selectedThreadId == null || history.threadId != selectedThreadId) return null
+    return when (history.load) {
+        HistoryLoadState.Loading -> HistoryRowState.Loading
+        HistoryLoadState.Error -> HistoryRowState.Error
+        HistoryLoadState.Idle -> if (history.hasMore) HistoryRowState.Idle else null
+    }
+}
+
+/**
+ * Automatic load: only from the idle row, when the reader is within [HISTORY_TRIGGER_ITEMS] rows of the top, and at most
+ * once per [cursorKey] ([lastTriggeredKey] is the key already requested). An error is never retried automatically: the
+ * row then shows Retry and the reader decides.
+ */
+internal fun shouldAutoLoadHistory(row: HistoryRowState?, firstVisibleIndex: Int, cursorKey: Int, lastTriggeredKey: Int?): Boolean =
+    row == HistoryRowState.Idle && firstVisibleIndex <= HISTORY_TRIGGER_ITEMS && lastTriggeredKey != cursorKey
+
+/**
+ * Where the row the reader was looking at (entry key [anchorKey]) sits after older rows were prepended, or null when it
+ * is gone. [rowShown] counts the server-history row above the entries.
+ */
+internal fun historyAnchorIndex(anchorKey: Any?, entryKeys: List<String>, rowShown: Boolean): Int? {
+    val at = entryKeys.indexOf(anchorKey).takeIf { it >= 0 } ?: return null
+    return at + if (rowShown) 1 else 0
 }

@@ -110,6 +110,8 @@ internal class IssueAwareUriHandler(private val delegate: UriHandler, private va
 internal fun Conversation(
     rawState: ClientState, send: (String) -> Unit, interrupt: () -> Unit, respond: (String, String, Map<String, List<String>>) -> Unit,
     onLoadActivity: (String) -> Unit = {}, fileDownloadUi: FileDownloadUi = FileDownloadUi(),
+    /** Server-side paging of older messages above the loaded rows; the row stays hidden unless the server has more. */
+    history: ThreadHistoryState = ThreadHistoryState(), onLoadEarlierHistory: () -> Unit = {},
     draft: ThreadDraft? = null, onSetRuntimeMode: (RuntimeMode) -> Unit = {}, onSetModel: (ModelOption) -> Unit = {}, onSetModelOption: (String, Any) -> Unit = { _, _ -> },
     onSetModelFavorite: (ModelKey, Boolean) -> Unit = { _, _ -> }, sendFailed: Flow<Unit> = emptyFlow(),
     /** Back affordance for the conversation header; null on wide layouts where the list stays visible. */
@@ -430,6 +432,29 @@ internal fun Conversation(
     // One stable callback, so the row does not recompose on every streaming delta.
     val latestLoadEarlier by rememberUpdatedState(::loadEarlier)
     val onLoadEarlier = remember { { latestLoadEarlier() } }
+    // Server history row: above the loaded rows once the client window shows all of them. Never in a new-thread draft.
+    val historyRow = if (draft == null) historyRowState(window, history, state.selectedThreadId) else null
+    val historyRowShown = historyRow != null
+    val firstVisibleIndex by remember { derivedStateOf { list.firstVisibleItemIndex.coerceAtMost(HISTORY_TRIGGER_ITEMS + 1) } }
+    var autoLoadedKey by remember(history.threadId) { mutableStateOf<Int?>(null) }
+    val latestLoadHistory by rememberUpdatedState(onLoadEarlierHistory)
+    LaunchedEffect(historyRow, firstVisibleIndex, history.cursorKey) {
+        if (shouldAutoLoadHistory(historyRow, firstVisibleIndex, history.cursorKey, autoLoadedKey)) {
+            autoLoadedKey = history.cursorKey
+            latestLoadHistory()
+        }
+    }
+    // A page arrived (the cursor advanced): the older rows land above the reader, so put the row they were looking at back
+    // where it was. The list layout still describes the frame before this state, which is what identifies that row. The
+    // history row is first, so key tracking alone would keep it in place and push the reader's row down.
+    var seenCursorKey by remember(history.threadId) { mutableStateOf(history.cursorKey) }
+    SideEffect {
+        if (seenCursorKey == history.cursorKey) return@SideEffect
+        seenCursorKey = history.cursorKey
+        val anchor = list.layoutInfo.visibleItemsInfo.firstOrNull { item -> shown.any { it.key == item.key } } ?: return@SideEffect
+        historyAnchorIndex(anchor.key, shown.map { it.key }, historyRowShown)?.let { list.requestScrollToItem(it, -anchor.offset) }
+    }
+    val onRetryHistory = remember { { latestLoadHistory() } }
     // Citing: the assistant message whose "Cite" sheet is open, and the one stable object the rows read their citation actions from.
     val citeEnvironment = state.environment?.id
     val citeThread = state.selectedThreadId
@@ -495,6 +520,7 @@ internal fun Conversation(
                             }
                         }
                         if (window.hasEarlier) item(key = LOAD_EARLIER_KEY) { ProseBlock { LoadEarlierTurnsRow(onLoadEarlier) } }
+                        else if (historyRow != null) item(key = LOAD_HISTORY_KEY) { ProseBlock { LoadEarlierHistoryRow(historyRow, history.message, onRetryHistory) } }
                         // The active turn opens with its "Working for" header, right after the prompt that started it.
                         // The window always keeps the header's turn, so its index maps into the visible tail.
                         val headerAt = liveTurn.headerIndex?.minus(window.hiddenCount)?.coerceIn(0, shown.size)
@@ -973,6 +999,7 @@ private const val STALE_GRACE_MS = 1_500L
 
 
 private const val LOAD_EARLIER_KEY = "load-earlier"
+private const val LOAD_HISTORY_KEY = "load-earlier-history"
 /** Items besides entries, subagents and requests: progress/empty, load earlier, working header, thinking, background work, bottom. */
 private const val TIMELINE_EXTRA_ITEMS = 6
 
@@ -985,6 +1012,44 @@ internal fun LoadEarlierTurnsRow(onClick: () -> Unit) {
         Icon(Icons.Default.KeyboardArrowUp, null, Modifier.size(18.dp))
         Spacer(Modifier.width(6.dp))
         Text(stringResource(R.string.load_earlier_turns), style = TrefoilType.meta.copy(color = c.muted))
+    }
+}
+
+/**
+ * The server-history row above the first loaded row. Idle is a button (it also loads by itself near the top), Loading is
+ * a non-interactive spinner, Error shows the reason with Retry; an error is never retried automatically.
+ */
+@Composable
+internal fun LoadEarlierHistoryRow(state: HistoryRowState, message: String?, onClick: () -> Unit) {
+    val c = Tf.colors
+    val loadingLabel = stringResource(R.string.load_earlier_history_loading)
+    when (state) {
+        HistoryRowState.Idle -> {
+            val label = stringResource(R.string.load_earlier_history)
+            OutlinedButton(onClick = onClick, modifier = Modifier.fillMaxWidth().testTag(LOAD_HISTORY_KEY).semantics { contentDescription = label },
+                border = BorderStroke(1.dp, c.line), colors = ButtonDefaults.outlinedButtonColors(contentColor = c.muted)) {
+                Icon(Icons.Default.KeyboardArrowUp, null, Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(label, style = TrefoilType.meta.copy(color = c.muted))
+            }
+        }
+        HistoryRowState.Loading -> Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(LOAD_HISTORY_KEY).semantics(mergeDescendants = true) { contentDescription = loadingLabel },
+            horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+            WorkingSpinner(size = 18.dp, color = c.muted)
+            Spacer(Modifier.width(10.dp))
+            Text(loadingLabel, style = TrefoilType.meta.copy(color = c.muted))
+        }
+        HistoryRowState.Error -> {
+            val retry = stringResource(R.string.load_earlier_history_retry)
+            val failed = message ?: stringResource(R.string.load_earlier_history_failed)
+            Column(Modifier.fillMaxWidth().testTag(LOAD_HISTORY_KEY), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(failed, style = TrefoilType.meta.copy(color = c.muted), modifier = Modifier.padding(vertical = 4.dp))
+                OutlinedButton(onClick = onClick, modifier = Modifier.semantics { contentDescription = "$retry: $failed" },
+                    border = BorderStroke(1.dp, c.line), colors = ButtonDefaults.outlinedButtonColors(contentColor = c.muted)) {
+                    Text(retry, style = TrefoilType.meta.copy(color = c.muted))
+                }
+            }
+        }
     }
 }
 

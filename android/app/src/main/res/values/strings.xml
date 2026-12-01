@@ -1,5 +1,9 @@
 <resources>
     <string name="load_earlier_turns">Load earlier turns</string>
+    <string name="load_earlier_history">Load earlier messages</string>
+    <string name="load_earlier_history_loading">Loading earlier messages…</string>
+    <string name="load_earlier_history_failed">Could not load earlier messages</string>
+    <string name="load_earlier_history_retry">Retry</string>
     <!-- ports -->
     <string name="ports_title">Dev servers</string>
     <string name="ports_subtitle_live">Listening on the connected machine</string>

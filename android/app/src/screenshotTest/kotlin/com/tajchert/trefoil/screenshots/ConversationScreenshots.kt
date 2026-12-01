@@ -42,6 +42,8 @@ import com.tajchert.trefoil.core.model.ClientState
 import com.tajchert.trefoil.core.model.ConversationMessage
 import com.tajchert.trefoil.core.model.RuntimeRequest
 import com.tajchert.trefoil.core.model.ToolActivity
+import com.tajchert.trefoil.core.model.HistoryLoadState
+import com.tajchert.trefoil.core.model.ThreadHistoryState
 
 private val fx = ConversationFixtures
 
@@ -55,8 +57,8 @@ private fun Frame(dark: Boolean = false, content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun Screen(state: ClientState, dark: Boolean = false) {
-    Frame(dark) { Conversation(state, send = {}, interrupt = {}, respond = { _, _, _ -> }, onBack = {}, onOpenAgents = null, onOpenThread = {}) }
+private fun Screen(state: ClientState, dark: Boolean = false, history: ThreadHistoryState = ThreadHistoryState()) {
+    Frame(dark) { Conversation(state, send = {}, interrupt = {}, respond = { _, _, _ -> }, history = history, onBack = {}, onOpenAgents = null, onOpenThread = {}) }
 }
 
 // ---------- Full conversation ----------
@@ -122,6 +124,37 @@ fun Conversation_LoadEarlierTurns_Light() = Screen(fx.longThreadState())
 @Preview(showBackground = true, widthDp = 400, heightDp = 1400, uiMode = Configuration.UI_MODE_NIGHT_YES)
 @Composable
 fun Conversation_LoadEarlierTurns_Dark() = Screen(fx.longThreadState(), dark = true)
+
+/** Server-paged history row above the loaded rows (the client window is exhausted): idle, loading, error with Retry. */
+@PreviewTest
+@Preview(showBackground = true, widthDp = 400, heightDp = 800)
+@Composable
+fun Conversation_ServerHistory_Idle_Light() = Screen(fx.chatState(), history = ThreadHistoryState(threadId = fx.thread.id, hasMore = true, load = HistoryLoadState.Idle))
+
+@PreviewTest
+@Preview(showBackground = true, widthDp = 400, heightDp = 800, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+fun Conversation_ServerHistory_Idle_Dark() = Screen(fx.chatState(), dark = true, history = ThreadHistoryState(threadId = fx.thread.id, hasMore = true, load = HistoryLoadState.Idle))
+
+@PreviewTest
+@Preview(showBackground = true, widthDp = 400, heightDp = 800)
+@Composable
+fun Conversation_ServerHistory_Loading_Light() = Screen(fx.chatState(), history = ThreadHistoryState(threadId = fx.thread.id, hasMore = true, load = HistoryLoadState.Loading))
+
+@PreviewTest
+@Preview(showBackground = true, widthDp = 400, heightDp = 800, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+fun Conversation_ServerHistory_Loading_Dark() = Screen(fx.chatState(), dark = true, history = ThreadHistoryState(threadId = fx.thread.id, hasMore = true, load = HistoryLoadState.Loading))
+
+@PreviewTest
+@Preview(showBackground = true, widthDp = 400, heightDp = 800)
+@Composable
+fun Conversation_ServerHistory_Error_Light() = Screen(fx.chatState(), history = ThreadHistoryState(threadId = fx.thread.id, hasMore = true, load = HistoryLoadState.Error, message = "Could not load earlier messages"))
+
+@PreviewTest
+@Preview(showBackground = true, widthDp = 400, heightDp = 800, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+fun Conversation_ServerHistory_Error_Dark() = Screen(fx.chatState(), dark = true, history = ThreadHistoryState(threadId = fx.thread.id, hasMore = true, load = HistoryLoadState.Error, message = "Could not load earlier messages"))
 
 @PreviewTest
 @Preview(showBackground = true, widthDp = 400, heightDp = 800)
