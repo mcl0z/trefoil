@@ -1109,6 +1109,13 @@ class T3Client(
         issueRead("issues.list", issueListInput(query, cursors, limit, refresh), issueReadTimeoutMillis, parse = ::parseIssueListPage)
     override suspend fun issueDetail(ref: IssueRef): IssueDetail =
         issueRead("issues.detail", issueRefPayload(ref), issueReadTimeoutMillis, parse = ::parseIssueDetail)
+    /**
+     * `issues.detail` with `refresh: true`. A server that predates the flag could refuse the payload (an untyped failure); that
+     * read, and only that read, is asked once more without it. Typed failures (not found, unavailable, rate limited) are final.
+     */
+    override suspend fun issueDetailRefreshed(ref: IssueRef): IssueDetail =
+        try { issueRead("issues.detail", issueRefPayload(ref, refresh = true), issueReadTimeoutMillis, parse = ::parseIssueDetail) }
+        catch (e: IssueException) { if (e.failure == IssueFailure.Failed) issueDetail(ref) else throw e }
     override suspend fun issueComments(ref: IssueRef, cursor: String): IssueCommentsPage {
         if (cursor.isBlank()) throw IssueException(IssueFailure.Failed, "No older comments to load.")
         return issueRead("issues.comments", issueRefPayload(ref, cursor), parse = ::parseIssueCommentsPage)
@@ -2624,6 +2631,16 @@ class T3Client(
         check(state.value.pullRequestsSupported) { "This server does not offer pull requests" }
         val environment = pullRequestEnvironment() ?: throw PrRequestNotSent("Connect to load the pull request diff")
         return environment.reads.loadDiff(key, cursor)
+    }
+
+    override suspend fun pullRequestFilesViewed(key: PullRequestKey): PrFilesViewed {
+        check(state.value.pullRequestsSupported) { "This server does not offer pull requests" }
+        val environment = pullRequestEnvironment() ?: throw PrRequestNotSent("Connect to load the viewed files")
+        return environment.reads.loadFilesViewed(key)
+    }
+
+    override suspend fun setPullRequestFileViewed(key: PullRequestKey, path: String, viewed: Boolean) {
+        pullRequestWriter().actions.setFileViewed(key, path, viewed)
     }
 
     override suspend fun runPullRequestAction(key: PullRequestKey, action: PrAction, mergeMethod: PrMergeMethod?) {

@@ -212,7 +212,7 @@ class MainActivity : ComponentActivity() {
                     model.issueDetailController::refresh, model.issueDetailController::retry, model.issueDetailController::loadOlderComments,
                     model::openIssueThread, model.issuesController::resolveLink, model::linkIssue, model::unlinkIssue, issueLinkPending,
                     issueStart, model::startThreadFromIssue, model::replaceIssueStartDraft, model::keepIssueStartDraft, model::cancelIssueStart,
-                    issueLinkNotice, model::retryIssueLink, model::dismissIssueLinkNotice)
+                    issueLinkNotice, model::retryIssueLink, model::dismissIssueLinkNotice, onRetryTracker = model.issuesController::retryTracker)
             }
             val keepConnected by model.keepConnected.collectAsStateWithLifecycle()
             val hideTestFiles by model.hideTestFiles.collectAsStateWithLifecycle()
@@ -221,6 +221,7 @@ class MainActivity : ComponentActivity() {
                 PullRequestUi(
                     model::prPanel, model::refreshPullRequest, model::loadPullRequestDiff, model::runPullRequestAction, model::commentOnPullRequest,
                     model.pullRequestBusy, model.pullRequestErrors, model::dismissPullRequestError,
+                    loadFilesViewed = model::loadPullRequestFilesViewed, setFileViewed = model::setPullRequestFileViewed,
                 )
             }
             val agentNotifications by model.agentNotifications.collectAsStateWithLifecycle()

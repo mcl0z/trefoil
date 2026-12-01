@@ -7,6 +7,7 @@ import com.tajchert.trefoil.core.model.PrCheck
 import com.tajchert.trefoil.core.model.PrCheckStatus
 import com.tajchert.trefoil.core.model.PrDetail
 import com.tajchert.trefoil.core.model.PrDiffPage
+import com.tajchert.trefoil.core.model.PrFilesViewed
 import com.tajchert.trefoil.core.model.PrMergeMethod
 import com.tajchert.trefoil.core.model.PrMergeability
 import com.tajchert.trefoil.core.model.PrPanelState
@@ -220,6 +221,20 @@ class PullRequestReads(
         return PrDiffPage(document, next, truncated)
     }
 
+    /** `pullRequests.filesViewed`: the viewed paths. Only `state:"viewed"` counts; a missing path is unviewed. A failure is scoped to this read. */
+    suspend fun loadFilesViewed(key: PullRequestKey): PrFilesViewed {
+        if (!transport.isLive()) throw PrRequestNotSent("Reconnect to load the viewed files")
+        val reply = try { transport.request("pullRequests.filesViewed", buildJsonObject { putRef(key) }) } catch (failure: PrRpcFailure) {
+            throw PullRequestReadException(readFailureMessage(failure))
+        }
+        val obj = reply as? JsonObject ?: throw PullRequestReadException("The server sent an unreadable viewed files answer")
+        val viewed = (obj["files"] as? JsonArray).orEmpty().mapNotNull { item ->
+            val file = item as? JsonObject ?: return@mapNotNull null
+            file.str("path")?.takeIf { it.isNotEmpty() && file.str("state") == "viewed" }
+        }.toSet()
+        return PrFilesViewed(viewed, obj.bool("truncated") == true)
+    }
+
     private fun entryLocked(key: PullRequestKey): Entry {
         entries[key]?.let { return it }
         val entry = Entry(MutableStateFlow(PrPanelState()))
@@ -406,6 +421,7 @@ internal fun decodePullRequestDetail(element: JsonElement, snapshot: PrSnapshot?
         mergeMethods = mergeMethods,
         canComment = caps?.bool("comment") == true && perms?.bool("comment") != false,
         canViewDiff = caps?.bool("diff") == true,
+        viewedFilesStore = caps?.str("viewedFiles")?.takeIf { it.isNotBlank() },
     )
 }
 

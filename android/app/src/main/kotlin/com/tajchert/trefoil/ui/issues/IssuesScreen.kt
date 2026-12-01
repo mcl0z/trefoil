@@ -53,6 +53,8 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 class IssueListActions(
     val onQueryChange: (IssueQuery) -> Unit, val onOpen: (IssueSummary) -> Unit, val onRefresh: () -> Unit,
     val onLoadMore: () -> Unit, val onRetry: () -> Unit, val onBack: (() -> Unit)? = null,
+    /** Tries again the more-load of one tracker host; the other trackers keep their failure. */
+    val onRetryTracker: (host: String) -> Unit = {},
 )
 
 /** Clock for the relative "updated" labels; screenshots pin it. */
@@ -284,7 +286,7 @@ private fun Rows(state: IssueListUiState, selected: IssueRef?, actions: IssueLis
         snapshotFlow { (listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1) >= count - LOAD_MORE_AHEAD }
             .distinctUntilChanged().collect { nearEnd -> if (nearEnd && canLoadMore) onLoadMore() }
     }
-    LaunchedEffect(state.nextCursors, state.loadingMore, state.moreFailure) {
+    LaunchedEffect(state.nextCursors, state.loadingMore, state.moreFailures, state.moreErrored) {
         if (canLoadMore && (listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1) >= count - LOAD_MORE_AHEAD) onLoadMore()
     }
     LazyColumn(Modifier.fillMaxSize(), listState) {
@@ -296,8 +298,13 @@ private fun Rows(state: IssueListUiState, selected: IssueRef?, actions: IssueLis
             Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 when {
                     state.loadingMore -> CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
-                    state.moreFailure != null -> {
-                        Text(state.moreFailure, style = TrefoilType.meta, color = c.red, textAlign = TextAlign.Center)
+                    state.moreFailures.isNotEmpty() -> state.failedHosts.forEach { host ->
+                        val reason = state.moreFailures.entries.first { IssuesController.cursorHost(it.key) == host }.value
+                        Text("$host: $reason", style = TrefoilType.meta, color = c.red, textAlign = TextAlign.Center)
+                        if (state.live) OutlinedButton({ actions.onRetryTracker(host) }, Modifier.semantics { contentDescription = "Retry loading more issues from $host" }) { Text("Try again") }
+                    }
+                    state.moreErrored -> {
+                        Text("Some issues could not be loaded.", style = TrefoilType.meta, color = c.red, textAlign = TextAlign.Center)
                         if (state.live) OutlinedButton(actions.onRetry) { Text("Try again") }
                     }
                     state.capped -> Text("Refine filters to see more", style = TrefoilType.meta, color = c.muted, textAlign = TextAlign.Center)
@@ -375,4 +382,6 @@ class IssuesUi(
     val onReplaceStartDraft: () -> Unit = {}, val onKeepStartDraft: () -> Unit = {}, val onCancelStart: () -> Unit = {},
     /** "Thread started; the issue was not linked": [onRetryIssueLink] sends one new explicit link. */
     val linkNotice: IssueLinkNotice? = null, val onRetryIssueLink: () -> Unit = {}, val onDismissIssueLinkNotice: () -> Unit = {},
+    /** Tries again the more-load of one tracker host of the list. */
+    val onRetryTracker: (host: String) -> Unit = {},
 )

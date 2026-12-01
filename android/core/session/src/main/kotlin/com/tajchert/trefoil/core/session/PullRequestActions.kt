@@ -10,8 +10,10 @@ import com.tajchert.trefoil.core.model.PrState
 import com.tajchert.trefoil.core.model.PrUnavailableReason
 import com.tajchert.trefoil.core.model.PullRequestKey
 import kotlinx.coroutines.CancellationException
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.put
 
 /**
@@ -72,6 +74,24 @@ class PullRequestActions(
         check(detail?.canComment == true) { "This pull request does not accept comments from here" }
         val payload = buildJsonObject { putRef(key); put("body", body) }
         return send(key, PrActionKind.Comment, "pullRequests.comment", payload, detail?.headSha)
+    }
+
+    /**
+     * Marks one file viewed or unviewed (`pullRequests.setFilesViewed`), sent once. It is a small personal mark, so it neither
+     * blocks nor is blocked by a pending PR action. A rejected or uncertain request throws; the caller re-reads the viewed set
+     * and never resends on its own.
+     */
+    suspend fun setFileViewed(key: PullRequestKey, path: String, viewed: Boolean) {
+        require(path.isNotEmpty() && path.length <= MAX_VIEWED_PATH_CHARS) { "This file path cannot be marked" }
+        check(reads.current(key)?.detail?.viewedFilesStore != null) { "This server does not keep viewed files" }
+        if (!transport.isLive()) throw PrRequestNotSent("Reconnect before marking files")
+        val payload = buildJsonObject {
+            putRef(key)
+            put("files", JsonArray(listOf(buildJsonObject { put("path", path); put("viewed", JsonPrimitive(viewed)) })))
+        }
+        try { transport.request("pullRequests.setFilesViewed", payload) } catch (failure: PrRpcFailure) {
+            throw IllegalStateException(PullRequestReads.readFailureMessage(failure))
+        }
     }
 
     /**
@@ -147,6 +167,7 @@ class PullRequestActions(
     }
 
     companion object {
+        const val MAX_VIEWED_PATH_CHARS = 4096
         const val COMMENT_MAY_HAVE_POSTED = "Comment may have posted – check the PR before sending again"
         const val MAX_COMMENT_CHARS = 65_536
         private const val MAX_DETAIL_CHARS = 300

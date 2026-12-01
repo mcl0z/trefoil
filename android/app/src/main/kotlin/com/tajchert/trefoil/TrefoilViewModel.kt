@@ -1115,6 +1115,10 @@ class TrefoilViewModel internal constructor(
     fun prPanel(key: PullRequestKey): StateFlow<PrPanelState> = client.prPanel(key)
     suspend fun refreshPullRequest(key: PullRequestKey) = client.refreshPullRequest(key)
     suspend fun loadPullRequestDiff(key: PullRequestKey, cursor: String?): PrDiffPage = client.loadPullRequestDiff(key, cursor)
+    suspend fun loadPullRequestFilesViewed(key: PullRequestKey): PrFilesViewed = client.pullRequestFilesViewed(key)
+    /** Sent once on [viewModelScope]: closing the panel while a mark is in flight must not cancel it into an unknown outcome. */
+    suspend fun setPullRequestFileViewed(key: PullRequestKey, path: String, viewed: Boolean) =
+        viewModelScope.async { client.setPullRequestFileViewed(key, path, viewed) }.await()
     /**
      * Pull request mutations run on [viewModelScope] through [PullRequestSender], so closing the panel, switching threads or rotating never
      * cancels a send (a cancelled send would be recorded as an unknown outcome) and a second tap for the same pull request is dropped.

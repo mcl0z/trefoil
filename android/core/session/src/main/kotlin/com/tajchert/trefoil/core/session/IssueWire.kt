@@ -75,12 +75,13 @@ internal fun issueListInput(query: IssueQuery, cursors: Map<String, String>?, li
     if (query.sort == IssueSort.Created) put("sort", "created")
 }
 
-/** `IssueRef` payload; never carries `refresh` (only newer servers accept it on `issues.detail`). */
-internal fun issueRefPayload(ref: IssueRef, cursor: String? = null): JsonObject = buildJsonObject {
+/** `IssueRef` payload. `refresh` rides only on a manual `issues.detail` refresh (newer than the pin, optional). */
+internal fun issueRefPayload(ref: IssueRef, cursor: String? = null, refresh: Boolean = false): JsonObject = buildJsonObject {
     put("projectId", ref.projectId); put("tracker", ref.tracker)
     ref.host?.takeIf { it.isNotBlank() }?.let { put("host", it) }
     put("scope", ref.scope); put("key", ref.key)
     cursor?.let { put("cursor", it) }
+    if (refresh) put("refresh", true)
 }
 
 /** `ThreadIssueKey` for `issues.linkedThreads` (host required). */
@@ -168,7 +169,7 @@ internal fun parseIssueListPage(value: JsonObject): IssueListPage = IssueListPag
 internal fun issueComment(value: JsonObject): IssueComment? = IssueComment(
     id = value.wireText("id") ?: return null, author = issueActor(value["author"]),
     body = (value["body"] as? JsonPrimitive)?.takeIf { it.isString }?.content.orEmpty(),
-    createdAt = value.wireText("createdAt").orEmpty(), url = value.wireText("url"),
+    createdAt = value.wireText("createdAt").orEmpty(), url = value.wireText("url"), internal = value.wireFlag("internal"),
 )
 
 private val EVENT_KINDS = mapOf(
@@ -210,6 +211,7 @@ internal fun parseIssueDetail(value: JsonObject): IssueDetail? {
         viewer = viewer, body = (value["body"] as? JsonPrimitive)?.takeIf { it.isString }?.content.orEmpty(),
         comments = value.rows("comments").mapNotNull(::issueComment), commentsCursor = value.wireText("commentsCursor"),
         events = value.rows("events").mapNotNull(::issueEvent), linkedPullRequests = value.rows("linkedPullRequests").mapNotNull(::issueLinkedPr),
+        commentsUnavailable = value.wireFlag("commentsUnavailable"),
     )
 }
 

@@ -50,6 +50,10 @@ object IssueDetailFixtures {
     private fun state(detail: IssueDetail) = IssueDetailUiState(environmentId = "env", ref = ref, detail = detail, linkedThreadsSupported = true)
 
     val header = state(detail())
+    /** The tracker could not return comments: a notice replaces "No activity yet." */
+    val commentsUnavailable = state(detail().copy(commentsUnavailable = true))
+    /** An internal note among public comments carries the "Internal" badge. */
+    val internalNote = state(detail(listOf(comments[0], comments[1].copy(internal = true)) + comments.drop(2)))
     val activity = state(detail(comments, events))
     val loadOlder = state(detail(comments.drop(1), events.drop(1), cursor = "cursor-1"))
     val loadOlderFailed = loadOlder.copy(olderFailure = "The request timed out. Try again.")

@@ -14,6 +14,10 @@ import kotlinx.coroutines.flow.*
  * are held and a first page is being read again, [loadingMore] a later page. [capped] means [IssuesController.MAX_ROWS] rows
  * are held and "Refine filters to see more" replaces load-more. [live] is false while the client is not connected: the held
  * rows are then a "not live" copy and refresh and pagination are off.
+ *
+ * [depth] counts the continuation pages read per cursor key, so a refresh reads as deep again. [moreFailures] says why a more-load
+ * failed, per cursor key (`"<host> <scope>"`), so only that tracker offers "Try again"; [moreErrored] means a more-load answered but
+ * a project failed in it. Either one stops the automatic next page until a retry.
  */
 data class IssueListUiState(
     val environmentId: String? = null, val query: IssueQuery = IssueQuery(), val entries: List<IssueSummary> = emptyList(),
@@ -22,10 +26,15 @@ data class IssueListUiState(
     val loading: Boolean = false, val loadingMore: Boolean = false, val refreshing: Boolean = false,
     val failure: IssueFailure? = null, val failureMessage: String? = null, val moreFailure: String? = null,
     val capped: Boolean = false, val live: Boolean = true, val loaded: Boolean = false,
+    val depth: Map<String, Int> = emptyMap(), val moreFailures: Map<String, String> = emptyMap(), val moreErrored: Boolean = false,
 ) {
     /** Held rows shown without a connection. */
     val stale: Boolean get() = !live && entries.isNotEmpty()
-    val canLoadMore: Boolean get() = live && loaded && !loading && !refreshing && !loadingMore && !capped && moreFailure == null && nextCursors.isNotEmpty()
+    /** The tracker hosts whose last more-load failed, in cursor order. */
+    val failedHosts: List<String> get() = moreFailures.keys.map { IssuesController.cursorHost(it) }.distinct()
+    /** The cursors a retry asks for: the failed ones, or every held one after an answer that carried project errors. */
+    val retryable: Boolean get() = live && entries.isNotEmpty() && (moreFailures.isNotEmpty() || moreErrored)
+    val canLoadMore: Boolean get() = live && loaded && !loading && !refreshing && !loadingMore && !capped && moreFailure == null && !moreErrored && nextCursors.isNotEmpty()
 }
 
 /**
@@ -44,7 +53,8 @@ class IssuesController(
 
     private data class CacheKey(val environmentId: String, val query: IssueQuery)
     private class Entry(var entries: List<IssueSummary>, var trackers: List<IssueTrackerStatus>, var errors: List<IssueProjectError>,
-        var nextCursors: Map<String, String>, var scopes: List<IssueScope>, var capped: Boolean, var fetchedAt: Long)
+        var nextCursors: Map<String, String>, var scopes: List<IssueScope>, var capped: Boolean, var fetchedAt: Long,
+        var depth: Map<String, Int> = emptyMap())
     private val cache = object : LinkedHashMap<CacheKey, Entry>(16, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<CacheKey, Entry>) = size > MAX_CACHED_QUERIES
     }
@@ -92,14 +102,17 @@ class IssuesController(
         // Rows of the old query stay visible until the new answer; their cursors belong to the old query and must not be followed.
         mutable.update {
             it.copy(query = next, nextCursors = emptyMap(), loaded = false, loading = false, refreshing = false, loadingMore = false,
-                failure = null, failureMessage = null, moreFailure = null)
+                failure = null, failureMessage = null, moreFailure = null, depth = emptyMap(), moreFailures = emptyMap(), moreErrored = false)
         }
         val environmentId = environmentId() ?: return
         if (textChanged && debounceMillis > 0) debounceJob = scope.launch { delay(debounceMillis); startQuery(next, environmentId) }
         else startQuery(next, environmentId)
     }
 
-    /** Reads the first page again, skipping the server's cache (`refresh = true`). Does nothing while not live. */
+    /**
+     * Reads the first page again, skipping the server's cache (`refresh = true`), then the continuation pages the list had reached, so
+     * a refresh does not drop back to page one. The held rows stay until the whole answer is in. Does nothing while not live.
+     */
     fun refresh() {
         if (!live()) { syncLive(); return }
         val environmentId = environmentId() ?: return
@@ -112,18 +125,41 @@ class IssuesController(
         if (!live()) { syncLive(); return }
         val environmentId = environmentId() ?: return
         val held = mutable.value
-        if (held.moreFailure != null && held.entries.isNotEmpty()) { mutable.update { it.copy(moreFailure = null) }; loadMore() }
-        else loadFirst(held.query, environmentId, refresh = false)
+        if (held.retryable) retryMore(held, null) else loadFirst(held.query, environmentId, refresh = false)
+    }
+
+    /** Tries again only the more-load of the tracker [host]; the other trackers keep their failure. */
+    fun retryTracker(host: String) {
+        if (!live()) { syncLive(); return }
+        val held = mutable.value
+        if (held.environmentId != environmentId() || !held.retryable) return
+        retryMore(held, host)
+    }
+
+    private fun retryMore(held: IssueListUiState, host: String?) {
+        if (held.loading || held.refreshing || held.loadingMore) return
+        val wanted = if (held.moreFailures.isEmpty()) held.nextCursors else held.nextCursors.filterKeys { it in held.moreFailures }
+        val asked = if (host == null) wanted else wanted.filterKeys { cursorHost(it) == host }
+        if (asked.isEmpty()) {
+            // Nothing left to continue for it (the server dropped the cursor): clear what only a retry could clear.
+            mutable.update { it.copy(moreFailures = it.moreFailures.filterKeys { key -> host != null && cursorHost(key) != host }, moreErrored = false, moreFailure = null) }
+            return
+        }
+        fetchMore(held, asked)
     }
 
     /** The next page. Does nothing without cursors, while one is loading, after a failed more-load (until [retry]) or at the row cap. */
     fun loadMore() {
         val held = mutable.value
         if (!held.canLoadMore) { if (!live()) syncLive(); return }
+        fetchMore(held, held.nextCursors)
+    }
+
+    /** Reads the page that continues [requested] and lays it over the held rows. A failure is recorded per requested cursor. */
+    private fun fetchMore(held: IssueListUiState, requested: Map<String, String>) {
         val environmentId = environmentId() ?: return
         if (held.environmentId != environmentId) return
         val query = held.query
-        val requested = held.nextCursors
         val gen = generation
         mutable.update { it.copy(loadingMore = true, moreFailure = null) }
         loadJob = scope.launch {
@@ -134,12 +170,21 @@ class IssuesController(
                 val current = mutable.value
                 val (merged, capped) = mergePage(current.entries, page.entries, query.sort, page.nextCursors.isNotEmpty())
                 val cursors = (current.nextCursors - requested.keys) + page.nextCursors
-                mutable.update { it.copy(entries = merged, nextCursors = cursors, errors = mergeErrors(it.errors, page.errors), capped = capped, loadingMore = false) }
+                val failures = current.moreFailures - requested.keys
+                mutable.update {
+                    it.copy(entries = merged, nextCursors = cursors, errors = mergeErrors(it.errors, page.errors), capped = capped, loadingMore = false,
+                        depth = deeper(it.depth, requested.keys), moreFailures = failures, moreFailure = failures.values.firstOrNull(),
+                        moreErrored = page.errors.isNotEmpty())
+                }
                 store(environmentId, query)
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
                 if (gen != generation) return@launch
-                mutable.update { it.copy(loadingMore = false, moreFailure = message(e)) }
+                val text = message(e)
+                mutable.update {
+                    val failures = it.moreFailures + requested.keys.associateWith { _ -> text }
+                    it.copy(loadingMore = false, moreFailures = failures, moreFailure = text)
+                }
             }
         }
     }
@@ -183,24 +228,56 @@ class IssuesController(
 
     private fun held(environmentId: String, query: IssueQuery, entry: Entry, live: Boolean) = IssueListUiState(
         environmentId, query, entry.entries, entry.trackers, entry.errors, entry.nextCursors, entry.scopes, capped = entry.capped, live = live, loaded = true,
+        depth = entry.depth,
     )
 
     private fun loadFirst(query: IssueQuery, environmentId: String, refresh: Boolean) {
         cancelLoad()
         val gen = generation
+        // A newer first page of the same list is read as deep as the held one was, so the rows do not shrink back to page one.
+        val reachedDepth = mutable.value.takeIf { it.environmentId == environmentId && it.query == query }?.depth.orEmpty()
         mutable.update {
             it.copy(environmentId = environmentId, query = query, loading = it.entries.isEmpty(), refreshing = it.entries.isNotEmpty(), loadingMore = false,
                 failure = null, failureMessage = null, moreFailure = null, live = true)
         }
         loadJob = scope.launch {
             try {
-                val page = client().issuesList(query, null, PAGE_SIZE, refresh)
+                val first = client().issuesList(query, null, PAGE_SIZE, refresh)
                 ensureActive()
                 if (gen != generation) return@launch
-                val (rows, capped) = mergePage(emptyList(), page.entries, query.sort, page.nextCursors.isNotEmpty())
-                cache[CacheKey(environmentId, query)] = Entry(rows, page.trackers, page.errors, page.nextCursors, page.scopes, capped, now())
-                remembered[environmentId] = Remembered(page.scopes, page.trackers)
-                mutable.value = IssueListUiState(environmentId, query, rows, page.trackers, page.errors, page.nextCursors, page.scopes, capped = capped, live = live(), loaded = true)
+                var (rows, capped) = mergePage(emptyList(), first.entries, query.sort, first.nextCursors.isNotEmpty())
+                var cursors = first.nextCursors
+                var errors = first.errors
+                var depth = emptyMap<String, Int>()
+                var failures = emptyMap<String, String>()
+                var errored = false
+                var reads = 0
+                while (!capped && reads < MAX_REREADS) {
+                    val asked = cursors.filterKeys { (depth[it] ?: 0) < (reachedDepth[it] ?: 0) }
+                    if (asked.isEmpty()) break
+                    reads++
+                    try {
+                        val page = client().issuesList(query, asked, PAGE_SIZE, false)
+                        ensureActive()
+                        if (gen != generation) return@launch
+                        val merged = mergePage(rows, page.entries, query.sort, page.nextCursors.isNotEmpty())
+                        rows = merged.first; capped = merged.second
+                        cursors = (cursors - asked.keys) + page.nextCursors
+                        errors = mergeErrors(errors, page.errors)
+                        depth = deeper(depth, asked.keys)
+                        errored = page.errors.isNotEmpty()
+                    } catch (e: CancellationException) { throw e }
+                    catch (e: Exception) {
+                        // The rows read so far stay; the cursors that failed wait for "Try again".
+                        val text = message(e)
+                        failures = asked.keys.associateWith { text }
+                        break
+                    }
+                }
+                cache[CacheKey(environmentId, query)] = Entry(rows, first.trackers, errors, cursors, first.scopes, capped, now(), depth)
+                remembered[environmentId] = Remembered(first.scopes, first.trackers)
+                mutable.value = IssueListUiState(environmentId, query, rows, first.trackers, errors, cursors, first.scopes, capped = capped, live = live(), loaded = true,
+                    moreFailure = failures.values.firstOrNull(), depth = depth, moreFailures = failures, moreErrored = errored)
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
                 if (gen != generation) return@launch
@@ -216,7 +293,7 @@ class IssuesController(
         val held = mutable.value
         val entry = cache[CacheKey(environmentId, query)]
         if (entry != null && held.environmentId == environmentId && held.query == query) {
-            entry.entries = held.entries; entry.nextCursors = held.nextCursors; entry.errors = held.errors; entry.capped = held.capped
+            entry.entries = held.entries; entry.nextCursors = held.nextCursors; entry.errors = held.errors; entry.capped = held.capped; entry.depth = held.depth
         }
     }
 
@@ -230,6 +307,13 @@ class IssuesController(
         const val PAGE_SIZE = 50
         const val MAX_TEXT = 200
         const val NOT_CONNECTED_MESSAGE = "Connect to view issues"
+        /** Continuation pages one refresh reads again at most, so a deep list cannot make it unbounded. */
+        const val MAX_REREADS = 40
+
+        /** The tracker host of a cursor key (`"<host> <scope>"`); a key without a space is its own host. */
+        fun cursorHost(key: String): String = key.substringBefore(' ')
+
+        internal fun deeper(depth: Map<String, Int>, keys: Collection<String>): Map<String, Int> = depth + keys.associateWith { (depth[it] ?: 0) + 1 }
 
         /** The identity of a row across pages: project, tracker, lowercase host and scope, key. */
         internal fun rowKey(ref: IssueRef) = listOf(ref.projectId, ref.tracker, ref.host.orEmpty().trim().lowercase(), ref.scope.trim().lowercase(), ref.key.trim()).joinToString("\u0000")

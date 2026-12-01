@@ -46,6 +46,21 @@ fun IssueDetail_Activity_Light() { IssueDetailShot(IssueDetailFixtures.activity)
 fun IssueDetail_LoadOlder_Light() { IssueDetailShot(IssueDetailFixtures.loadOlderFailed) }
 
 @PreviewTest
+@Preview(showBackground = true, widthDp = 400, heightDp = 700)
+@Composable
+fun IssueDetail_CommentsUnavailable_Light() { IssueDetailShot(IssueDetailFixtures.commentsUnavailable) }
+
+@PreviewTest
+@Preview(showBackground = true, widthDp = 400, heightDp = 1000)
+@Composable
+fun IssueDetail_InternalNote_Light() { IssueDetailShot(IssueDetailFixtures.internalNote) }
+
+@PreviewTest
+@Preview(showBackground = true, widthDp = 400, heightDp = 1000, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+fun IssueDetail_InternalNote_Dark() { IssueDetailShot(IssueDetailFixtures.internalNote, dark = true) }
+
+@PreviewTest
 @Preview(showBackground = true, widthDp = 400, heightDp = 800)
 @Composable
 fun IssueDetail_LinkedPullRequests_Light() { IssueDetailShot(IssueDetailFixtures.pullRequestsState) }

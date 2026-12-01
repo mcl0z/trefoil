@@ -263,4 +263,148 @@ class IssuesControllerTest {
         assertTrue(c.state.value.stale)
         assertEquals(3, c.state.value.entries.size)
     }
+
+    // --- Refresh keeps the loaded depth ---
+
+    /** Three pages for one scope: the first names c1, the page of c1 names c2, the page of c2 is the last. */
+    private fun threePages(key: String = "github.com o/r"): suspend (Fake.Call) -> IssueListPage = { call ->
+        when (call.cursors?.get(key)) {
+            null -> page(rows(1..3), mapOf(key to "c1"))
+            "c1" -> page(rows(4..5), mapOf(key to "c2"))
+            else -> page(rows(6..7))
+        }
+    }
+
+    @Test fun refreshReadsAsManyPagesAsWereLoaded() = runTest {
+        val fake = Fake(); fake.answer = threePages()
+        val c = controller(fake)
+        c.open(); advanceUntilIdle(); c.loadMore(); advanceUntilIdle(); c.loadMore(); advanceUntilIdle()
+        assertEquals(7, c.state.value.entries.size)
+        assertEquals(mapOf("github.com o/r" to 2), c.state.value.depth)
+        fake.calls.clear()
+        c.refresh(); advanceUntilIdle()
+        assertEquals(listOf(null, "c1", "c2"), fake.calls.map { it.cursors?.get("github.com o/r") })
+        assertEquals("only the first page asks the server to skip its cache", listOf(true, false, false), fake.calls.map { it.refresh })
+        assertEquals(7, c.state.value.entries.size)
+        assertEquals(mapOf("github.com o/r" to 2), c.state.value.depth)
+        assertTrue(c.state.value.nextCursors.isEmpty())
+        assertFalse(c.state.value.refreshing)
+    }
+
+    @Test fun heldRowsStayWhileARefreshReadsTheDeeperPages() = runTest {
+        val fake = Fake(); fake.answer = threePages()
+        val c = controller(fake)
+        c.open(); advanceUntilIdle(); c.loadMore(); advanceUntilIdle()
+        val gate = CompletableDeferred<Unit>()
+        fake.answer = { call -> if (call.cursors != null) gate.await(); threePages()(call) }
+        c.refresh(); runCurrent()
+        assertTrue(c.state.value.refreshing)
+        assertEquals("rows of both pages stay until the deeper page is in", 5, c.state.value.entries.size)
+        gate.complete(Unit); advanceUntilIdle()
+        assertEquals(5, c.state.value.entries.size)
+        assertFalse(c.state.value.refreshing)
+    }
+
+    @Test fun refreshWithoutLoadedPagesReadsOnlyThePageOne() = runTest {
+        val fake = Fake(); fake.answer = threePages()
+        val c = controller(fake)
+        c.open(); advanceUntilIdle(); fake.calls.clear()
+        c.refresh(); advanceUntilIdle()
+        assertEquals(1, fake.calls.size)
+        assertEquals(3, c.state.value.entries.size)
+    }
+
+    @Test fun aFailedDeeperPageOfARefreshKeepsTheRowsReadAndWaitsForTryAgain() = runTest {
+        val fake = Fake(); fake.answer = threePages()
+        val c = controller(fake)
+        c.open(); advanceUntilIdle(); c.loadMore(); advanceUntilIdle(); c.loadMore(); advanceUntilIdle()
+        fake.answer = { call -> if (call.cursors?.get("github.com o/r") == "c2") throw IssueException(IssueFailure.TimedOut, "slow") else threePages()(call) }
+        c.refresh(); advanceUntilIdle()
+        assertEquals(5, c.state.value.entries.size)
+        assertEquals(setOf("github.com o/r"), c.state.value.moreFailures.keys)
+        assertEquals(mapOf("github.com o/r" to "c2"), c.state.value.nextCursors)
+        val calls = fake.calls.size
+        c.loadMore(); advanceUntilIdle()
+        assertEquals("no automatic retry", calls, fake.calls.size)
+        fake.answer = threePages()
+        c.retry(); advanceUntilIdle()
+        assertEquals(7, c.state.value.entries.size)
+        assertTrue(c.state.value.moreFailures.isEmpty())
+    }
+
+    @Test fun aChangedFilterStartsAgainAtPageOne() = runTest {
+        val fake = Fake(); fake.answer = threePages()
+        val c = controller(fake)
+        c.open(); advanceUntilIdle(); c.loadMore(); advanceUntilIdle()
+        fake.calls.clear()
+        c.setQuery(IssueQuery(state = IssueListState.Closed)); advanceUntilIdle()
+        assertEquals(1, fake.calls.size)
+        assertTrue(c.state.value.depth.isEmpty())
+    }
+
+    @Test fun aLateMorePageIsIgnoredAfterARefresh() = runTest {
+        val fake = Fake(); fake.answer = threePages()
+        val c = controller(fake)
+        c.open(); advanceUntilIdle()
+        val gate = CompletableDeferred<Unit>()
+        fake.answer = { call -> if (call.cursors != null) gate.await(); threePages()(call) }
+        c.loadMore(); runCurrent()
+        assertTrue(c.state.value.loadingMore)
+        fake.answer = threePages()
+        c.refresh(); advanceUntilIdle()
+        gate.complete(Unit); advanceUntilIdle()
+        assertEquals("the late page 2 is not laid over the refreshed rows", 3, c.state.value.entries.size)
+        assertEquals(mapOf("github.com o/r" to "c1"), c.state.value.nextCursors)
+    }
+
+    // --- Next-page failures are per tracker ---
+
+    @Test fun onlyTheFailedTrackerOffersTryAgain() = runTest {
+        val fake = Fake(); var failGitlab = true
+        val github = "github.com o/r"; val gitlab = "gitlab.com g/p"
+        fake.answer = { call ->
+            val asked = call.cursors
+            when {
+                asked == null -> page(rows(1..2), mapOf(github to "g1", gitlab to "l1"))
+                gitlab in asked && failGitlab -> throw IssueException(IssueFailure.TimedOut, "slow")
+                else -> page(rows(3..4))
+            }
+        }
+        val c = controller(fake)
+        c.open(); advanceUntilIdle(); c.loadMore(); advanceUntilIdle()
+        assertEquals(listOf("github.com", "gitlab.com"), c.state.value.failedHosts)
+        // Only gitlab retries; github's own pages are not asked for again until its turn.
+        failGitlab = false
+        fake.calls.clear()
+        c.retryTracker("gitlab.com"); advanceUntilIdle()
+        assertEquals(listOf(mapOf(gitlab to "l1")), fake.calls.map { it.cursors })
+        assertEquals(listOf("github.com"), c.state.value.failedHosts)
+        assertEquals(mapOf(github to "g1"), c.state.value.nextCursors)
+        assertNotNull(c.state.value.moreFailure)
+        c.retryTracker("github.com"); advanceUntilIdle()
+        assertTrue(c.state.value.failedHosts.isEmpty())
+        assertNull(c.state.value.moreFailure)
+    }
+
+    @Test fun anAnswerThatCarriesProjectErrorsWaitsForTryAgainInsteadOfScrolling() = runTest {
+        val fake = Fake(); var broken = true
+        fake.answer = { call ->
+            when {
+                call.cursors == null -> page(rows(1..3), mapOf("p1" to "c1"))
+                broken -> IssueListPage(rows(4..4), emptyList(), listOf(IssueProjectError("p2", "Gadgets", "rate limit")), mapOf("p1" to "c2"), emptyList())
+                else -> page(rows(5..6))
+            }
+        }
+        val c = controller(fake)
+        c.open(); advanceUntilIdle(); c.loadMore(); advanceUntilIdle()
+        assertTrue(c.state.value.moreErrored)
+        assertFalse(c.state.value.canLoadMore)
+        val calls = fake.calls.size
+        c.loadMore(); advanceUntilIdle()
+        assertEquals(calls, fake.calls.size)
+        broken = false
+        c.retry(); advanceUntilIdle()
+        assertFalse(c.state.value.moreErrored)
+        assertEquals(6, c.state.value.entries.size)
+    }
 }

@@ -72,6 +72,33 @@ class IssueWireTest {
         assertNull(parseIssueDetail(JsonObject(minimal + ("key" to JsonPrimitive(" ")))))
     }
 
+    @Test fun refreshIsSentOnlyWhenAskedFor() {
+        val ref = IssueRef("p", "github", null, "o/r", "1")
+        assertFalse("refresh" in issueRefPayload(ref))
+        assertFalse("refresh" in issueRefPayload(ref, "c"))
+        assertTrue(issueRefPayload(ref, refresh = true)["refresh"]!!.jsonPrimitive.boolean)
+    }
+
+    @Test fun commentsUnavailableAndInternalDefaultToFalseOnOlderServers() {
+        val minimal = buildJsonObject {
+            put("tracker", "github"); put("host", "github.com"); put("scope", "o/r"); put("key", "1"); put("displayKey", "#1")
+            put("title", "T"); put("url", "https://github.com/o/r/issues/1"); put("state", buildJsonObject { put("category", "open"); put("name", "Open") })
+            put("projectId", "p"); put("viewer", "login-string")
+        }
+        assertFalse(parseIssueDetail(minimal)!!.commentsUnavailable)
+        val flagged = parseIssueDetail(JsonObject(minimal + ("commentsUnavailable" to JsonPrimitive(true))))!!
+        assertTrue(flagged.commentsUnavailable)
+        val comment = buildJsonObject { put("id", "c1"); put("body", "b"); put("createdAt", "2026-11-02T10:00:00.000Z") }
+        val withComments = { internal: Boolean? ->
+            parseIssueDetail(JsonObject(minimal + ("comments" to buildJsonArray {
+                add(if (internal == null) comment else JsonObject(comment + ("internal" to JsonPrimitive(internal))))
+            })))!!.comments.single().internal
+        }
+        assertFalse(withComments(null))
+        assertFalse(withComments(false))
+        assertTrue(withComments(true))
+    }
+
     @Test fun commentsAndLinkedThreadsParse() {
         val comments = parseIssueCommentsPage(Json.parseToJsonElement("""{"comments":[{"id":"c1","body":"x","createdAt":"t"},{"body":"no id"}],"nextCursor":null}""").jsonObject)
         assertEquals(listOf("c1"), comments.comments.map { it.id }); assertNull(comments.nextCursor)

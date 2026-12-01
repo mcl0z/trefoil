@@ -72,8 +72,8 @@ class IssueDetailController(
         }
     }
 
-    /** Reads the detail again, skipping the cache. Does nothing while not live. */
-    fun refresh() { if (target != null && live()) load() else syncLive() }
+    /** Reads the detail again, skipping the cache and asking the server to read the tracker (`refresh`). Does nothing while not live. */
+    fun refresh() { if (target != null && live()) load(refresh = true) else syncLive() }
 
     /** Tries a failed load again. Never runs by itself. */
     fun retry() { if (target != null && live()) load() else syncLive() }
@@ -141,7 +141,7 @@ class IssueDetailController(
         loadJob = null; olderJob = null; linkedJob = null
     }
 
-    private fun load() {
+    private fun load(refresh: Boolean = false) {
         val (environmentId, ref, key) = target ?: return
         loadJob?.cancel(); olderJob?.cancel(); linkedJob?.cancel()
         generation++
@@ -153,7 +153,7 @@ class IssueDetailController(
         }
         loadJob = scope.launch {
             try {
-                val fetched = client().issueDetail(ref)
+                val fetched = if (refresh) client().issueDetailRefreshed(ref) else client().issueDetail(ref)
                 ensureActive()
                 if (gen != generation) return@launch
                 val (comments, capped) = capComments(fetched.comments, fetched.commentsCursor)

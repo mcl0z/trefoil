@@ -51,7 +51,8 @@ data class IssueViewerPermissions(
     val labels: Boolean = false, val assignees: Boolean = false,
 )
 
-data class IssueComment(val id: String, val author: IssueActor?, val body: String, val createdAt: String, val url: String?)
+/** [internal]: a note hidden from the issue's customer (Jira Service Management); false when the tracker does not say. */
+data class IssueComment(val id: String, val author: IssueActor?, val body: String, val createdAt: String, val url: String?, val internal: Boolean = false)
 
 /** Timeline event kinds Trefoil renders; other kinds are dropped while parsing. */
 enum class IssueEventKind { Closed, Reopened, Labeled, Unlabeled, Assigned, Unassigned, Renamed, Referenced, StateChanged }
@@ -66,7 +67,9 @@ data class IssueLinkedPr(val repository: String, val number: Int, val title: Str
 data class IssueDetail(val summary: IssueSummary, val writable: Boolean, val capabilities: IssueCapabilities,
     val permissions: IssueViewerPermissions, val states: List<IssueState>, val viewer: String?, val body: String,
     val comments: List<IssueComment>, val commentsCursor: String?, val events: List<IssueEvent>,
-    val linkedPullRequests: List<IssueLinkedPr>)
+    val linkedPullRequests: List<IssueLinkedPr>,
+    /** The issue was read but its comments were not, so [comments] is not the conversation. Absent from older servers. */
+    val commentsUnavailable: Boolean = false)
 
 enum class IssueListState { All, Open, Closed }
 enum class IssueInvolvement { All, Assigned, Authored, Mentioned }

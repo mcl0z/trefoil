@@ -806,7 +806,7 @@ fun TrefoilApp(
                 }
                 val issueListActions = IssueListActions(issues.onQuery,
                     onOpen = { row -> environmentId?.let { issues.onOpenIssue(it, row.ref, row.issueKey) }; issueDetailOpen = true },
-                    onRefresh = issues.onRefreshList, onLoadMore = issues.onLoadMore, onRetry = issues.onRetryList,
+                    onRefresh = issues.onRefreshList, onLoadMore = issues.onLoadMore, onRetry = issues.onRetryList, onRetryTracker = issues.onRetryTracker,
                     onBack = if (besideRail) null else ({ navigate(ShellDestination.Threads) }))
                 LaunchedEffect(showIssues, environmentId, live) { if (showIssues) issues.onOpenList() }
                 val issueList: @Composable (Modifier) -> Unit = { m ->

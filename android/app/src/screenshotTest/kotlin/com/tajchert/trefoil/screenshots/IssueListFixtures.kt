@@ -34,6 +34,11 @@ internal object IssueListFixtures {
     val list = IssueListUiState(environmentId = ENV, entries = rows, trackers = listOf(github), loaded = true)
     val loadingMore = list.copy(loadingMore = true, nextCursors = mapOf("p1" to "c1"))
     val capped = list.copy(capped = true)
+    /** One tracker's next page failed; the other tracker's rows and its cursor are untouched, and only the failing host offers "Try again". */
+    val trackerFailed = list.copy(
+        nextCursors = mapOf("github.com acme/widgets" to "c1", "gitlab.com acme/gadgets" to "c2"),
+        moreFailures = mapOf("github.com acme/widgets" to "GitHub rate limit reached"), moreFailure = "GitHub rate limit reached",
+    )
     val errors = list.copy(errors = listOf(IssueProjectError("p2", "Gadgets", "GitHub rate limit reached")), moreFailure = null)
     val unconfigured = IssueListUiState(
         environmentId = ENV, trackers = listOf(IssueTrackerStatus("github", "github.com", 2, false, "Sign in with gh auth login on the computer")), loaded = true,

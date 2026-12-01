@@ -78,9 +78,11 @@ class PullRequestSessionTest {
         comment: Boolean = true,
         permComment: Boolean? = true,
         behindBy: Int? = null,
+        viewedFiles: String? = null,
     ): JsonObject = buildJsonObject {
         put("provider", "github")
         putJsonObject("capabilities") {
+            viewedFiles?.let { put("viewedFiles", it) }
             put("diff", true); put("comment", comment); put("search", true)
             putJsonArray("actions") { capActions.forEach { add(it) } }
             putJsonArray("mergeMethods") { mergeMethods.forEach { add(it) } }
@@ -439,6 +441,60 @@ class PullRequestSessionTest {
         actions.reconcile(); advanceUntilIdle()
         assertEquals(1, transport.count("pullRequests.comment"))
         assertEquals(JsonPrimitive("Looks good"), transport.calls.single { it.first == "pullRequests.comment" }.second["body"])
+    }
+
+    @Test fun viewedFilesCapabilityIsOptionalAndOlderServersKeepNoStore() = runTest {
+        val old = FakeTransport()
+        val (oldReads, oldActions) = loaded(old)
+        assertNull(oldReads.current(key)?.detail?.viewedFilesStore)
+        try { oldActions.setFileViewed(key, "a.txt", true); fail("sent without the capability") } catch (_: IllegalStateException) {}
+        assertTrue(old.calls.isEmpty())
+        val host = FakeTransport()
+        val (hostReads, _) = loaded(host, detailJson(viewedFiles = "host"))
+        assertEquals("host", hostReads.current(key)?.detail?.viewedFilesStore)
+    }
+
+    @Test fun filesViewedReadKeepsOnlyViewedPaths() = runTest {
+        val transport = FakeTransport()
+        val reads = reads(transport)
+        transport.handler = { tag, _ ->
+            if (tag == "pullRequests.filesViewed") buildJsonObject {
+                putJsonArray("files") {
+                    add(buildJsonObject { put("path", "a.txt"); put("state", "viewed") })
+                    add(buildJsonObject { put("path", "b.txt"); put("state", "dismissed") })
+                    add(buildJsonObject { put("path", "c.txt"); put("state", "unviewed") })
+                    add(buildJsonObject { put("path", ""); put("state", "viewed") })
+                    add(JsonPrimitive("junk"))
+                }
+                put("truncated", true)
+            } else JsonNull
+        }
+        val answer = reads.loadFilesViewed(key)
+        assertEquals(setOf("a.txt"), answer.viewed)
+        assertTrue(answer.truncated)
+        assertEquals("project-1", (transport.calls.single().second["projectId"] as JsonPrimitive).content)
+        transport.live = false
+        try { reads.loadFilesViewed(key); fail("read while not live") } catch (_: PrRequestNotSent) {}
+    }
+
+    @Test fun setFileViewedIsSentOnceAndNeverReplayedOnAnUncertainOutcome() = runTest {
+        val transport = FakeTransport()
+        val (_, actions) = loaded(transport, detailJson(viewedFiles = "environment"))
+        transport.handler = { _, _ -> JsonNull }
+        actions.setFileViewed(key, "src/a.kt", true)
+        val sent = transport.calls.single()
+        assertEquals("pullRequests.setFilesViewed", sent.first)
+        val file = (sent.second["files"] as kotlinx.serialization.json.JsonArray).single() as JsonObject
+        assertEquals(JsonPrimitive("src/a.kt"), file["path"])
+        assertEquals(JsonPrimitive(true), file["viewed"])
+        assertFalse("revision" in file)
+        transport.calls.clear()
+        transport.handler = { _, _ -> throw UncertainOutcomeException("timeout") }
+        try { actions.setFileViewed(key, "src/a.kt", false); fail("uncertain outcome swallowed") } catch (_: UncertainOutcomeException) {}
+        assertEquals(1, transport.calls.size)
+        transport.live = false
+        try { actions.setFileViewed(key, "src/a.kt", false); fail("sent while offline") } catch (_: PrRequestNotSent) {}
+        assertEquals(1, transport.calls.size)
     }
 
     @Test fun sendingMutationIsReportedAndBlocksAnother() = runTest {

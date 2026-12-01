@@ -64,7 +64,7 @@ Required-key rule: `issues.list` without `state` is `Die` (`Missing key at ["sta
 | Tag | Payload | Success (Observed where stated) |
 |---|---|---|
 | `issues.list` | `{state:"all"\|"open"\|"closed"}` plus optional `involvement`, `projectId`, `excludeProjectIds`, `host`, `limit` (1-200 per scope), `cursors`, `refresh`, `query` (≤200), `labels` (≤20), `assignee`, `sort` | `{viewers:{}, trackers:[], entries:[], errors:[], nextCursors:{}, scopes:[]}` on a non-git workspace (all six keys present, Observed). Accepted with the full option set `{state, involvement, limit, sort, query, labels, assignee, projectId}` |
-| `issues.detail` | `{projectId, tracker, host?, scope, key}` (**Do not send `refresh`**: it exists only on newer servers) | `IssueDetail` (**Read**) |
+| `issues.detail` | `{projectId, tracker, host?, scope, key}` (`refresh?: boolean` exists only on newer servers: **newer than this pin, optional**. Trefoil sends `refresh:true` only on a manual refresh of an open detail, and if that fails with an untyped failure it asks once more without it) | `IssueDetail` (**Read**) |
 | `issues.comments` | the same ref plus `cursor` | `{comments[], nextCursor\|null}` (**Read**) |
 | `issues.linkedThreads` | `{tracker, host, scope, key}`, **`host` required** (a missing host is a failure, Observed) | `{threads:[{id, projectId, title, archivedAt\|null, settled}]}` (Observed) |
 
@@ -148,7 +148,10 @@ So chips can read `ThreadSummary.issues` from shell rows; no projection fallback
 The probe could not start upstream HEAD `bc0f04da94` (its install predates the Effect 4.1.5 upgrade; nothing in the
 checkout was changed). Contract differences read at HEAD, all additive for Trefoil:
 
-- `issues.detail` accepts `refresh?: boolean` (do not send).
+- `issues.detail` accepts `refresh?: boolean` (newer than this pin, optional). Trefoil sends it only on a manual detail refresh; open and retry never send it. A typed failure (unavailable, not found, rate limited, no permission) is reported as is; an untyped failure falls back to one plain read.
+- `IssueDetail.commentsUnavailable?: boolean` (newer than this pin, optional, absent = false): the tracker could not return comments. Trefoil shows "Comments could not be loaded." instead of "No activity yet."
+- `IssueComment.internal?: boolean` (newer than this pin, optional, absent = false): an internal note not visible to the customer. Trefoil shows an "Internal" badge.
+- `issues.list` pagination (client behaviour): a pull-to-refresh re-reads as many pages as were loaded (per cursor key `<host> <scope>`, at most 40 extra reads) while the held rows stay visible; a failed deeper page keeps the rows read so far. A failed next-page read is recorded per cursor key, and only the failing tracker offers "Try again" (which asks for just its cursors). An answer with project `errors` also stops auto-scroll until "Try again".
 - `IssueEvent.reference?{repository, number, kind, url}` (events that cross-reference an issue or PR).
 - `IssueListResult.scopes` is already present in the probed reply (empty). Its doc comment now says rows are sorted by the requested `sort`.
 - Tracker settings gained optional `accountId` fields. They are not part of `IssueRef`.

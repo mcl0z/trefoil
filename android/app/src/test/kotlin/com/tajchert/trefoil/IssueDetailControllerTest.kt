@@ -19,6 +19,8 @@ class IssueDetailControllerTest {
         var commentsAnswer: suspend (String) -> IssueCommentsPage = { IssueCommentsPage(emptyList(), null) }
         var linkedAnswer: suspend (IssueKey) -> List<IssueLinkedThread> = { listOf(IssueLinkedThread("t1", "p1", "Thread", archived = false, settled = false)) }
         override suspend fun issueDetail(ref: IssueRef): IssueDetail { details += ref; return detailAnswer(ref) }
+        val refreshed = mutableListOf<IssueRef>()
+        override suspend fun issueDetailRefreshed(ref: IssueRef): IssueDetail { refreshed += ref; return detailAnswer(ref) }
         override suspend fun issueComments(ref: IssueRef, cursor: String): IssueCommentsPage { pages += cursor; return commentsAnswer(cursor) }
         override suspend fun issueLinkedThreads(key: IssueKey): List<IssueLinkedThread> { linked += key; return linkedAnswer(key) }
         override suspend fun pair(pairingUrl: String, name: String, allowInsecureHttp: Boolean): SavedEnvironment = error("unused")
@@ -62,6 +64,20 @@ class IssueDetailControllerTest {
         assertTrue(controller.state.value.refreshing); assertNotNull(controller.state.value.detail)
         yield()
         assertEquals(2, fake.details.size)
+        assertFalse(controller.state.value.refreshing)
+    }
+
+    @Test fun onlyAManualRefreshAsksTheServerToReadTheTracker() = runBlocking {
+        val fake = Fake()
+        val controller = controller(fake)
+        controller.open("e1", ref(), key()); yield()
+        assertEquals(1, fake.details.size); assertTrue(fake.refreshed.isEmpty())
+        controller.retry(); yield()
+        assertEquals(2, fake.details.size); assertTrue(fake.refreshed.isEmpty())
+        controller.refresh(); yield()
+        assertEquals(2, fake.details.size)
+        assertEquals(listOf(ref()), fake.refreshed)
+        assertNotNull(controller.state.value.detail)
         assertFalse(controller.state.value.refreshing)
     }
 
@@ -230,7 +246,7 @@ class IssueDetailControllerTest {
         // Back online: retry reads again.
         fake.state.value = fake.state.value.copy(connection = ConnectionStatus.Connected)
         controller.refresh(); yield()
-        assertEquals(2, fake.details.size); assertTrue(controller.state.value.live)
+        assertEquals(1, fake.details.size); assertEquals(1, fake.refreshed.size); assertTrue(controller.state.value.live)
     }
 
     @Test fun resetDropsEverythingAndIgnoresStaleReply() = runBlocking {

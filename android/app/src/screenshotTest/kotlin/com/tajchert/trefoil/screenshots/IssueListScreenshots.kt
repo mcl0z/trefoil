@@ -73,6 +73,16 @@ fun IssueList_Capped_Light() { IssueListShot(IssueListFixtures.capped) }
 
 /** The whole shell on a tablet: the rail's Issues entry selected, the list beside the opened issue. */
 @PreviewTest
+@Preview(showBackground = true, widthDp = 400, heightDp = 800)
+@Composable
+fun IssueList_TrackerFailed_Light() { IssueListShot(IssueListFixtures.trackerFailed) }
+
+@PreviewTest
+@Preview(showBackground = true, widthDp = 400, heightDp = 800, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+fun IssueList_TrackerFailed_Dark() { IssueListShot(IssueListFixtures.trackerFailed, dark = true) }
+
+@PreviewTest
 @Preview(showBackground = true, widthDp = 1280, heightDp = 800)
 @Composable
 fun IssueList_TwoPane_Light() {

@@ -39,6 +39,7 @@ import com.tajchert.trefoil.ui.Tf
 import com.tajchert.trefoil.ui.TrefoilTheme
 import com.tajchert.trefoil.ui.pr.PrActionHandlers
 import com.tajchert.trefoil.ui.pr.PrFilesState
+import com.tajchert.trefoil.ui.pr.PrViewedState
 import com.tajchert.trefoil.ui.pr.PrPanelEnv
 import com.tajchert.trefoil.ui.pr.PrSection
 import com.tajchert.trefoil.ui.pr.PullRequestChipContent
@@ -110,11 +111,12 @@ private object PrFixtures {
 private fun PrContent(
     link: ThreadPullRequest, detail: PrDetail?, section: PrSection = PrSection.Overview, client: ClientState = PrFixtures.live, pending: PendingPrAction? = null,
     unavailable: PrUnavailableReason? = null, files: PrFilesState = PrFilesState(), others: List<ThreadPullRequest> = emptyList(), onClose: (() -> Unit)? = {},
-    modifier: Modifier = Modifier,
+    modifier: Modifier = Modifier, viewed: PrViewedState = PrViewedState(), hideViewed: Boolean = false,
 ) {
     val panel = PrFixtures.panel(PrFixtures.PrPanelStateInput(link, detail, pending, unavailable))
     val env = PrPanelEnv(
         live = client.connection == ConnectionStatus.Connected, nowMillis = PrFixtures.NOW, actions = prActionsModel(panel, client, link.key.number), files = files,
+        viewed = viewed, hideViewed = hideViewed,
     )
     PullRequestPanelContent(
         link = link, panel = panel, env = env, section = section, onSection = {}, handlers = PrActionHandlers({ _, _ -> }, {}), onLoadMore = {}, onRetryFiles = {},
@@ -182,6 +184,33 @@ fun PullRequest_ChecksPending_Light() {
 }
 
 /* ---------- Files ---------- */
+
+private val viewedMarks get() = PrViewedState(supported = true, loaded = true, viewed = setOf("app/src/main/kotlin/demo/Greeter.kt"))
+
+/** The host keeps viewed marks: the count, the "Hide viewed" switch (off) and the viewed file shown as marked. */
+@PreviewTest
+@Preview(showBackground = true, widthDp = 400, heightDp = 640)
+@Composable
+fun PullRequest_FilesViewed_Light() {
+    PrShot { PrContent(PrFixtures.link(), PrFixtures.detail(), section = PrSection.Files, files = loadedFiles, viewed = viewedMarks) }
+}
+
+/** "Hide viewed" on: the viewed file is gone from the diff and the other one stays. */
+@PreviewTest
+@Preview(showBackground = true, widthDp = 400, heightDp = 640, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+fun PullRequest_FilesHideViewed_Dark() {
+    PrShot(dark = true) { PrContent(PrFixtures.link(), PrFixtures.detail(), section = PrSection.Files, files = loadedFiles, viewed = viewedMarks, hideViewed = true) }
+}
+
+/** Every loaded file viewed and hidden. */
+@PreviewTest
+@Preview(showBackground = true, widthDp = 400, heightDp = 480)
+@Composable
+fun PullRequest_FilesAllViewed_Light() {
+    val all = viewedMarks.copy(viewed = loadedFiles.document!!.files.map { it.path }.toSet(), error = "Could not update the viewed mark.")
+    PrShot { PrContent(PrFixtures.link(), PrFixtures.detail(), section = PrSection.Files, files = loadedFiles, viewed = all, hideViewed = true) }
+}
 
 @PreviewTest
 @Preview(showBackground = true, widthDp = 400, heightDp = 640)

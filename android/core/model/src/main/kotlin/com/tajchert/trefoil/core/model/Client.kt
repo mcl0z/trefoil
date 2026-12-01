@@ -480,6 +480,10 @@ interface TrefoilClient {
     suspend fun refreshPullRequest(key: PullRequestKey) {}
     /** Reads one page of the PR diff (`POST /api/pull-requests/diff`); [cursor] null reads the first page. */
     suspend fun loadPullRequestDiff(key: PullRequestKey, cursor: String?): PrDiffPage { error("Pull request diffs are unavailable") }
+    /** Reads `pullRequests.filesViewed`; only for a pull request whose detail reports `capabilities.viewedFiles`. */
+    suspend fun pullRequestFilesViewed(key: PullRequestKey): PrFilesViewed { error("Viewed files are unavailable") }
+    /** Sends `pullRequests.setFilesViewed` once for one file; never retried or replayed. */
+    suspend fun setPullRequestFileViewed(key: PullRequestKey, path: String, viewed: Boolean) { error("Viewed files are unavailable") }
     /**
      * Sends `pullRequests.runAction` once; merge sends `expectedHeadSha` and [mergeMethod]. Update-branch uses the
      * server's default update method. Never retried or replayed: an uncertain outcome shows in [prPanel] as
@@ -496,6 +500,11 @@ interface TrefoilClient {
         throw IssueException(IssueFailure.NotSupported, "Issues are unavailable")
     /** `issues.detail` for one issue. Read-only; failures throw [IssueException]. */
     suspend fun issueDetail(ref: IssueRef): IssueDetail = throw IssueException(IssueFailure.NotSupported, "Issues are unavailable")
+    /**
+     * `issues.detail` for a manual refresh: asks the server to read the tracker instead of its recently shared copy (`refresh`).
+     * Servers that do not know the flag answer as [issueDetail] does. Read-only; failures throw [IssueException].
+     */
+    suspend fun issueDetailRefreshed(ref: IssueRef): IssueDetail = issueDetail(ref)
     /** Older comments from [cursor]: the page and the next cursor (null when none). Read-only; failures throw [IssueException]. */
     suspend fun issueComments(ref: IssueRef, cursor: String): IssueCommentsPage =
         throw IssueException(IssueFailure.NotSupported, "Issues are unavailable")

@@ -206,6 +206,8 @@ The keep-alive notification still shows only the machine name. Agent alerts use 
 
 Shipped (unreleased): issue chips on the thread header open a links sheet, where each link can be unlinked behind a confirmation. An Issues destination (fifth rail or drawer entry) appears only when the server advertises `capabilities.issues`. It has a list with filters (state, involvement, project, labels, assignee, sort), search, pagination and pull to refresh. Issue detail shows the body, activity (comments and events), older comments, linked PRs and linked threads. From detail, the current thread can be linked or unlinked. "Start thread" opens the New thread sheet with the composer prefilled, and the issue is linked once the thread exists. Issue links in chat open the issue screen when they match a known tracker. Wire contract: [issue trackers](../protocol/ISSUES.md).
 
+Shipped (unreleased): issue lists keep their loaded depth on pull to refresh, and a failed next page is tracked per tracker with its own "Try again". Issue detail asks the server to re-read the tracker on a manual refresh (`issues.detail refresh`, falling back to a plain read), shows a notice when comments are unavailable, and badges internal comments. When the server reports `capabilities.viewedFiles`, the pull request Files tab shows "N of M viewed", a "Hide viewed" switch and a checklist to mark files viewed (host state, sent once). Wire contract: [issue trackers](../protocol/ISSUES.md), [SPEC](../protocol/SPEC.md).
+
 Not included: issue comments and state changes, saved views, and tracker connect or settings. Those are set up in T3 on a computer.
 
 ## Catch-up with T3 Code, stream D (unreleased)

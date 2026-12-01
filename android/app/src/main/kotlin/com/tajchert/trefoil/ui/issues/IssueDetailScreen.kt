@@ -50,6 +50,9 @@ internal val LocalIssueTimeZone = compositionLocalOf { ZoneId.systemDefault() }
 private val ContentMaxWidth = 720.dp
 private val TimeFormat = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
 
+/** Shown in place of the conversation when the server read the issue but not its comments (`commentsUnavailable`). */
+internal const val ISSUE_COMMENTS_UNAVAILABLE = "Comments could not be loaded."
+
 /** One row of the Activity list: comments and timeline events merged by time. */
 internal sealed interface IssueActivityItem {
     val id: String
@@ -200,7 +203,8 @@ private fun DetailBody(state: IssueDetailUiState, detail: IssueDetail, actions: 
         }
         item("activity-title") { Section("ACTIVITY") }
         if (detail.commentsCursor != null || state.commentsCapped) item("older") { OlderComments(state, detail, actions, openUrl) }
-        if (activity.isEmpty()) item("activity-empty") { Text("No activity yet.", style = TrefoilType.preview, color = c.muted) }
+        if (detail.commentsUnavailable) item("comments-unavailable") { Text(ISSUE_COMMENTS_UNAVAILABLE, style = TrefoilType.preview, color = c.muted) }
+        else if (activity.isEmpty()) item("activity-empty") { Text("No activity yet.", style = TrefoilType.preview, color = c.muted) }
         items(activity, key = { it.id }) { item ->
             when (item) {
                 is IssueActivityItem.Comment -> CommentRow(item.comment, zone)
@@ -302,6 +306,8 @@ private fun CommentRow(comment: IssueComment, zone: ZoneId) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(comment.author?.login ?: "Unknown", style = TrefoilType.meta, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
             Text(formatTime(comment.createdAt, zone), style = TrefoilType.meta, color = c.muted, maxLines = 1)
+            if (comment.internal) Text("Internal", Modifier.background(c.amberSoft, RoundedCornerShape(50)).padding(horizontal = 8.dp, vertical = 2.dp)
+                .semantics { contentDescription = "Internal note, hidden from the customer" }, style = TrefoilType.meta, color = c.text, maxLines = 1)
         }
         if (comment.body.isBlank()) Text("No content.", style = TrefoilType.preview, color = c.muted) else MarkdownContent(comment.body)
     }

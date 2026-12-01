@@ -55,6 +55,7 @@ import com.tajchert.trefoil.core.model.PrAction
 import com.tajchert.trefoil.core.model.PrCheck
 import com.tajchert.trefoil.core.model.PrCheckStatus
 import com.tajchert.trefoil.core.model.PrDiffPage
+import com.tajchert.trefoil.core.model.PrFilesViewed
 import com.tajchert.trefoil.core.model.PrMergeMethod
 import com.tajchert.trefoil.core.model.PrMergeability
 import com.tajchert.trefoil.core.model.PrPanelState
@@ -95,6 +96,10 @@ class PullRequestUi(
     /** The last refusal before sending, per pull request. */
     val errors: StateFlow<Map<PullRequestKey, String>> = MutableStateFlow(emptyMap()),
     val dismissError: (PullRequestKey) -> Unit = {},
+    /** `pullRequests.filesViewed`; used only when the detail reports `capabilities.viewedFiles`. */
+    val loadFilesViewed: suspend (PullRequestKey) -> PrFilesViewed = { PrFilesViewed(emptySet()) },
+    /** `pullRequests.setFilesViewed` for one file, sent once. */
+    val setFileViewed: suspend (PullRequestKey, String, Boolean) -> Unit = { _, _, _ -> },
 )
 
 /** Sections of the panel, saved by name. */
@@ -107,6 +112,8 @@ internal class PrPanelEnv(
     val nowMillis: Long,
     val actions: PrActionsModel,
     val files: PrFilesState,
+    val viewed: PrViewedState = PrViewedState(),
+    val hideViewed: Boolean = false,
     val checksSupported: Boolean = true,
     val localError: String? = null,
     val busy: Boolean = false,
@@ -141,10 +148,19 @@ internal fun PullRequestPanel(state: ClientState, ui: PullRequestUi, onClose: ((
     val headSha = panel.detail?.headSha
     val loader = remember(environmentId, key, headSha) { PrFilesLoader(scope) { cursor -> loadDiff.value(key, cursor) } }
     DisposableEffect(loader) { onDispose { loader.cancel() } }
+    // Viewed marks are the host's state: only a detail that reports `capabilities.viewedFiles` gets them, and a new head starts over.
+    val viewedSupported = panel.detail?.viewedFilesStore != null
+    val loadViewed = rememberUpdatedState(ui.loadFilesViewed)
+    val setViewed = rememberUpdatedState(ui.setFileViewed)
+    val viewedLoader = remember(environmentId, key, headSha, viewedSupported) {
+        PrViewedLoader(scope, viewedSupported, { loadViewed.value(key) }, { path, viewed -> setViewed.value(key, path, viewed) })
+    }
+    var hideViewed by rememberSaveable { mutableStateOf(false) }
     var section by rememberSaveable { mutableStateOf(PrSection.Overview.name) }
     val current = PrSection.entries.firstOrNull { it.name == section } ?: PrSection.Overview
     val wantsFiles = current == PrSection.Files && panel.detail?.canViewDiff == true
     LaunchedEffect(loader, wantsFiles, live) { if (wantsFiles && live) loader.ensure() }
+    LaunchedEffect(viewedLoader, wantsFiles, live) { if (wantsFiles && live) viewedLoader.ensure() }
 
     val busyKeys by ui.busy.collectAsStateWithLifecycle()
     val errors by ui.errors.collectAsStateWithLifecycle()
@@ -155,12 +171,12 @@ internal fun PullRequestPanel(state: ClientState, ui: PullRequestUi, onClose: ((
     }
     val nowMillis = remember(panel.lastUpdatedMillis, live) { System.currentTimeMillis() }
     val env = PrPanelEnv(
-        live = live, nowMillis = nowMillis, actions = prActionsModel(panel, state, key.number), files = loader.state,
+        live = live, nowMillis = nowMillis, actions = prActionsModel(panel, state, key.number), files = loader.state, viewed = viewedLoader.state, hideViewed = hideViewed,
         checksSupported = state.pullRequestChecksSupported, localError = errors[key], busy = key in busyKeys,
     )
     PullRequestPanelContent(
         link = link, panel = panel, env = env, section = current, onSection = { section = it.name }, handlers = handlers,
-        onLoadMore = loader::loadMore, onRetryFiles = loader::retry, others = links, selectedIndex = selected.coerceIn(0, links.lastIndex),
+        onLoadMore = loader::loadMore, onRetryFiles = loader::retry, onToggleViewed = viewedLoader::toggle, onHideViewedChange = { hideViewed = it }, others = links, selectedIndex = selected.coerceIn(0, links.lastIndex),
         onSelectLink = { selected = it }, onClose = onClose, modifier = modifier,
     )
 }
@@ -193,6 +209,7 @@ private const val PR_SHEET_FRACTION = 0.92f
 internal fun PullRequestPanelContent(
     link: ThreadPullRequest?, panel: PrPanelState, env: PrPanelEnv, section: PrSection, onSection: (PrSection) -> Unit,
     handlers: PrActionHandlers, onLoadMore: () -> Unit, onRetryFiles: () -> Unit, modifier: Modifier = Modifier,
+    onToggleViewed: (String) -> Unit = {}, onHideViewedChange: (Boolean) -> Unit = {},
     others: List<ThreadPullRequest> = emptyList(), selectedIndex: Int = 0, onSelectLink: (Int) -> Unit = {}, onClose: (() -> Unit)? = null,
     onOpenUrl: (String) -> Unit = {},
 ) {
@@ -221,6 +238,7 @@ internal fun PullRequestPanelContent(
                     PrSection.Files -> PullRequestFiles(
                         files = env.files, live = env.live, available = panel.detail?.canViewDiff == true, wrap = wrap, onWrapChange = { wrap = it },
                         onLoadMore = onLoadMore, onRetry = onRetryFiles,
+                        viewed = env.viewed, hideViewed = env.hideViewed, onHideViewedChange = onHideViewedChange, onToggleViewed = onToggleViewed,
                     )
                     PrSection.Actions -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
                         PullRequestActionsSection(env.actions, panel.pendingAction, env.localError, env.busy, handlers, prKey = link?.key)

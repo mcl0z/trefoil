@@ -144,6 +144,11 @@ data class PrDetail(
     val canComment: Boolean = false,
     /** `capabilities.diff`: the host can serve `POST /api/pull-requests/diff`. */
     val canViewDiff: Boolean = false,
+    /**
+     * `capabilities.viewedFiles` (`"host"` or `"environment"`): the server keeps the reader's viewed marks, so the Files tab can read
+     * and write them. Null when absent (older servers): the viewed controls stay hidden.
+     */
+    val viewedFilesStore: String? = null,
 ) {
     /** The PR reports [action] as allowed and its state permits it (merge also needs a merge method). */
     fun canRun(action: PrAction): Boolean {
@@ -204,4 +209,7 @@ data class PrPanelState(
 }
 
 /** One page of `POST /api/pull-requests/diff`, parsed. [nextCursor] null means the last page. */
+/** `pullRequests.filesViewed`: the paths the host reports as viewed. [truncated] means the host listed only part of them. */
+data class PrFilesViewed(val viewed: Set<String>, val truncated: Boolean = false)
+
 data class PrDiffPage(val document: DiffDocument, val nextCursor: String?, val truncated: Boolean)
