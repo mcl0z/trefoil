@@ -149,7 +149,7 @@ class T3ClientTest {
    } finally { client.disconnect(); scope.cancel(); server.shutdown() }
  }
  @Test fun newerEventKeepsWritesDisabledUntilItsRefreshCompletes() = runBlocking {
-   val server = MockWebServer(); server.start()
+   val server = MockWebServer(); server.dispatcher = LinkStateTolerantQueue(); server.start()
    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default); val client = T3Client(scope)
    val websocket = CompletableDeferred<WebSocket>(); val threadStream = CompletableDeferred<String>()
    val reads = kotlinx.coroutines.channels.Channel<String>(kotlinx.coroutines.channels.Channel.UNLIMITED)
@@ -190,7 +190,7 @@ class T3ClientTest {
    } finally { client.disconnect(); scope.cancel(); server.shutdown() }
  }
  @Test fun writeDuringEventRefreshWaitsForFreshProjectionAndSendsOnce() = runBlocking {
-   val server = MockWebServer(); server.start()
+   val server = MockWebServer(); server.dispatcher = LinkStateTolerantQueue(); server.start()
    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default); val client = T3Client(scope)
    val websocket = CompletableDeferred<WebSocket>(); val threadStream = CompletableDeferred<String>()
    val reads = kotlinx.coroutines.channels.Channel<String>(kotlinx.coroutines.channels.Channel.UNLIMITED)
@@ -232,7 +232,7 @@ class T3ClientTest {
    } finally { client.disconnect(); scope.cancel(); server.shutdown() }
  }
  @Test fun writeWaitingForRefreshFailsWithoutSendingWhenConnectionDrops() = runBlocking {
-   val server = MockWebServer(); server.start()
+   val server = MockWebServer(); server.dispatcher = LinkStateTolerantQueue(); server.start()
    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default); val client = T3Client(scope)
    val websocket = CompletableDeferred<WebSocket>(); val threadStream = CompletableDeferred<String>()
    val reads = kotlinx.coroutines.channels.Channel<String>(kotlinx.coroutines.channels.Channel.UNLIMITED)

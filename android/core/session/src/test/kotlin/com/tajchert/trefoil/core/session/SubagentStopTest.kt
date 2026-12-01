@@ -31,7 +31,7 @@ class SubagentStopTest {
 
   /** [threadStop] null omits the capability; [reject] answers those command types with a typed failure; [drop] closes the socket instead. */
   private fun session(threadStop: Boolean?, reject: Set<String> = emptySet(), drop: Set<String> = emptySet(), block: suspend Harness.() -> Unit) = runBlocking {
-    val server = MockWebServer(); server.start()
+    val server = MockWebServer(); server.dispatcher = LinkStateTolerantQueue(); server.start()
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default); val client = T3Client(scope)
     val websocket = CompletableDeferred<WebSocket>(); val threadStream = CompletableDeferred<String>()
     val dispatched = Channel<JsonObject>(Channel.UNLIMITED); val reads = Channel<String>(Channel.UNLIMITED)

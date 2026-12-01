@@ -235,6 +235,20 @@ class T3Client(
     private var projection = JsonObject(emptyMap())
     private var projectionRevision = 0L
     private var threadGeneration = 0L
+    /**
+     * Server-paged history of the selected thread (see [loadEarlierHistory]); all guarded by [lifecycleLock]. [heldHistory]
+     * holds the top cursor and any older rows beyond [historyWindow], the last bounded window the server sent. The cursor
+     * is opaque and never logged.
+     */
+    private var heldHistory = HeldHistory.EMPTY
+    private var historyWindow: JsonObject? = null
+    private var historyLoading = false
+    private var historyError: String? = null
+    private var historyCursorKey = 0
+    /** Connection generation whose server lacks `/api/orchestration/threads/{id}/bounded` (404 without a typed body). */
+    private var historyUnsupportedEpoch = -1L
+    /** The server rejected the held cursor: the next window replaces the held history instead of keeping it. */
+    private var historyResetPending = false
     // Memory only: navigation/foreground refreshes retain content without writing transcripts to disk. A retained state
     // keeps its rows and `shellLoaded`, so reconnecting to it shows them at once; a new environment starts unloaded.
     private val environmentStates = linkedMapOf<String, ClientState>()
@@ -299,7 +313,7 @@ class T3Client(
         return withContext(Dispatchers.IO) { response.use(::parseFetched) }
     }
     private fun parseFetched(response: Response): JsonObject {
-        if (!response.isSuccessful) throw HttpFailure(response.code, authorizer.shouldRetry(response), if (response.code == 503) errorBody(response) else null)
+        if (!response.isSuccessful) throw HttpFailure(response.code, authorizer.shouldRetry(response), if (response.code in ERROR_BODY_STATUSES) errorBody(response) else null)
         return EffectRpc.json.parseToJsonElement(response.body?.string() ?: error("Empty server response")).jsonObject
     }
     private suspend fun execute(call: Call): JsonObject = withContext(Dispatchers.IO) {
@@ -312,14 +326,15 @@ class T3Client(
     /**
      * Authenticated HTTP to an already verified [url] with the saved token's scheme. A DPoP token due for renewal is
      * renewed at [url]'s host first. A DPoP `replay` or clock-skew answer gets exactly one retry with a fresh proof; any
-     * other DPoP 401 renews once and retries; anything else propagates (401/403: pair again).
+     * other DPoP 401 renews once and retries; anything else propagates (401/403: pair again). [headers] are added to
+     * every attempt (e.g. [ORCHESTRATION_PROTOCOL_HEADER]).
      */
-    private suspend fun authorizedFetch(environment: SavedEnvironment, method: String, url: HttpUrl, timeoutMillis: Long? = null, body: JsonObject? = null): JsonObject {
+    private suspend fun authorizedFetch(environment: SavedEnvironment, method: String, url: HttpUrl, timeoutMillis: Long? = null, body: JsonObject? = null, headers: Map<String, String> = emptyMap()): JsonObject {
         val base = url.newBuilder().encodedPath("/").query(null).fragment(null).build()
         var current = usableToken(environment, base)
         // Off the caller's thread: a DPoP proof is a keystore signature.
         suspend fun request() = withContext(Dispatchers.IO) {
-            authorizer.authorize(Request.Builder().url(url), current, method, url).apply { if (method == "POST") post(body?.toString()?.toRequestBody(JSON_MEDIA_TYPE) ?: ByteArray(0).toRequestBody()) }.build()
+            authorizer.authorize(Request.Builder().url(url).apply { headers.forEach { (name, value) -> header(name, value) } }, current, method, url).apply { if (method == "POST") post(body?.toString()?.toRequestBody(JSON_MEDIA_TYPE) ?: ByteArray(0).toRequestBody()) }.build()
         }
         return try { fetch(request(), timeoutMillis) } catch (error: HttpFailure) {
             when {
@@ -378,7 +393,7 @@ class T3Client(
     /** A small JSON error body (T3 HttpApi errors), or null; it may hold host text, so it is never logged. */
     private fun errorBody(response: Response): JsonObject? =
         runCatching { EffectRpc.json.parseToJsonElement(response.peekBody(65_536).string()) as? JsonObject }.getOrNull()
-    /** [body]: the parsed error object of a 503 (PR endpoints answer their typed errors with it). */
+    /** [body]: the parsed error object of a 400, 404, 500 or 503 (T3 HttpApi errors; PR endpoints answer their typed errors with a 503). */
     private class HttpFailure(val status: Int, val dpopRetry: Boolean = false, val body: JsonObject? = null) : IllegalStateException(if (status == 401 || status == 403) "Authorization expired or denied; pair again" else "Server HTTP error $status")
     /** The server answered with a failure Exit: a definite answer, not a lost reply. */
     /**
@@ -1046,6 +1061,8 @@ class T3Client(
         fileDownloads.forEach { it.cancel() }; fileDownloads.clear()
         generation++
         inspector.suspend()
+        // A history read in flight belongs to the lost connection; it is dropped when it answers, never replayed.
+        historyLoading = false; publishHistory()
         refreshSignals?.close(); refreshJob?.cancel(); visits.reset(null); visitTimer?.cancel(); visitTimer = null
         shellReady = false; shellSynced = false; deferredThread = null; threadReady = false; authorized = false; previewAuthorized = false; settingsAuthorized = false
         endShellStream(message)
@@ -1071,6 +1088,8 @@ class T3Client(
         generation++; threadGeneration++; refreshSignals?.close(); refreshJob?.cancel(); heartbeat?.cancel(); heartbeat = null
         visits.reset(null); visitTimer?.cancel(); visitTimer = null
         inspector.suspend()
+        // A history read in flight belongs to the lost connection; it is dropped when it answers, never replayed.
+        historyLoading = false; publishHistory()
         socket?.close(1000, null); socket = null
         pending.values.forEach { it.completeExceptionally(IllegalStateException("Disconnected; pending command outcome may be uncertain")) }
         pending.clear(); streams.clear(); pullRequestSessionLost(); threadSubscription = null; shellReady = false; shellSynced = false; deferredThread = null; threadReady = false; authorized = false; previewAuthorized = false; settingsAuthorized = false
@@ -1261,7 +1280,7 @@ class T3Client(
      * marker only while the shell still lists it; otherwise the selection is cleared.
      */
     private fun selectThreadNow(threadId: String): Unit = synchronized(lifecycleLock) {
-        if (state.value.selectedThreadId != threadId) { fileDownloads.forEach { it.cancel() }; fileDownloads.clear(); resetScreens(interrupt = true); inspector.close() }
+        if (state.value.selectedThreadId != threadId) { fileDownloads.forEach { it.cancel() }; fileDownloads.clear(); resetScreens(interrupt = true); inspector.close(); resetHistory() }
         if (state.value.connection != ConnectionStatus.Connected) {
             val cached = state.value.environment?.id?.let { threadProjections[it to threadId] }
             threadReady = false
@@ -1280,6 +1299,8 @@ class T3Client(
         threadReady = false
         val selection = ++threadGeneration
         visits.reset(threadId); visitTimer?.cancel()
+        // A new subscription (switch or reconnect) starts again from its snapshot, without older rows.
+        resetHistory()
         projection = JsonObject(emptyMap())
         val cached = state.value.environment?.id?.let { threadProjections[it to threadId] }
         if (cached != null) applyCachedThread(cached, threadId)
@@ -1298,10 +1319,10 @@ class T3Client(
             for (signal in signals) {
                 val startedRevision = synchronized(lifecycleLock) { revision }
                 try {
-                    val value = rpc("orchestration.getThreadProjection", buildJsonObject { put("threadId", threadId) }).jsonObject
+                    val window = boundedWindow(threadId, epoch)
                     synchronized(lifecycleLock) {
                         if (epoch == generation && selection == threadGeneration && state.value.selectedThreadId == threadId) {
-                            applyProjection(value); appliedRevision = startedRevision; threadReady = synchronizedSeen && appliedRevision == revision; writable()
+                            applyWindow(window.projection, window.cursor, window.hasMore); appliedRevision = startedRevision; threadReady = synchronizedSeen && appliedRevision == revision; writable()
                         }
                     }
                 } catch (error: CancellationException) { throw error }
@@ -1309,10 +1330,11 @@ class T3Client(
                 catch (_: Exception) { synchronized(lifecycleLock) { if (epoch == generation && selection == threadGeneration) fail(epoch, "Thread refresh failed; reconnect before writing") }; break }
             }
         }
-        threadSubscription = subscribe("orchestration.subscribeThread", buildJsonObject { put("threadId", threadId); put("requestCompletionMarker", true) }) { item ->
+        // The bounded snapshot opt-in sends the latest window with its history cursor instead of the whole transcript.
+        threadSubscription = subscribe("orchestration.subscribeThread", buildJsonObject { put("threadId", threadId); put("requestCompletionMarker", true); put("acceptBoundedSnapshot", true) }) { item ->
             if (generation == epoch && selection == threadGeneration && state.value.selectedThreadId == threadId) {
                 when (item.string("kind")) {
-                    "snapshot" -> { applyProjection(item.obj("projection")); appliedRevision = revision }
+                    "snapshot" -> { applyWindow(item.obj("projection"), item.cursor("historyCursor"), item.flagTrue("hasMoreHistory")); appliedRevision = revision }
                     "synchronized" -> { synchronizedSeen = true; threadReady = appliedRevision == revision; writable() }
                     "event" -> { revision++; projectionRevision++; threadReady = false; writable(); signals.trySend(Unit) }
                 }
@@ -1321,7 +1343,7 @@ class T3Client(
         syncPromptSuggestion()
         syncHtmlPreviewTheme()
     }
-    private fun showEmptySelection(threadId: String?) = update { projectionLive = false; it.copy(selectedThreadId = threadId, messages = emptyList(), requests = emptyList(), activities = emptyList(), runs = emptyList(), attempts = emptyList(), subagents = emptyList(), backgroundWork = emptyList(), queuedMessages = emptyList(), queueHeld = false, canSteer = false, canStop = false, activeRunId = null, canWrite = false, selectedRuntimeMode = null, selectedModel = null, selectedModelOptions = emptyMap(), selectedProviderLocked = false, checkpoints = emptyList(), threadPullRequests = emptyList(), selectedThreadHandoff = null) }
+    private fun showEmptySelection(threadId: String?) { update { projectionLive = false; it.copy(selectedThreadId = threadId, messages = emptyList(), requests = emptyList(), activities = emptyList(), runs = emptyList(), attempts = emptyList(), subagents = emptyList(), backgroundWork = emptyList(), queuedMessages = emptyList(), queueHeld = false, canSteer = false, canStop = false, activeRunId = null, canWrite = false, selectedRuntimeMode = null, selectedModel = null, selectedModelOptions = emptyMap(), selectedProviderLocked = false, checkpoints = emptyList(), threadPullRequests = emptyList(), selectedThreadHandoff = null) }; publishHistory() }
     /** Drops the selection of a thread the synchronized shell no longer lists, without touching the connection. Caller holds [lifecycleLock]. */
     private fun clearThreadSelection() {
         threadSubscription?.let { streams.remove(it); runCatching { send(EffectRpc.signal("Interrupt", it)) } }
@@ -1332,8 +1354,172 @@ class T3Client(
         refreshSignals?.close(); refreshJob?.cancel(); visits.reset(null); visitTimer?.cancel(); visitTimer = null
         projection = JsonObject(emptyMap())
         resetScreens(interrupt = true)
+        resetHistory()
         showEmptySelection(null)
+        publishHistory()
         writable()
+    }
+    /** The latest bounded window of a thread with its history cursor; [cursor] is null when the server reported none. */
+    private class BoundedWindow(val projection: JsonObject, val cursor: String?, val hasMore: Boolean)
+    /**
+     * Reads the selected thread's latest window: `GET /api/orchestration/threads/{id}/bounded` (which also reports the
+     * history cursor), or the `orchestration.getThreadProjection` RPC on a server without that route (a 404 without a
+     * typed body), which then stays in use for the rest of the connection and hides older history. A read; never replayed.
+     */
+    private suspend fun boundedWindow(threadId: String, epoch: Long): BoundedWindow {
+        val route = synchronized(lifecycleLock) {
+            if (epoch != generation || historyUnsupportedEpoch == epoch) null
+            else (state.value.environment ?: error("Disconnected")) to (activeBase ?: error("Disconnected"))
+        }
+        if (route != null) {
+            val (environment, base) = route
+            val url = base.resolve("/api/orchestration/threads/")!!.newBuilder().addPathSegment(threadId).addPathSegment("bounded").build()
+            try {
+                val body = authorizedFetch(environment, "GET", url, requestTimeoutMillis, headers = ORCHESTRATION_HEADERS)
+                val projection = body["projection"] as? JsonObject ?: error("Thread refresh returned no projection")
+                return BoundedWindow(projection, body.cursor("historyCursor"), body.flagTrue("hasMoreHistory"))
+            } catch (error: HttpFailure) {
+                if (error.status != 404 || error.body?.get("_tag") != null) throw error
+                synchronized(lifecycleLock) { if (epoch == generation && historyUnsupportedEpoch != epoch) { historyUnsupportedEpoch = epoch; publishHistory() } }
+            }
+        }
+        return BoundedWindow(rpc("orchestration.getThreadProjection", buildJsonObject { put("threadId", threadId) }, epoch).jsonObject, null, false)
+    }
+    /**
+     * Shows a fresh bounded [window] of the selected thread, keeping held older rows that still connect to it (see
+     * [ThreadHistoryMerge.reconcileWindow]). Caller holds [lifecycleLock].
+     */
+    private fun applyWindow(window: JsonObject, cursor: String?, hasMore: Boolean) {
+        historyWindow = window
+        val held = if (historyResetPending) HeldHistory.EMPTY else heldHistory
+        val (value, next) = ThreadHistoryMerge.reconcileWindow(window, held, cursor, hasMore)
+        // A load of a cursor this window replaced is dropped when it answers; it no longer counts as loading.
+        if (next.cursor != heldHistory.cursor) historyLoading = false
+        historyResetPending = false
+        setHeldHistory(next)
+        applyProjection(value)
+        publishHistory()
+    }
+    private fun setHeldHistory(next: HeldHistory) {
+        if (next.cursor != heldHistory.cursor) historyCursorKey++
+        heldHistory = next
+    }
+    /**
+     * Drops the selected thread's older rows and paging state, so the next window starts from its snapshot. A thread
+     * that held older rows is cached again as its bounded window only: expanded history never outlives the selection.
+     * Caller holds [lifecycleLock].
+     */
+    private fun resetHistory() {
+        val current = state.value
+        val window = historyWindow
+        val environmentId = current.environment?.id
+        val threadId = current.selectedThreadId
+        if (heldHistory.expanded && window != null && environmentId != null && threadId != null) {
+            threadProjections.put(environmentId to threadId, CachedThread(window, threadPresentation(window)))
+        }
+        if (heldHistory.cursor != null) historyCursorKey++
+        heldHistory = HeldHistory.EMPTY; historyWindow = null; historyLoading = false; historyError = null; historyResetPending = false
+    }
+    /** Publishes [ClientState.threadHistory] for the selected thread. Caller holds [lifecycleLock]. */
+    private fun publishHistory() {
+        val history = ThreadHistoryState(
+            threadId = state.value.selectedThreadId,
+            hasMore = heldHistory.hasMore && heldHistory.cursor != null,
+            load = when { historyLoading -> HistoryLoadState.Loading; historyError != null -> HistoryLoadState.Error; else -> HistoryLoadState.Idle },
+            message = historyError.takeUnless { historyLoading },
+            supported = historyUnsupportedEpoch != generation,
+            cursorKey = historyCursorKey,
+        )
+        if (state.value.threadHistory != history) update { it.copy(threadHistory = history) }
+    }
+    /** What a [loadEarlierHistory] captured before its first read. */
+    private class HistoryRead(val epoch: Long, val selection: Long, val threadId: String, val environment: SavedEnvironment, val base: HttpUrl)
+    /** The load still owns the selected thread's history top: same connection, same selection, and [cursor] still held. */
+    private fun historyCurrent(read: HistoryRead, cursor: String): Boolean =
+        read.epoch == generation && read.selection == threadGeneration && state.value.selectedThreadId == read.threadId && heldHistory.cursor == cursor
+    /**
+     * Pages older history of the selected thread from the server (`GET …/history?cursor=`) and merges it in (T3
+     * `loadEarlier`): page after page, at most [MAX_HISTORY_PAGES], until the rows hold a turn start. A read, so it runs
+     * while connected even when the thread is stale; disconnected it fails at once, and it is never queued or replayed.
+     * A page is applied only while the held cursor is still the one it was read for; otherwise it is dropped.
+     */
+    override suspend fun loadEarlierHistory(): Result<Unit> {
+        val read: HistoryRead
+        var requestCursor: String
+        synchronized(lifecycleLock) {
+            val current = state.value
+            val threadId = current.selectedThreadId ?: return Result.failure(IllegalStateException("Select a thread"))
+            val environment = current.environment
+            val base = activeBase
+            if (!shellReady || current.connection != ConnectionStatus.Connected || socket == null || environment == null || base == null) {
+                historyLoading = false; historyError = HISTORY_RECONNECT; publishHistory()
+                return Result.failure(IllegalStateException(HISTORY_RECONNECT))
+            }
+            val cursor = heldHistory.cursor
+            // Unsupported, already loading, or nothing older: nothing to do.
+            if (historyUnsupportedEpoch == generation || historyLoading || cursor == null || !heldHistory.hasMore) return Result.success(Unit)
+            historyLoading = true; historyError = null; publishHistory()
+            read = HistoryRead(generation, threadGeneration, threadId, environment, base)
+            requestCursor = cursor
+        }
+        try {
+            var pages = 0
+            while (true) {
+                pages++
+                val page = try { historyPage(read, requestCursor) } catch (error: CancellationException) { throw error }
+                catch (error: Exception) { return historyFailed(read, requestCursor, error) }
+                val keepPaging = page.hasMore && !ThreadHistoryMerge.startsTurn(page.items)
+                if (keepPaging && (page.nextCursor == null || page.nextCursor == requestCursor)) return historyFinished(read, requestCursor, HISTORY_NOT_ADVANCED)
+                val more = keepPaging && pages < MAX_HISTORY_PAGES
+                synchronized(lifecycleLock) {
+                    if (!historyCurrent(read, requestCursor)) {
+                        return if (read.epoch != generation) Result.failure(IllegalStateException(HISTORY_RECONNECT)) else Result.success(Unit)
+                    }
+                    val merged = ThreadHistoryMerge.mergeOlderPage(projection, page)
+                    val subagents = (heldHistory.subagents + page.subagents).distinctBy { it.string("id") }
+                    setHeldHistory(HeldHistory(ThreadHistoryMerge.visibleRows(merged), page.nextCursor, page.hasMore, subagents))
+                    historyLoading = more; historyError = null
+                    if (merged !== projection) applyProjection(merged, read.threadId, authoritative = false)
+                    publishHistory()
+                }
+                if (!more) return Result.success(Unit)
+                requestCursor = page.nextCursor ?: return Result.success(Unit)
+            }
+        } finally {
+            // A cancelled load leaves no spinner behind.
+            synchronized(lifecycleLock) { if (historyLoading && historyCurrent(read, requestCursor)) { historyLoading = false; publishHistory() } }
+        }
+    }
+    /** One history page. The cursor goes only into the query; it is never logged. */
+    private suspend fun historyPage(read: HistoryRead, cursor: String): HistoryPage {
+        val url = read.base.resolve("/api/orchestration/threads/")!!.newBuilder().addPathSegment(read.threadId).addPathSegment("history")
+            .addQueryParameter("cursor", cursor).build()
+        return HistoryPage.parse(authorizedFetch(read.environment, "GET", url, HISTORY_PAGE_TIMEOUT_MS, headers = ORCHESTRATION_HEADERS))
+    }
+    /** Maps a failed page read to a user-facing [ClientState.threadHistory] error; server detail is never shown. */
+    private fun historyFailed(read: HistoryRead, cursor: String, error: Exception): Result<Unit> {
+        val failure = error as? HttpFailure
+        return when {
+            failure?.status == 404 && failure.body?.get("_tag") == null -> synchronized(lifecycleLock) {
+                // The route is missing: an older server. Hide older history for the rest of the connection.
+                if (read.epoch == generation) { historyUnsupportedEpoch = generation; if (historyCurrent(read, cursor)) historyLoading = false; publishHistory() }
+                Result.failure(UnsupportedOperationException(HISTORY_FAILED))
+            }
+            failure?.status == 404 -> historyFinished(read, cursor, HISTORY_THREAD_GONE)
+            failure?.status == 400 && failure.body?.string("reason") == "invalid_history_cursor" -> {
+                // The next window replaces the held history and its cursor; ask for one now instead of waiting for an event.
+                synchronized(lifecycleLock) { if (historyCurrent(read, cursor)) { historyResetPending = true; refreshSignals?.trySend(Unit) } }
+                historyFinished(read, cursor, HISTORY_FAILED)
+            }
+            failure?.status == 401 || failure?.status == 403 -> historyFinished(read, cursor, failure.message ?: HISTORY_FAILED)
+            else -> historyFinished(read, cursor, HISTORY_FAILED)
+        }
+    }
+    private fun historyFinished(read: HistoryRead, cursor: String, message: String): Result<Unit> = synchronized(lifecycleLock) {
+        if (read.epoch != generation) return Result.failure(IllegalStateException(HISTORY_RECONNECT))
+        if (!historyCurrent(read, cursor)) return Result.success(Unit)
+        historyLoading = false; historyError = message; publishHistory()
+        Result.failure(IllegalStateException(message))
     }
     override fun setThreadViewing(viewing: Boolean) = synchronized(lifecycleLock) { threadViewing = viewing; noteThreadVisit(); syncHtmlPreviewTheme() }
     /** Records a visit (T3 `thread.visit`) once, fire-and-forget: a failure is dropped, never retried or surfaced. */
@@ -1576,6 +1762,7 @@ class T3Client(
             selectedProviderLocked = shown.providerLocked,
             checkpoints = checkpoints, threadPullRequests = pullRequests, selectedThreadHandoff = threadHandoff(thread["handoff"])) }
         reconcilePendingModelSelections(threadId)
+        publishHistory()
     }
     /** T3 `thread.modelSelection {instanceId, model}`; prefers the server catalog entry for its label. */
     private fun selectedModel(selection: JsonObject?, models: List<ModelOption>): ModelOption? {
@@ -2850,6 +3037,19 @@ private const val SIDE_CHAT_TITLE = "Side chat"
 private val JSON_MEDIA_TYPE = "application/json".toMediaType()
 private const val PULL_REQUEST_DIFF_PATH = "/api/pull-requests/diff"
 private const val PR_DIFF_FAILED = "Couldn't load the pull request diff"
+/** Error statuses whose small JSON body ([HttpFailure.body]) is read: T3 HttpApi errors carry `{_tag, code, reason}`. */
+private val ERROR_BODY_STATUSES = setOf(400, 404, 500, 503)
+/** T3 `ORCHESTRATION_PROTOCOL_HEADER`; a required literal on `/api/orchestration` routes (missing: 400). */
+internal const val ORCHESTRATION_PROTOCOL_HEADER = "x-t3-orchestration-protocol"
+private val ORCHESTRATION_HEADERS = mapOf(ORCHESTRATION_PROTOCOL_HEADER to "2")
+/** One older-history page read, like T3's own (6 s) with room for a slow tunnel. */
+internal const val HISTORY_PAGE_TIMEOUT_MS = 15_000L
+/** Pages one [T3Client.loadEarlierHistory] reads at most while looking for a turn start. */
+internal const val MAX_HISTORY_PAGES = 5
+internal const val HISTORY_RECONNECT = "Reconnect to load earlier messages"
+internal const val HISTORY_FAILED = "Couldn't load earlier messages"
+internal const val HISTORY_NOT_ADVANCED = "History did not advance."
+internal const val HISTORY_THREAD_GONE = "This thread is no longer available"
 
 /** The typed error of a failure Exit (`Fail` reason), or null for defects and interruptions. */
 internal fun exitFailError(exit: JsonObject): JsonObject? {

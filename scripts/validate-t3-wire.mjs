@@ -224,6 +224,40 @@ try {
   assert.equal(events.some(event => event._tag === 'Exit' && event.requestId === 'thread-selected'), false, 'the selected stream survives the inspector interrupt');
   socket.send(JSON.stringify({ _tag: 'Interrupt', requestId: 'thread-selected' }));
   await waitFor(event => event._tag === 'Exit' && event.requestId === 'thread-selected');
+  // Thread history (T3Client.boundedWindow/loadEarlierHistory): the bounded snapshot opt-in, the /bounded refetch and one
+  // /history page (or, for a thread too short to page, the typed invalid-cursor rejection). The cursor is never printed.
+  socket.send(JSON.stringify({ _tag: 'Request', id: 'thread-bounded', tag: 'orchestration.subscribeThread', payload: { threadId: 'wire-thread', requestCompletionMarker: true, acceptBoundedSnapshot: true }, headers: [] }));
+  await waitFor(event => event._tag === 'Chunk' && event.requestId === 'thread-bounded' && event.values.some(value => value.kind === 'synchronized'));
+  const boundedSnapshot = threadChunks('thread-bounded').find(value => value.kind === 'snapshot');
+  assert.equal(boundedSnapshot?.projection?.thread?.id, 'wire-thread', 'bounded subscribeThread snapshot');
+  assert.ok(boundedSnapshot.historyCursor === undefined || boundedSnapshot.historyCursor === null || typeof boundedSnapshot.historyCursor === 'string', 'snapshot historyCursor is an optional string');
+  socket.send(JSON.stringify({ _tag: 'Interrupt', requestId: 'thread-bounded' }));
+  await waitFor(event => event._tag === 'Exit' && event.requestId === 'thread-bounded');
+  const historyHeaders = { ...bearerHeaders, 'x-t3-orchestration-protocol': '2' };
+  const boundedResponse = await fetch(`${origin}/api/orchestration/threads/wire-thread/bounded`, { headers: historyHeaders });
+  assert.equal(boundedResponse.status, 200, 'GET /bounded');
+  const bounded = await boundedResponse.json();
+  assert.equal(bounded.projection?.thread?.id, 'wire-thread', '/bounded projection');
+  assert.ok(Object.hasOwn(bounded, 'historyCursor') && (bounded.historyCursor === null || typeof bounded.historyCursor === 'string'), '/bounded historyCursor is a string or null');
+  assert.equal(typeof bounded.hasMoreHistory, 'boolean', '/bounded hasMoreHistory');
+  assert.equal(typeof bounded.snapshotSequence, 'number', '/bounded snapshotSequence');
+  let historySummary;
+  if (bounded.historyCursor) {
+    const pageResponse = await fetch(`${origin}/api/orchestration/threads/wire-thread/history?cursor=${encodeURIComponent(bounded.historyCursor)}`, { headers: historyHeaders });
+    assert.equal(pageResponse.status, 200, 'GET /history');
+    const page = await pageResponse.json();
+    assert.ok(Array.isArray(page.items) && page.items.every(row => typeof row.sourceThreadId === 'string' && typeof row.sourceItemId === 'string' && typeof row.item === 'object'), '/history items are projected turn rows');
+    assert.ok(page.nextCursor === null || typeof page.nextCursor === 'string', '/history nextCursor');
+    assert.equal(typeof page.hasMoreHistory, 'boolean', '/history hasMoreHistory');
+    historySummary = `history page of ${page.items.length} rows`;
+  } else {
+    const badResponse = await fetch(`${origin}/api/orchestration/threads/wire-thread/history?cursor=not-a-cursor`, { headers: historyHeaders });
+    assert.equal(badResponse.status, 400, 'an invalid history cursor is a 400');
+    const bad = await badResponse.json();
+    assert.equal(bad.reason, 'invalid_history_cursor', 'invalid cursor reason');
+    assert.equal(typeof bad._tag, 'string', 'history errors carry a _tag');
+    historySummary = 'no older history; invalid cursor rejected';
+  }
   const sideChatsCapability = config.environment.capabilities?.sideChats;
   assert.ok(sideChatsCapability === undefined || typeof sideChatsCapability === 'boolean', 'capabilities.sideChats is optional boolean');
   // Side chat start (T3Client.startSideChat): the exact thread.fork, the shell row, and the onlyIfUnused cleanup delete.
@@ -437,7 +471,7 @@ try {
   assert.equal(linkBlankTitle._tag, 'Failure', 'link with a blank title is rejected');
   for (const id of shellStreams) socket.send(JSON.stringify({ _tag: 'Interrupt', requestId: id }));
   if (process.env.TREFOIL_WIRE_RECORD) console.log(`RECORD ${JSON.stringify({ t3Head: process.env.TREFOIL_WIRE_RECORD, ...record }, null, 2)}`);
-  console.log(`PASS: isolated actual T3 server; native pairing OAuth Bearer/session/ticket; /ws protocol 2; Ping/Pong; config (${config.providers.length} providers, ${modelCount} models, defaultRuntimeMode); empty shell + synchronized marker; Ack/Interrupt/Exit; launch with client ids, commandId replay, typed rejection; two concurrent subscribeThread streams on one socket (inspector interrupt leaves the selected stream live); diff RPC typed failure on a no-checkpoint thread; pullRequests.detail PullRequestUnavailableError; PR capability keys; subscribeRefreshes open and interrupt; capabilities.sideChats=${sideChatsCapability} (${sideChatSummary}); issue capabilities, issues.list/detail/linkedThreads, thread.issue.link/unlink idempotency and shell propagation; config bytes ${JSON.stringify(configBytes)}.`);
+  console.log(`PASS: isolated actual T3 server; native pairing OAuth Bearer/session/ticket; /ws protocol 2; Ping/Pong; config (${config.providers.length} providers, ${modelCount} models, defaultRuntimeMode); empty shell + synchronized marker; Ack/Interrupt/Exit; launch with client ids, commandId replay, typed rejection; two concurrent subscribeThread streams on one socket (inspector interrupt leaves the selected stream live); bounded snapshot, /bounded and /history (${historySummary}); diff RPC typed failure on a no-checkpoint thread; pullRequests.detail PullRequestUnavailableError; PR capability keys; subscribeRefreshes open and interrupt; capabilities.sideChats=${sideChatsCapability} (${sideChatSummary}); issue capabilities, issues.list/detail/linkedThreads, thread.issue.link/unlink idempotency and shell propagation; config bytes ${JSON.stringify(configBytes)}.`);
 } finally {
   socket?.close();
   child.kill('SIGTERM');
