@@ -944,7 +944,14 @@ class TrefoilViewModel internal constructor(
     fun resumeQueue() = queueOperation("Could not resume the queue. Check the thread status before trying again.") { client.resumeQueue() }
     fun loadActivity(id: String) = action("Could not load activity output. Reconnect and try again.") { client.loadActivity(id) }
     // A read, never queued or replayed; failures show in the history row from `ClientState.threadHistory`.
-    fun loadEarlierHistory() = action("Could not load earlier messages. Reconnect and try again.") { client.loadEarlierHistory() }
+    // Leaves the notice alone (a scroll-triggered load must not wipe an unread one) and ignores the Result.
+    fun loadEarlierHistory() {
+        viewModelScope.launch {
+            try { client.loadEarlierHistory() }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { }
+        }
+    }
     /** Streams a side thread of the selected thread into the inspector pane (read-only; never a mutation, so a failure only shows a notice). */
     fun openInspector(id: String) = action("Could not open the thread. Check the connection and try again.") { client.openInspector(id) }
     fun closeInspector() = client.closeInspector()

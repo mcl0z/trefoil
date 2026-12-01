@@ -60,6 +60,20 @@ class ConversationHistoryRowTest {
         assertEquals(3, historyAnchorIndex("a", after, rowShown = false)) // the row went away with the last page
     }
 
+    @Test fun anchorCountsTheWorkingHeaderAtOrBeforeIt() {
+        val keys = listOf("a", "b", "c", "d")
+        assertEquals(2, historyAnchorIndex("b", keys, rowShown = true, headerAt = 3)) // before the header
+        assertEquals(4, historyAnchorIndex("c", keys, rowShown = true, headerAt = 2)) // header sits right above it
+        assertEquals(5, historyAnchorIndex("d", keys, rowShown = true, headerAt = 2))
+    }
+
+    @Test fun restoreOnlyWhenRowsLandedAboveTheAnchor() {
+        val before = listOf("a", "b")
+        val after = listOf("x", "y") + before
+        assertNull(historyAnchorRestore(1, "a", before, rowShown = true)) // same position: leave the drag alone
+        assertEquals(3, historyAnchorRestore(1, "a", after, rowShown = true))
+    }
+
     @Test fun anchorIsDroppedWhenItsRowIsGone() {
         assertNull(historyAnchorIndex("gone", listOf("a", "b"), rowShown = true))
         assertNull(historyAnchorIndex(null, listOf("a"), rowShown = true))

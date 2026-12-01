@@ -126,10 +126,18 @@ internal fun shouldAutoLoadHistory(row: HistoryRowState?, firstVisibleIndex: Int
     row == HistoryRowState.Idle && firstVisibleIndex <= HISTORY_TRIGGER_ITEMS && lastTriggeredKey != cursorKey
 
 /**
- * Where the row the reader was looking at (entry key [anchorKey]) sits after older rows were prepended, or null when it
- * is gone. [rowShown] counts the server-history row above the entries.
+ * Where the row the reader was looking at (entry key [anchorKey]) sits in the list now, or null when it is gone.
+ * [rowShown] counts the server-history row above the entries; [headerAt] is the entry index the "Working for" header
+ * precedes (the header is one more list item for every entry at or after it).
  */
-internal fun historyAnchorIndex(anchorKey: Any?, entryKeys: List<String>, rowShown: Boolean): Int? {
+internal fun historyAnchorIndex(anchorKey: Any?, entryKeys: List<String>, rowShown: Boolean, headerAt: Int? = null): Int? {
     val at = entryKeys.indexOf(anchorKey).takeIf { it >= 0 } ?: return null
-    return at + if (rowShown) 1 else 0
+    return at + (if (rowShown) 1 else 0) + (if (headerAt != null && at >= headerAt) 1 else 0)
 }
+
+/**
+ * The list index to scroll back to after a page merged, or null when nothing needs doing: the anchor row is gone, or it
+ * did not move because no rows landed above it (restoring then would only fight a drag or fling with last frame's offsets).
+ */
+internal fun historyAnchorRestore(oldIndex: Int, anchorKey: Any?, entryKeys: List<String>, rowShown: Boolean, headerAt: Int? = null): Int? =
+    historyAnchorIndex(anchorKey, entryKeys, rowShown, headerAt)?.takeIf { it != oldIndex }

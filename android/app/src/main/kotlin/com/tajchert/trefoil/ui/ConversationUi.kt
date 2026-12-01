@@ -447,12 +447,14 @@ internal fun Conversation(
     // A page arrived (the cursor advanced): the older rows land above the reader, so put the row they were looking at back
     // where it was. The list layout still describes the frame before this state, which is what identifies that row. The
     // history row is first, so key tracking alone would keep it in place and push the reader's row down.
+    // Restores only if that row actually moved (rows landed above it); otherwise last frame's offset would fight a drag.
+    val liveHeaderAt = liveTurn.headerIndex?.minus(window.hiddenCount)?.coerceIn(0, shown.size)
     var seenCursorKey by remember(history.threadId) { mutableStateOf(history.cursorKey) }
     SideEffect {
         if (seenCursorKey == history.cursorKey) return@SideEffect
         seenCursorKey = history.cursorKey
         val anchor = list.layoutInfo.visibleItemsInfo.firstOrNull { item -> shown.any { it.key == item.key } } ?: return@SideEffect
-        historyAnchorIndex(anchor.key, shown.map { it.key }, historyRowShown)?.let { list.requestScrollToItem(it, -anchor.offset) }
+        historyAnchorRestore(anchor.index, anchor.key, shown.map { it.key }, historyRowShown, liveHeaderAt)?.let { list.requestScrollToItem(it, -anchor.offset) }
     }
     val onRetryHistory = remember { { latestLoadHistory() } }
     // Citing: the assistant message whose "Cite" sheet is open, and the one stable object the rows read their citation actions from.
