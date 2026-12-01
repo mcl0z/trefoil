@@ -102,9 +102,9 @@ class ThreadHandoffTest {
         assertEquals(json("""{"threadId":"t","turnItemId":"i"}"""), threadHandoffCancelPayload("t", "i"))
     }
 
-    private class Fixture(capabilities: String = """"peerLinks":true,"threadImport":true""", linking: Boolean = true) : AutoCloseable {
+    private class Fixture(capabilities: String = """"peerLinks":true,"threadImport":true""", linking: Boolean = true, startTimeoutMillis: Long = 600_000) : AutoCloseable {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        val client = T3Client(scope)
+        val client = T3Client(scope, handoffStartTimeoutMillis = startTimeoutMillis)
         val server = MockWebServer()
         val calls = CopyOnWriteArrayList<Pair<String, JsonObject>>()
         @Volatile var handoff: String? = null
@@ -132,7 +132,9 @@ class ThreadHandoffTest {
                                 tag == "orchestration.dispatchCommand" -> { calls += tag to frame.obj("payload"); complete(webSocket, id, """{"sequence":11}""") }
                                 tag.startsWith("threadHandoff.") -> {
                                     calls += tag to frame.obj("payload")
-                                    reply(tag)?.let { complete(webSocket, id, it) }
+                                    val answer = reply(tag)
+                                    if (answer == SILENT) return
+                                    answer?.let { complete(webSocket, id, it) }
                                         ?: webSocket.send("""{"_tag":"Exit","requestId":"$id","exit":{"_tag":"Failure","cause":[{"_tag":"Fail","error":{"_tag":"ThreadHandoffError","message":"No"}}]}}""")
                                 }
                             }
@@ -158,6 +160,8 @@ class ThreadHandoffTest {
         fun calls(tag: String) = calls.filter { it.first == tag }.map { it.second }
         override fun close() { client.close(); scope.cancel(); server.shutdown() }
         companion object {
+            /** [reply] value: the server never answers (a long depart). */
+            const val SILENT = "silent"
             const val OPTIONS = """{"options":[{"environmentId":"b","label":"B","projectId":"p","reason":null}]}"""
             fun json(body: String) = MockResponse().setHeader("Content-Type", "application/json").setBody(body)
             fun complete(ws: WebSocket, id: String, value: String) { ws.send("""{"_tag":"Exit","requestId":"$id","exit":{"_tag":"Success","value":$value}}""") }
@@ -238,10 +242,31 @@ class ThreadHandoffTest {
             f.connect()
             f.reply = { null }
             val error = runCatching { f.client.startHandoff("t", "b", null, null) }.exceptionOrNull()
-            assertTrue(error is IllegalStateException && error !is UncertainOutcomeException)
+            assertTrue(error is ThreadHandoffRefused)
+            assertEquals("The server's own reason is shown", "No", error?.message)
+            assertEquals("No", runCatching { f.client.handoffOptions("t") }.exceptionOrNull()?.message)
             assertEquals(1, f.calls("threadHandoff.start").size)
             assertEquals(ConnectionStatus.Connected, f.client.state.value.connection)
             assertTrue(f.client.state.value.canWriteThreads)
+        }
+    }
+
+    @Test fun aSlowStartCountsAsStartedOnceTheThreadDeparts() = runBlocking<Unit> {
+        Fixture(startTimeoutMillis = 300).use { f ->
+            f.handoff = """{"state":"departing","handoffId":"h","environmentId":"b","label":"B"}"""
+            f.connect()
+            f.select()
+            f.reply = { if (it == "threadHandoff.start") Fixture.SILENT else "{}" }
+            f.client.startHandoff("t", "b", null, null)
+            assertEquals(1, f.calls("threadHandoff.start").size)
+            assertEquals(ConnectionStatus.Connected, f.client.state.value.connection)
+        }
+        Fixture(startTimeoutMillis = 300).use { f ->
+            f.connect()
+            f.select()
+            f.reply = { if (it == "threadHandoff.start") Fixture.SILENT else "{}" }
+            assertTrue(runCatching { f.client.startHandoff("t", "b", null, null) }.exceptionOrNull() is UncertainOutcomeException)
+            assertEquals(1, f.calls("threadHandoff.start").size)
         }
     }
 

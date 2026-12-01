@@ -79,6 +79,32 @@ class HandoffControllerTest {
         assertEquals(listOf("t" to "i"), fake.cancels)
     }
 
+    @Test fun theServersReasonIsShownAndOnlyTheSheetsOwnMoveTouchesTheSheet() = run { fake, controller, notices ->
+        fake.failure = ThreadHandoffRefused("The thread is running a turn. Stop it, then move it.")
+        controller.openSheet()
+        controller.start("t", "b", null, null)
+        assertEquals("The thread is running a turn. Stop it, then move it.", controller.state.first { it.sheet?.error != null }.sheet?.error)
+        // An answer to the agent's request leaves the open sheet and its error alone, and reports elsewhere.
+        fake.failure = null
+        controller.start("t", "b", null, "i")
+        controller.state.first { it.busy.isEmpty() && fake.starts.size == 2 }
+        assertEquals("t", controller.state.value.sheet?.threadId)
+        assertNotNull(controller.state.value.sheet?.error)
+        fake.failure = IllegalStateException("rejected")
+        controller.cancel("t", "i")
+        withTimeout(2000) { while (notices.isEmpty()) delay(10) }
+        assertEquals(listOf("Could not decline the move."), notices)
+        assertEquals("The thread is running a turn. Stop it, then move it.", controller.state.value.sheet?.error)
+    }
+
+    @Test fun movesNameWhyTheyCannotBeAnswered() {
+        val ready = ClientState(connection = ConnectionStatus.Connected, canWriteThreads = true, threadHandoffSupported = true)
+        assertNull(handoffBlockedReason(ready))
+        assertNull("Servers that cannot move threads say nothing", handoffBlockedReason(ready.copy(threadHandoffSupported = false, canWriteThreads = false)))
+        assertEquals("Reconnect to answer.", handoffBlockedReason(ready.copy(connection = ConnectionStatus.Reconnecting)))
+        assertTrue(handoffBlockedReason(ready.copy(canWriteThreads = false))!!.startsWith("Only someone who can run agents"))
+    }
+
     @Test fun aNewConnectionDropsOptionsAndTheSheet() = run { fake, controller, _ ->
         controller.openSheet()
         controller.state.first { it.options["t"] is HandoffOptionsLoad.Loaded }

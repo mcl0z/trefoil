@@ -242,7 +242,7 @@ class MainActivity : ComponentActivity() {
             val sideChatUi = remember(sideChatState) { SideChatUi(sideChatState.inFlight, sideChatState.result, model::startSideChat, model::consumeSideChatResult, model::deleteSideChat) }
             val handoffState by model.handoff.state.collectAsStateWithLifecycle()
             val handoffUi = remember(handoffState, environments, state.threadHandoffSupported, state.canWriteThreads, state.connection) {
-                handoffUi(handoffState, environments, canAnswerThreadHandoff(state), model.handoff, model::openHandoffThread)
+                handoffUi(handoffState, environments, state, model.handoff, model::openHandoffThread)
             }
             val promptSuggestionUi = remember(dismissedSuggestions) { PromptSuggestionUi(dismissedSuggestions, model::dismissPromptSuggestion) }
             ProvideWindowFold { TrefoilApp(

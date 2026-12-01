@@ -50,6 +50,8 @@ class HandoffTest {
         // Only a continuation in the named environment counts as listed here.
         assertEquals(emptySet<String>(), movedThreadCopyIds(listOf(copy, continuation), "env-a"))
         assertEquals(setOf("old"), movedThreadCopyIds(listOf(copy, continuation), "env-b"))
+        assertEquals("An archived continuation is not listed", emptySet<String>(), movedThreadCopyIds(listOf(copy, continuation.copy(archived = true)), "env-b"))
+        assertEquals(emptySet<String>(), movedThreadCopyIds(listOf(copy, continuation.copy(deletedAt = "2026-12-01T00:00:00Z")), "env-b"))
         // Moves under way leave the copy listed.
         val departing = copy.copy(handoff = ThreadHandoff(HandoffState.Departing, "h", "env-b", "B"))
         assertEquals(emptySet<String>(), movedThreadCopyIds(listOf(departing), "env-a", setOf(ThreadTarget("env-b", "new"))))

@@ -88,6 +88,8 @@ class T3Client(
     private val pullRequestDiffTimeoutMillis: Long = 60_000,
     /** Budget of `issues.list` / `issues.detail`, which wait on tracker APIs. */
     private val issueReadTimeoutMillis: Long = 45_000,
+    /** How long `threadHandoff.start` waits: the server answers only after the whole depart (pack, upload, import there). */
+    private val handoffStartTimeoutMillis: Long = 600_000,
 ) : TrefoilClient {
     private val authorizer = tokens.authorizer
     private var renewJob: Job? = null
@@ -2066,23 +2068,50 @@ class T3Client(
         }
         val reply = try { rpc("threadHandoff.options", buildJsonObject { put("threadId", threadId) }, epoch) }
         catch (error: CancellationException) { throw error }
+        catch (error: ServerRejected) { throw handoffRefusal(error, "Could not load linked machines.") }
         catch (_: Exception) { error("Could not load linked machines.") }
         check(epoch == generation) { "Connection changed; try again" }
         return threadHandoffOptions(reply)
     }
     override suspend fun startHandoff(threadId: String, environmentId: String, projectId: String?, turnItemId: String?) =
-        handoffMutation("thread move") { threadHandoffStartPayload(threadId, environmentId, projectId, turnItemId) to "threadHandoff.start" }
+        handoffMutation("thread move", handoffStartTimeoutMillis, startedThreadId = threadId) {
+            threadHandoffStartPayload(threadId, environmentId, projectId, turnItemId) to "threadHandoff.start"
+        }
     override suspend fun cancelHandoff(threadId: String, turnItemId: String?) =
-        handoffMutation(if (turnItemId == null) "keep-here request" else "move decline") { threadHandoffCancelPayload(threadId, turnItemId) to "threadHandoff.cancel" }
-    /** One `threadHandoff.*` mutation, sent once while writable; a rejection keeps the session, anything uncertain fails it. */
-    private suspend fun handoffMutation(subject: String, build: () -> Pair<JsonObject, String>): Unit = mutating {
+        handoffMutation(if (turnItemId == null) "keep-here request" else "move decline", requestTimeoutMillis) { threadHandoffCancelPayload(threadId, turnItemId) to "threadHandoff.cancel" }
+    /**
+     * One `threadHandoff.*` mutation, sent once while writable. A rejection keeps the session and carries the server's reason
+     * ([ThreadHandoffRefused]); anything uncertain fails it, except a start whose thread ([startedThreadId]) the stream already
+     * shows departing or departed: that move began, whatever became of the reply.
+     */
+    private suspend fun handoffMutation(subject: String, timeoutMillis: Long, startedThreadId: String? = null, build: () -> Pair<JsonObject, String>): Unit = mutating {
         val (epoch, request) = synchronized(lifecycleLock) {
             check(state.value.threadHandoffSupported) { "This server cannot move threads" }
             if (!threadWritable() || !state.value.canWriteThreads) throw CommandNotSent()
             generation to build()
         }
-        mutation(epoch, subject) { rpc(request.second, request.first, epoch, guard = ::threadWritable) }
+        try {
+            mutation(epoch, subject) {
+                try { rpc(request.second, request.first, epoch, guard = ::threadWritable, timeoutMillis = timeoutMillis) }
+                catch (error: CancellationException) { throw error }
+                catch (error: Exception) {
+                    if (error is ServerRejected || error is CommandNotSent || startedThreadId == null || !moveUnderWay(startedThreadId)) throw error
+                }
+            }
+        } catch (error: IllegalStateException) {
+            val rejected = error.cause as? ServerRejected ?: throw error
+            throw handoffRefusal(rejected, error.message ?: "T3 rejected the $subject.")
+        }
     }
+    /** The stream shows [threadId]'s move under way (`departing` or `departed`). */
+    private fun moveUnderWay(threadId: String): Boolean {
+        val current = state.value
+        val handoff = (if (current.selectedThreadId == threadId) current.selectedThreadHandoff else null) ?: current.threads.firstOrNull { it.id == threadId }?.handoff
+        return handoff?.state == HandoffState.Departing || handoff?.state == HandoffState.Departed
+    }
+    /** The typed failure's own `message` (T3 `ThreadHandoffError`), else [fallback]. */
+    private fun handoffRefusal(error: ServerRejected, fallback: String): ThreadHandoffRefused =
+        ThreadHandoffRefused(error.error?.string("message")?.trim()?.takeIf { it.isNotEmpty() }?.take(300) ?: fallback)
     /** Shell-level writes (no selected thread needed) on the live connection. Caller holds [lifecycleLock] or reads a snapshot. */
     private fun threadWritable() = authorized && shellReady && state.value.connection == ConnectionStatus.Connected
     /**

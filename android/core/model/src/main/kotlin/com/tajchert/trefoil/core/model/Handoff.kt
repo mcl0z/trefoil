@@ -33,6 +33,9 @@ data class ThreadHandoff(
 /** T3 `threadHandoffClosesComposer`: the copy left behind takes no messages once the move is under way. */
 val ThreadHandoff?.closesComposer: Boolean get() = this?.state == HandoffState.Departing || this?.state == HandoffState.Departed
 
+/** The server refused a move, an answer or an options read and said why: [message] is T3 `ThreadHandoffError.message`. */
+class ThreadHandoffRefused(message: String) : IllegalStateException(message)
+
 /** T3 `threadCanStartHandoff`: a thread can start a move unless one is waiting, under way or done. */
 val ThreadHandoff?.canStartHandoff: Boolean get() = this == null || state == HandoffState.Failed
 
@@ -54,7 +57,8 @@ fun movedThreadCopyIds(threads: List<ThreadSummary>, environmentId: String?, oth
         thread.id to ThreadTarget(handoff.environmentId, continuesAs)
     }
     if (departed.isEmpty()) return emptySet()
-    val here = threads.mapTo(HashSet()) { it.id }
+    // Only rows a list shows count as listed: an archived or deleted continuation must not hide the copy.
+    val here = threads.filter { it.deletedAt == null && !it.archived && it.archivedAt == null }.mapTo(HashSet()) { it.id }
     return departed.filter { (_, target) ->
         target in otherListed || (target.environmentId == environmentId && target.threadId in here)
     }.mapTo(HashSet()) { it.first }

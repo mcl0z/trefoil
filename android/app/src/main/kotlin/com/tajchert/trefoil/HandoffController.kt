@@ -38,10 +38,21 @@ internal fun canAnswerThreadHandoff(state: ClientState): Boolean =
 /** Whether the selected thread can be moved from here now: [canAnswerThreadHandoff] and no move is under way. */
 internal fun canStartThreadHandoff(state: ClientState): Boolean = canAnswerThreadHandoff(state) && state.selectedHandoff.canStartHandoff
 
+/**
+ * Why a move cannot be answered now, for the request card: nothing when the server cannot move threads or the view only reads,
+ * T3's wording when this session may not operate, a reconnect hint when the connection is not live.
+ */
+internal fun handoffBlockedReason(state: ClientState): String? = when {
+    !state.threadHandoffSupported -> null
+    state.connection != ConnectionStatus.Connected -> "Reconnect to answer."
+    !state.canWriteThreads -> "Only someone who can run agents on this machine can move it or decline."
+    else -> null
+}
+
 /** The conversation's view of [state]; machines are named from the saved [environments] (names only, never their tokens). */
-internal fun handoffUi(state: HandoffControllerState, environments: List<SavedEnvironment>, canMove: Boolean, controller: HandoffController,
+internal fun handoffUi(state: HandoffControllerState, environments: List<SavedEnvironment>, client: ClientState, controller: HandoffController,
     openThere: (environmentId: String, threadId: String) -> Unit): HandoffUi = HandoffUi(
-    canMove = canMove, options = state.options, busy = state.busy, machineNames = environments.associate { it.id to it.name },
+    canMove = canAnswerThreadHandoff(client), blockedReason = handoffBlockedReason(client), options = state.options, busy = state.busy, machineNames = environments.associate { it.id to it.name },
     onLoadOptions = { controller.loadOptions(it) }, onStart = controller::start, onCancel = controller::cancel, onOpenThere = openThere,
     onContinueElsewhere = controller::openSheet, sheetThreadId = state.sheet?.threadId, sheetError = state.sheet?.error, onCloseSheet = controller::closeSheet,
 )
@@ -96,30 +107,35 @@ class HandoffController(
 
     fun closeSheet() = _state.update { it.copy(sheet = null) }
 
+    /** A start without [turnItemId] is the sheet's own: only it closes the sheet or shows its failure there. */
     fun start(threadId: String, environmentId: String, projectId: String?, turnItemId: String?) =
-        send(threadId, turnItemId, "Could not move the thread.") { client.startHandoff(threadId, environmentId, projectId, turnItemId) }
+        send(threadId, turnItemId, "Could not move the thread.", fromSheet = turnItemId == null) { client.startHandoff(threadId, environmentId, projectId, turnItemId) }
 
     fun cancel(threadId: String, turnItemId: String?) =
-        send(threadId, turnItemId, if (turnItemId == null) "Could not keep the thread here." else "Could not decline the move.") { client.cancelHandoff(threadId, turnItemId) }
+        send(threadId, turnItemId, if (turnItemId == null) "Could not keep the thread here." else "Could not decline the move.", fromSheet = false) { client.cancelHandoff(threadId, turnItemId) }
 
-    private fun send(threadId: String, turnItemId: String?, failure: String, block: suspend () -> Unit) {
+    private fun send(threadId: String, turnItemId: String?, failure: String, fromSheet: Boolean, block: suspend () -> Unit) {
         val key = handoffBusyKey(threadId, turnItemId)
         val before = _state.value
-        if (key in before.busy || !_state.compareAndSet(before, before.copy(busy = before.busy + key, sheet = before.sheet?.copy(error = null)))) return
+        val cleared = if (fromSheet && before.sheet?.threadId == threadId) before.sheet.copy(error = null) else before.sheet
+        if (key in before.busy || !_state.compareAndSet(before, before.copy(busy = before.busy + key, sheet = cleared))) return
         scope.launch {
             val message = try { track(block); null }
             catch (e: CancellationException) { throw e }
             catch (_: UncertainOutcomeException) { "The move outcome is uncertain. Reconnect and check the thread before trying again." }
+            catch (e: ThreadHandoffRefused) { e.message ?: failure }
             catch (_: Exception) { failure }
+            var shownInSheet = false
             _state.update { s ->
-                val sheet = s.sheet?.takeIf { it.threadId == threadId }
+                val sheet = s.sheet?.takeIf { fromSheet && it.threadId == threadId }
+                shownInSheet = sheet != null && message != null
                 when {
                     sheet == null -> s.copy(busy = s.busy - key)
                     message == null -> s.copy(busy = s.busy - key, sheet = null)
                     else -> s.copy(busy = s.busy - key, sheet = sheet.copy(error = message))
                 }
             }
-            if (message != null && _state.value.sheet?.threadId != threadId) notify(message)
+            if (message != null && !shownInSheet) notify(message)
         }
     }
 }

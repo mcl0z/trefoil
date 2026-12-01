@@ -123,6 +123,28 @@ class HandoffUiTest {
         compose.runOnIdle { assertEquals(listOf(listOf("t", "a", "p1", "i")), starts) }
     }
 
+    @Test fun aFailedOptionsReadOffersTryAgainAndADroppedReadReloads() {
+        val request = HandoffRequest("i", "t", HandoffRequestStatus.Pending)
+        val loads = mutableListOf<String>()
+        var load by androidx.compose.runtime.mutableStateOf<HandoffOptionsLoad?>(HandoffOptionsLoad.Failed("The Mac mini is offline."))
+        compose.setContent { MaterialTheme { HandoffRequestCard(request, HandoffUi(canMove = true, options = load?.let { mapOf("t" to it) }.orEmpty(), onLoadOptions = { loads += it })) } }
+        compose.onNodeWithText("The Mac mini is offline.").assertExists()
+        compose.onNodeWithText("Try again").performClick()
+        compose.runOnIdle { assertEquals(listOf("t"), loads); load = null }
+        compose.runOnIdle { assertEquals("A reconnect drops the read and the card asks again", listOf("t", "t"), loads) }
+    }
+
+    @Test fun anUnanswerableRequestSaysWhyOnlyWhenThereIsACause() {
+        val request = HandoffRequest("i", "t", HandoffRequestStatus.Pending, environmentId = "b", label = "B")
+        compose.setContent { MaterialTheme { androidx.compose.foundation.layout.Column {
+            HandoffRequestCard(request, HandoffUi(blockedReason = "Only someone who can run agents on this machine can move it or decline."))
+            HandoffRequestCard(request.copy(itemId = "j"), HandoffUi())
+        } } }
+        compose.onNodeWithText("Suggested machine: B. Only someone who can run agents on this machine can move it or decline.").assertExists()
+        compose.onNodeWithText("Suggested machine: B.").assertExists()
+        compose.onAllNodesWithText("Reconnect", substring = true).assertCountEquals(0)
+    }
+
     @Test fun answeredAndInheritedRequestsAreOneLine() {
         compose.setContent { MaterialTheme { androidx.compose.foundation.layout.Column {
             HandoffRequestCard(HandoffRequest("a", "t", HandoffRequestStatus.Accepted, acceptedLabel = "B"), HandoffUi(canMove = true))

@@ -63,13 +63,14 @@ sealed interface HandoffOptionsLoad {
 
 /**
  * Thread moves as the conversation sees them. [canMove]: the server can move threads (`threadImport`), this session may
- * operate and writes are allowed now; without it the cards only show state. [options] are `threadHandoff.options` reads by
+ * operate and writes are allowed now; without it the cards only show state, with [blockedReason] when one applies. [options] are `threadHandoff.options` reads by
  * thread id ([onLoadOptions] starts one). [busy] holds the keys of answers in flight ([handoffBusyKey]); each is sent once.
  * [machineNames]: saved machines by environment id, to name a machine and to open a moved thread there ([onOpenThere]).
  */
 @Immutable
 class HandoffUi(
     val canMove: Boolean = false,
+    val blockedReason: String? = null,
     val options: Map<String, HandoffOptionsLoad> = emptyMap(),
     val busy: Set<String> = emptySet(),
     val machineNames: Map<String, String> = emptyMap(),
@@ -175,7 +176,8 @@ private fun PendingHandoffRequest(request: HandoffRequest, ui: HandoffUi) {
     var picked by rememberSaveable(request.itemId) { mutableStateOf<String?>(null) }
     var pickedProject by rememberSaveable(request.itemId) { mutableStateOf<String?>(null) }
     val load = ui.options[request.threadId]
-    if (ui.canMove) LaunchedEffect(request.itemId) { if (load == null) ui.onLoadOptions(request.threadId) }
+    // Re-keyed on a dropped read (reconnect) and on regaining writes, so a stale card loads again.
+    if (ui.canMove) LaunchedEffect(request.itemId, load == null) { if (load == null) ui.onLoadOptions(request.threadId) }
     val options = (load as? HandoffOptionsLoad.Loaded)?.options.orEmpty()
     val target = handoffRequestTarget(options, picked ?: request.environmentId)
     val project = target?.let { handoffProject(it, pickedProject, request.environmentId, request.projectId) }
@@ -185,10 +187,11 @@ private fun PendingHandoffRequest(request: HandoffRequest, ui: HandoffUi) {
             Text("Move this thread to another machine?", style = MaterialTheme.typography.titleSmall)
             Text("It moves with its conversation and its code, uncommitted changes included. This copy becomes read-only.", style = MaterialTheme.typography.bodySmall, color = c.muted)
             if (!ui.canMove) {
-                Text(request.label?.let { "Suggested machine: $it. Reconnect to answer." } ?: "Reconnect to answer.", style = MaterialTheme.typography.bodySmall, color = c.muted)
+                val suggested = request.label?.let { "Suggested machine: $it." }
+                listOfNotNull(suggested, ui.blockedReason).joinToString(" ").takeIf { it.isNotEmpty() }?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = c.muted) }
                 return@Column
             }
-            HandoffTargetPicker(load, target?.environmentId, enabled = !busy, onPick = { picked = it; pickedProject = null })
+            HandoffTargetPicker(load, target?.environmentId, enabled = !busy, onPick = { picked = it; pickedProject = null }, onRetry = { ui.onLoadOptions(request.threadId) })
             if (target != null && target.projectSelectionRequired && request.projectId?.takeIf { target.environmentId == request.environmentId } == null)
                 HandoffProjectPicker(target.projectChoices, pickedProject, enabled = !busy) { pickedProject = it }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -202,7 +205,7 @@ private fun PendingHandoffRequest(request: HandoffRequest, ui: HandoffUi) {
 
 /** "Machine": the linked machines from `threadHandoff.options`; one that cannot take the thread shows why and is disabled. */
 @Composable
-internal fun HandoffTargetPicker(load: HandoffOptionsLoad?, selected: String?, enabled: Boolean, onPick: (String) -> Unit) {
+internal fun HandoffTargetPicker(load: HandoffOptionsLoad?, selected: String?, enabled: Boolean, onPick: (String) -> Unit, onRetry: () -> Unit = {}) {
     val c = Tf.colors
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text("Machine", style = TrefoilType.meta, color = c.muted)
@@ -210,11 +213,14 @@ internal fun HandoffTargetPicker(load: HandoffOptionsLoad?, selected: String?, e
             null, HandoffOptionsLoad.Loading -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 WorkingSpinner(size = 14.dp); Text("Asking linked machines…", style = MaterialTheme.typography.bodySmall, color = c.muted)
             }
-            is HandoffOptionsLoad.Failed -> Text(load.message, style = MaterialTheme.typography.bodySmall, color = c.red)
+            is HandoffOptionsLoad.Failed -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(load.message, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = c.red)
+                HandoffButton("Try again", onRetry, enabled = enabled, primary = false)
+            }
             is HandoffOptionsLoad.Loaded -> if (load.options.isEmpty())
                 Text("This machine has no linked machines. Link one in Settings on desktop or web.", style = MaterialTheme.typography.bodySmall, color = c.muted)
             else load.options.forEach { option ->
-                HandoffChoiceRow(option.label, option.reason?.takeUnless { option.projectSelectionRequired } ?: option.reason, option.environmentId == selected,
+                HandoffChoiceRow(option.label, option.reason, option.environmentId == selected,
                     enabled = enabled && option.movable, tag = "handoff-target:${option.environmentId}") { onPick(option.environmentId) }
             }
         }
@@ -292,9 +298,9 @@ internal fun ContinueElsewhereContent(threadId: String, ui: HandoffUi) {
     val project = target?.let { handoffProject(it, pickedProject) }
     Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp).testTag("continue-elsewhere"), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Continue on another machine", style = MaterialTheme.typography.titleMedium)
-        Text("The thread moves with its conversation and its code, uncommitted changes included. It moves when the current turn ends, and this copy becomes read-only.",
+        Text("The thread moves with its conversation and its code, uncommitted changes included. This copy becomes read-only.",
             style = MaterialTheme.typography.bodySmall, color = c.muted)
-        HandoffTargetPicker(load, target?.environmentId, enabled = !busy, onPick = { picked = it; pickedProject = null })
+        HandoffTargetPicker(load, target?.environmentId, enabled = !busy, onPick = { picked = it; pickedProject = null }, onRetry = { ui.onLoadOptions(threadId) })
         if (target != null && target.projectSelectionRequired) HandoffProjectPicker(target.projectChoices, pickedProject, enabled = !busy) { pickedProject = it }
         ui.sheetError?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = c.red) }
         Row(Modifier.padding(bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
