@@ -251,7 +251,7 @@ class T3Client(
         val current = state.value
         current.environment?.id?.let { id ->
             environmentStates.remove(id)
-            environmentStates[id] = current.copy(canWrite = false, canWriteThreads = false, canWriteSettings = false, canWriteSourceControl = false, pullRequestsSupported = false, pullRequestChecksSupported = false, canRead = false, shellLive = false, canReadUsage = false, queuedMessages = emptyList(), queueHeld = false, canSteer = false, canStop = false, busy = false, error = null, screens = ScreenCatalog(), localServers = LocalServerCatalog(), portForwards = emptyList(), promptSuggestion = null, inspector = null, sideChatsSupported = false)
+            environmentStates[id] = current.copy(canWrite = false, canWriteThreads = false, canWriteSettings = false, canWriteSourceControl = false, pullRequestsSupported = false, pullRequestChecksSupported = false, canRead = false, shellLive = false, canReadUsage = false, queuedMessages = emptyList(), queueHeld = false, canSteer = false, canStop = false, busy = false, error = null, screens = ScreenCatalog(), localServers = LocalServerCatalog(), portForwards = emptyList(), promptSuggestion = null, inspector = null, sideChatsSupported = false, threadHandoffSupported = false)
             evictRetained()
         }
     }
@@ -553,7 +553,7 @@ class T3Client(
             projection = JsonObject(emptyMap())
             // The inspector's stream ended with the old connection; a reconnect to the same environment keeps its stale rows.
             val staleInspector = state.value.inspector?.takeIf { state.value.environment?.id == environment.id }?.copy(ready = false)
-            update { retained.copy(inspector = staleInspector, sideChatsSupported = false, environment = environment, connection = ConnectionStatus.Connecting, canWrite = false, canWriteThreads = false, canWriteSettings = false, canWriteSourceControl = false, pullRequestsSupported = false, pullRequestChecksSupported = false, modelPreferences = ModelPreferences(), canRead = false, shellLive = false, canReadUsage = false, queuedMessages = emptyList(), queueHeld = false, canSteer = false, canStop = false, busy = false, error = null, settlementUndo = null, threadActionsConfigured = false, activeRoute = null,
+            update { retained.copy(inspector = staleInspector, sideChatsSupported = false, threadHandoffSupported = false, environment = environment, connection = ConnectionStatus.Connecting, canWrite = false, canWriteThreads = false, canWriteSettings = false, canWriteSourceControl = false, pullRequestsSupported = false, pullRequestChecksSupported = false, modelPreferences = ModelPreferences(), canRead = false, shellLive = false, canReadUsage = false, queuedMessages = emptyList(), queueHeld = false, canSteer = false, canStop = false, busy = false, error = null, settlementUndo = null, threadActionsConfigured = false, activeRoute = null,
                 localServers = LocalServerCatalog(), previewTunnelSetting = null, previewTunnelDisabled = false, portForwards = emptyList(), promptSuggestion = null) }
         }
         // Set once the session check succeeded: any later failure is [ConnectFailure.AfterSession].
@@ -982,7 +982,7 @@ class T3Client(
         resetScreens()
         stopPortForwards()
         undoPlan = null; pendingModelSelections = null; serverPreferences = ModelPreferences(); pendingFavorites.clear()
-        update { it.copy(connection =ConnectionStatus.Error, canWrite = false, canWriteThreads = false, canWriteSettings = false, canWriteSourceControl = false, pullRequestsSupported = false, pullRequestChecksSupported = false, modelPreferences = ModelPreferences(), canRead = false, shellLive = false, canReadUsage = false, queuedMessages = emptyList(), queueHeld = false, canSteer = false, canStop = false, busy = false, error = message, threadActionsConfigured = false, settlementUndo = null, activeRoute = null, sideChatsSupported = false, issuesSupported = false, issueLinkedThreadsSupported = false) }
+        update { it.copy(connection =ConnectionStatus.Error, canWrite = false, canWriteThreads = false, canWriteSettings = false, canWriteSourceControl = false, pullRequestsSupported = false, pullRequestChecksSupported = false, modelPreferences = ModelPreferences(), canRead = false, shellLive = false, canReadUsage = false, queuedMessages = emptyList(), queueHeld = false, canSteer = false, canStop = false, busy = false, error = message, threadActionsConfigured = false, settlementUndo = null, activeRoute = null, sideChatsSupported = false, threadHandoffSupported = false, issuesSupported = false, issueLinkedThreadsSupported = false) }
         pending.values.forEach { it.completeExceptionally(IllegalStateException(message)) }; pending.clear()
         streams.clear(); heartbeat?.cancel(); socket?.cancel(); socket = null
         pullRequestSessionLost()
@@ -1007,7 +1007,7 @@ class T3Client(
         resetScreens()
         stopPortForwards()
         undoPlan = null; pendingModelSelections = null; serverPreferences = ModelPreferences(); pendingFavorites.clear()
-        update { it.copy(connection =ConnectionStatus.Disconnected, canWrite = false, canWriteThreads = false, canWriteSettings = false, canWriteSourceControl = false, pullRequestsSupported = false, pullRequestChecksSupported = false, modelPreferences = ModelPreferences(), canRead = false, shellLive = false, canReadUsage = false, queuedMessages = emptyList(), queueHeld = false, canSteer = false, canStop = false, busy = false, error = reason ?: it.error, threadActionsConfigured = false, settlementUndo = null, activeRoute = null, sideChatsSupported = false, issuesSupported = false, issueLinkedThreadsSupported = false) }
+        update { it.copy(connection =ConnectionStatus.Disconnected, canWrite = false, canWriteThreads = false, canWriteSettings = false, canWriteSourceControl = false, pullRequestsSupported = false, pullRequestChecksSupported = false, modelPreferences = ModelPreferences(), canRead = false, shellLive = false, canReadUsage = false, queuedMessages = emptyList(), queueHeld = false, canSteer = false, canStop = false, busy = false, error = reason ?: it.error, threadActionsConfigured = false, settlementUndo = null, activeRoute = null, sideChatsSupported = false, threadHandoffSupported = false, issuesSupported = false, issueLinkedThreadsSupported = false) }
     }
 
     private fun usageEnvironment(): SavedEnvironment {
@@ -1979,6 +1979,34 @@ class T3Client(
             throw error
         }
         target
+    }
+    /* Thread handoff calls adapted from T3 Code mobile `ThreadHandoffSheet` and `HandoffRequestCard` (MIT).
+     * Copyright (c) 2026 T3 Tools Inc. See licenses/T3-Code-MIT.txt.
+     */
+    override suspend fun handoffOptions(threadId: String): List<ThreadHandoffOption> {
+        val epoch = synchronized(lifecycleLock) {
+            check(state.value.threadHandoffSupported) { "This server cannot move threads" }
+            check(threadWritable()) { "Reconnect to move this thread" }
+            generation
+        }
+        val reply = try { rpc("threadHandoff.options", buildJsonObject { put("threadId", threadId) }, epoch) }
+        catch (error: CancellationException) { throw error }
+        catch (_: Exception) { error("Could not load linked machines.") }
+        check(epoch == generation) { "Connection changed; try again" }
+        return threadHandoffOptions(reply)
+    }
+    override suspend fun startHandoff(threadId: String, environmentId: String, projectId: String?, turnItemId: String?) =
+        handoffMutation("thread move") { threadHandoffStartPayload(threadId, environmentId, projectId, turnItemId) to "threadHandoff.start" }
+    override suspend fun cancelHandoff(threadId: String, turnItemId: String?) =
+        handoffMutation(if (turnItemId == null) "keep-here request" else "move decline") { threadHandoffCancelPayload(threadId, turnItemId) to "threadHandoff.cancel" }
+    /** One `threadHandoff.*` mutation, sent once while writable; a rejection keeps the session, anything uncertain fails it. */
+    private suspend fun handoffMutation(subject: String, build: () -> Pair<JsonObject, String>): Unit = mutating {
+        val (epoch, request) = synchronized(lifecycleLock) {
+            check(state.value.threadHandoffSupported) { "This server cannot move threads" }
+            if (!threadWritable() || !state.value.canWriteThreads) throw CommandNotSent()
+            generation to build()
+        }
+        mutation(epoch, subject) { rpc(request.second, request.first, epoch, guard = ::threadWritable) }
     }
     /** Shell-level writes (no selected thread needed) on the live connection. Caller holds [lifecycleLock] or reads a snapshot. */
     private fun threadWritable() = authorized && shellReady && state.value.connection == ConnectionStatus.Connected

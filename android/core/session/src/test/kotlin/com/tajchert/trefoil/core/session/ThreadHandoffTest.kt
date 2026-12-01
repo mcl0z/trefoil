@@ -207,4 +207,50 @@ class ThreadHandoffTest {
             assertEquals(1, f.calls("orchestration.dispatchCommand").size)
         }
     }
+
+    @Test fun optionsAreReadOnlyFromServersThatMoveThreads() = runBlocking<Unit> {
+        Fixture().use { f ->
+            f.connect()
+            assertEquals(listOf(ThreadHandoffOption("b", "B", projectId = "p")), f.client.handoffOptions("t"))
+            assertEquals(listOf(json("""{"threadId":"t"}""")), f.calls("threadHandoff.options"))
+            assertTrue(f.calls("orchestration.dispatchCommand").isEmpty())
+        }
+        Fixture(capabilities = "").use { f ->
+            f.connect()
+            assertTrue(runCatching { f.client.handoffOptions("t") }.isFailure)
+            assertTrue(f.calls.isEmpty())
+        }
+    }
+
+    @Test fun startAndCancelAreEachSentOnce() = runBlocking<Unit> {
+        Fixture().use { f ->
+            f.connect()
+            f.client.startHandoff("t", "b", "p", "i")
+            f.client.cancelHandoff("t", null)
+            f.client.cancelHandoff("t", "i")
+            assertEquals(listOf(json("""{"threadId":"t","environmentId":"b","projectId":"p","turnItemId":"i"}""")), f.calls("threadHandoff.start"))
+            assertEquals(listOf(json("""{"threadId":"t"}"""), json("""{"threadId":"t","turnItemId":"i"}""")), f.calls("threadHandoff.cancel"))
+        }
+    }
+
+    @Test fun aRejectedMoveKeepsTheSessionAndIsNotRetried() = runBlocking<Unit> {
+        Fixture().use { f ->
+            f.connect()
+            f.reply = { null }
+            val error = runCatching { f.client.startHandoff("t", "b", null, null) }.exceptionOrNull()
+            assertTrue(error is IllegalStateException && error !is UncertainOutcomeException)
+            assertEquals(1, f.calls("threadHandoff.start").size)
+            assertEquals(ConnectionStatus.Connected, f.client.state.value.connection)
+            assertTrue(f.client.state.value.canWriteThreads)
+        }
+    }
+
+    @Test fun oldServersNeverReceiveHandoffCalls() = runBlocking<Unit> {
+        Fixture(capabilities = "").use { f ->
+            f.connect()
+            assertTrue(runCatching { f.client.startHandoff("t", "b", null, null) }.isFailure)
+            assertTrue(runCatching { f.client.cancelHandoff("t", "i") }.isFailure)
+            assertTrue(f.calls.isEmpty())
+        }
+    }
 }

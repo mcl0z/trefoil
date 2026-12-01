@@ -1,0 +1,125 @@
+/* Thread handoff flow adapted from T3 Code mobile `ThreadHandoffSheet` and `HandoffRequestCard` (MIT).
+ * Copyright (c) 2026 T3 Tools Inc. See licenses/T3-Code-MIT.txt.
+ */
+package com.tajchert.trefoil
+
+import com.tajchert.trefoil.core.model.*
+import com.tajchert.trefoil.ui.HandoffOptionsLoad
+import com.tajchert.trefoil.ui.HandoffUi
+import com.tajchert.trefoil.ui.handoffBusyKey
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+/** "Continue on another machine" open for [threadId] of [environmentId]; [error] is the last failed move from it. */
+data class HandoffSheet(val environmentId: String, val threadId: String, val error: String? = null)
+
+/**
+ * Thread moves for one connection (memory only). [options] are `threadHandoff.options` reads of [environmentId] by thread id, dropped
+ * when the connection changes. [busy] holds the [handoffBusyKey]s of moves and answers in flight; a key that is busy takes no second tap.
+ */
+data class HandoffControllerState(
+    val environmentId: String? = null,
+    val options: Map<String, HandoffOptionsLoad> = emptyMap(),
+    val busy: Set<String> = emptySet(),
+    val sheet: HandoffSheet? = null,
+)
+
+/** Whether moves can be started or answered now: the server moves threads and thread writes are allowed on a live connection. */
+internal fun canAnswerThreadHandoff(state: ClientState): Boolean =
+    state.threadHandoffSupported && state.connection == ConnectionStatus.Connected && state.canWriteThreads
+
+/** Whether the selected thread can be moved from here now: [canAnswerThreadHandoff] and no move is under way. */
+internal fun canStartThreadHandoff(state: ClientState): Boolean = canAnswerThreadHandoff(state) && state.selectedHandoff.canStartHandoff
+
+/** The conversation's view of [state]; machines are named from the saved [environments] (names only, never their tokens). */
+internal fun handoffUi(state: HandoffControllerState, environments: List<SavedEnvironment>, canMove: Boolean, controller: HandoffController,
+    openThere: (environmentId: String, threadId: String) -> Unit): HandoffUi = HandoffUi(
+    canMove = canMove, options = state.options, busy = state.busy, machineNames = environments.associate { it.id to it.name },
+    onLoadOptions = { controller.loadOptions(it) }, onStart = controller::start, onCancel = controller::cancel, onOpenThere = openThere,
+    onContinueElsewhere = controller::openSheet, sheetThreadId = state.sheet?.threadId, sheetError = state.sheet?.error, onCloseSheet = controller::closeSheet,
+)
+
+/**
+ * Starts and answers thread moves. Each `threadHandoff.start` or `.cancel` is sent once through [track] (counted as a mutation in
+ * flight) and never replayed: an uncertain outcome is reported as such. Failures go to the open sheet, or else to [notify].
+ */
+class HandoffController(
+    private val scope: CoroutineScope,
+    private val client: TrefoilClient,
+    private val track: suspend (suspend () -> Unit) -> Unit = { it() },
+    private val notify: (String) -> Unit = {},
+) {
+    private val _state = MutableStateFlow(HandoffControllerState())
+    val state: StateFlow<HandoffControllerState> = _state.asStateFlow()
+
+    init {
+        scope.launch {
+            client.state.map { it.environment?.id to (it.connection == ConnectionStatus.Connected) }.distinctUntilChanged().collect { (environmentId, _) ->
+                // A new or dropped connection may reach other machines: earlier options and the open sheet no longer apply.
+                _state.update { HandoffControllerState(environmentId = environmentId, busy = it.busy) }
+            }
+        }
+    }
+
+    /** Reads the machines [threadId] can move to; [force] re-reads ones already loaded (the sheet opening). */
+    fun loadOptions(threadId: String, force: Boolean = false) {
+        val environmentId = client.state.value.environment?.id ?: return
+        val current = _state.value
+        if (current.environmentId != environmentId) return
+        val held = current.options[threadId]
+        if (held == HandoffOptionsLoad.Loading || (!force && held is HandoffOptionsLoad.Loaded)) return
+        _state.update { it.copy(options = it.options + (threadId to HandoffOptionsLoad.Loading)) }
+        scope.launch {
+            val load = try { HandoffOptionsLoad.Loaded(client.handoffOptions(threadId)) }
+            catch (e: CancellationException) { throw e }
+            catch (e: Exception) { HandoffOptionsLoad.Failed(e.message ?: "Could not load linked machines.") }
+            _state.update { if (it.environmentId == environmentId) it.copy(options = it.options + (threadId to load)) else it }
+        }
+    }
+
+    /** "Continue on another machine…" for the selected thread. */
+    fun openSheet() {
+        val current = client.state.value
+        val environmentId = current.environment?.id ?: return
+        val threadId = current.selectedThreadId ?: return
+        if (!canStartThreadHandoff(current)) return
+        _state.update { it.copy(sheet = HandoffSheet(environmentId, threadId)) }
+        loadOptions(threadId, force = true)
+    }
+
+    fun closeSheet() = _state.update { it.copy(sheet = null) }
+
+    fun start(threadId: String, environmentId: String, projectId: String?, turnItemId: String?) =
+        send(threadId, turnItemId, "Could not move the thread.") { client.startHandoff(threadId, environmentId, projectId, turnItemId) }
+
+    fun cancel(threadId: String, turnItemId: String?) =
+        send(threadId, turnItemId, if (turnItemId == null) "Could not keep the thread here." else "Could not decline the move.") { client.cancelHandoff(threadId, turnItemId) }
+
+    private fun send(threadId: String, turnItemId: String?, failure: String, block: suspend () -> Unit) {
+        val key = handoffBusyKey(threadId, turnItemId)
+        val before = _state.value
+        if (key in before.busy || !_state.compareAndSet(before, before.copy(busy = before.busy + key, sheet = before.sheet?.copy(error = null)))) return
+        scope.launch {
+            val message = try { track(block); null }
+            catch (e: CancellationException) { throw e }
+            catch (_: UncertainOutcomeException) { "The move outcome is uncertain. Reconnect and check the thread before trying again." }
+            catch (_: Exception) { failure }
+            _state.update { s ->
+                val sheet = s.sheet?.takeIf { it.threadId == threadId }
+                when {
+                    sheet == null -> s.copy(busy = s.busy - key)
+                    message == null -> s.copy(busy = s.busy - key, sheet = null)
+                    else -> s.copy(busy = s.busy - key, sheet = sheet.copy(error = message))
+                }
+            }
+            if (message != null && _state.value.sheet?.threadId != threadId) notify(message)
+        }
+    }
+}

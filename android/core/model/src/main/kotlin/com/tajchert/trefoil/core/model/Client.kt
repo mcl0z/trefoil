@@ -481,6 +481,12 @@ interface TrefoilClient {
     fun closeInspector() {}
     /** Forks the selected thread into a side chat, sends [question] there, and returns the new thread id. */
     suspend fun startSideChat(question: String): String { error("Side chats are unavailable") }
+    /** Linked machines [threadId] can move to (`threadHandoff.options`); read-only. Only when [ClientState.threadHandoffSupported]. */
+    suspend fun handoffOptions(threadId: String): List<ThreadHandoffOption> { error("Moving threads is unavailable") }
+    /** Moves [threadId] to [environmentId] (`threadHandoff.start`), answering the request [turnItemId] when set. Sent once. */
+    suspend fun startHandoff(threadId: String, environmentId: String, projectId: String?, turnItemId: String?) { error("Moving threads is unavailable") }
+    /** Keeps a pending move of [threadId] here, or declines its request [turnItemId] (`threadHandoff.cancel`). Sent once. */
+    suspend fun cancelHandoff(threadId: String, turnItemId: String?) { error("Moving threads is unavailable") }
     /**
      * Reads and parses (off the main thread) the selected thread's diff for one turn of [ClientState.checkpoints]:
      * `getFullThreadDiff` for turn 1, `getTurnDiff {n-1, n}` otherwise. Read-only; cached in memory per environment.

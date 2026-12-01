@@ -1,6 +1,8 @@
 package com.tajchert.trefoil.ui
 
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import com.tajchert.trefoil.core.model.*
@@ -129,5 +131,49 @@ class HandoffUiTest {
         compose.onNodeWithText("Move this thread · Accepted for B").assertExists()
         compose.onNodeWithText("Move this thread · Waiting in the original thread").assertExists()
         compose.onAllNodesWithText("Not now").assertCountEquals(0)
+    }
+
+    @Test fun continueElsewhereMovesToThePickedMachineAndProject() {
+        val starts = mutableListOf<List<String?>>()
+        var closed = false
+        val options = listOf(ThreadHandoffOption("a", "A"), ThreadHandoffOption("c", "C", reason = "No project", projectSelectionRequired = true,
+            projectChoices = listOf(HandoffProjectChoice("p1", "Trefoil", "/src/trefoil"))))
+        compose.setContent { MaterialTheme { ContinueElsewhereContent("t", HandoffUi(canMove = true, options = mapOf("t" to HandoffOptionsLoad.Loaded(options)),
+            sheetError = "Could not move the thread.", onStart = { t, e, p, i -> starts += listOf(t, e, p, i) }, onCloseSheet = { closed = true })) } }
+        compose.onNodeWithText("Continue on another machine").assertExists()
+        compose.onNodeWithText("Could not move the thread.").assertExists()
+        // Two machines can take it, so none is preselected.
+        compose.onNodeWithText("Move").performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithTag("handoff-target:a").performScrollTo().performClick()
+        compose.onNodeWithText("Move").performScrollTo().performClick()
+        compose.onNodeWithTag("handoff-target:c").performScrollTo().performClick()
+        compose.onNodeWithText("Move").performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithTag("handoff-project:p1").performScrollTo().performClick()
+        compose.onNodeWithText("Move").performScrollTo().performClick()
+        compose.onNodeWithText("Cancel").performScrollTo().performClick()
+        compose.runOnIdle {
+            assertEquals(listOf(listOf("t", "a", null, null), listOf("t", "c", "p1", null)), starts)
+            assertTrue(closed)
+        }
+    }
+
+    @Test fun continueElsewhereWaitsWhileAMoveIsInFlight() {
+        val options = listOf(ThreadHandoffOption("a", "A"))
+        compose.setContent { MaterialTheme { ContinueElsewhereContent("t", HandoffUi(canMove = true, options = mapOf("t" to HandoffOptionsLoad.Loaded(options)), busy = setOf(handoffBusyKey("t")))) } }
+        compose.onNodeWithText("Moving…").assertIsNotEnabled()
+    }
+
+    @Test fun theThreadMenuOffersTheMoveOnlyWhenGiven() {
+        val thread = ThreadSummary("t", "p", "T")
+        val state = ClientState(environment = SavedEnvironment("env", "Here", "https://here.example", "unused"), connection = ConnectionStatus.Connected,
+            canWriteThreads = true, selectedThreadId = "t", threads = listOf(thread))
+        var opened = 0
+        var offered by androidx.compose.runtime.mutableStateOf(true)
+        compose.setContent { MaterialTheme { androidx.compose.foundation.layout.Box {
+            ThreadActionsDropdown(state, thread, { _, _, _ -> }, expanded = true, onExpandedChange = {}, onContinueElsewhere = if (offered) ({ opened++ }) else null)
+        } } }
+        compose.onNodeWithText("Continue on another machine…").performClick()
+        compose.runOnIdle { assertEquals(1, opened); offered = false }
+        compose.onAllNodesWithText("Continue on another machine…").assertCountEquals(0)
     }
 }

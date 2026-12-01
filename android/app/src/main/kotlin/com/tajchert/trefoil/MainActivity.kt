@@ -240,6 +240,10 @@ class MainActivity : ComponentActivity() {
             val dismissedSuggestions by model.dismissedPromptSuggestions.collectAsStateWithLifecycle()
             val sideChatState by model.sideChat.collectAsStateWithLifecycle()
             val sideChatUi = remember(sideChatState) { SideChatUi(sideChatState.inFlight, sideChatState.result, model::startSideChat, model::consumeSideChatResult, model::deleteSideChat) }
+            val handoffState by model.handoff.state.collectAsStateWithLifecycle()
+            val handoffUi = remember(handoffState, environments, state.threadHandoffSupported, state.canWriteThreads, state.connection) {
+                handoffUi(handoffState, environments, canAnswerThreadHandoff(state), model.handoff, model::openHandoffThread)
+            }
             val promptSuggestionUi = remember(dismissedSuggestions) { PromptSuggestionUi(dismissedSuggestions, model::dismissPromptSuggestion) }
             ProvideWindowFold { TrefoilApp(
                 onThreadShown = model::setThreadShown,
@@ -278,6 +282,7 @@ class MainActivity : ComponentActivity() {
                 composerDrafts = composerDraftUi,
                 promptSuggestions = promptSuggestionUi,
                 sideChat = sideChatUi,
+                handoff = handoffUi,
                 onUndoSettlement = model::undoSettlement,
                 onLoadActivity = model::loadActivity,
                 screenViewer = screenViewer,

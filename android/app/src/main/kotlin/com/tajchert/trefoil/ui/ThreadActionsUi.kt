@@ -39,6 +39,8 @@ internal fun ThreadActionsMenu(
     state: ClientState, thread: ThreadSummary, onOpenAgents: (() -> Unit)? = null, onOpenChanges: (() -> Unit)? = null,
     /** Items the shell demotes from a narrow conversation header, shown first; call `close` before acting. */
     leadingItems: (@Composable ColumnScope.(close: () -> Unit) -> Unit)? = null,
+    /** Opens "Continue on another machine"; null hides the item (the thread cannot be moved from here now). */
+    onContinueElsewhere: (() -> Unit)? = null,
     onAction: (ThreadTarget, ThreadAction, String?) -> Unit,
 ) {
     val environmentId = state.environment?.id ?: return
@@ -46,7 +48,7 @@ internal fun ThreadActionsMenu(
         var open by remember { mutableStateOf(false) }
         Box {
             TfIconButton(TfIcons.More, "Thread actions for ${thread.title}", { open = true }, iconSize = 22.dp, tooltip = "Thread actions")
-            ThreadActionsDropdown(state, thread, onAction, open, { open = it }, onOpenAgents = onOpenAgents, onOpenChanges = onOpenChanges, leadingItems = leadingItems)
+            ThreadActionsDropdown(state, thread, onAction, open, { open = it }, onOpenAgents = onOpenAgents, onOpenChanges = onOpenChanges, leadingItems = leadingItems, onContinueElsewhere = onContinueElsewhere)
         }
     }
 }
@@ -61,6 +63,7 @@ internal fun ThreadActionsDropdown(
     /** Opens the Changes screen; null hides the item (the selected thread has no checkpoints). */
     onOpenChanges: (() -> Unit)? = null,
     leadingItems: (@Composable ColumnScope.(close: () -> Unit) -> Unit)? = null,
+    onContinueElsewhere: (() -> Unit)? = null,
 ) {
     val environmentId = state.environment?.id ?: return
     val target = ThreadTarget(environmentId, thread.id)
@@ -82,7 +85,10 @@ internal fun ThreadActionsDropdown(
             if (onOpenChanges != null) {
                 DropdownMenuItem(text = { Text("Changes") }, leadingIcon = { Icon(TfIcons.Changes, null, Modifier.size(18.dp)) }, onClick = { close(); onOpenChanges() })
             }
-            if (onOpenAgents != null || onOpenChanges != null) HorizontalDivider()
+            if (onContinueElsewhere != null) {
+                DropdownMenuItem(text = { Text("Continue on another machine…") }, leadingIcon = { Icon(TfIcons.Laptop, null, Modifier.size(18.dp)) }, onClick = { close(); onContinueElsewhere() })
+            }
+            if (onOpenAgents != null || onOpenChanges != null || onContinueElsewhere != null) HorizontalDivider()
             DropdownMenuItem(text = { Text(if (thread.settledOverride == "settled") "Un-settle" else "Settle") }, enabled = writable,
                 onClick = { act(if (thread.settledOverride == "settled") ThreadAction.Unsettle else ThreadAction.Settle) })
             DropdownMenuItem(text = { Text(if (thread.pinnedAt != null) "Unpin" else "Pin") }, enabled = configured,

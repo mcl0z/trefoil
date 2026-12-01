@@ -20,6 +20,7 @@ import com.tajchert.trefoil.core.model.HandoffRequestStatus
 import com.tajchert.trefoil.core.model.HandoffState
 import com.tajchert.trefoil.core.model.ThreadHandoff
 import com.tajchert.trefoil.core.model.ThreadHandoffOption
+import com.tajchert.trefoil.ui.ContinueElsewhereContent
 import com.tajchert.trefoil.ui.Conversation
 import com.tajchert.trefoil.ui.HandoffOptionsLoad
 import com.tajchert.trefoil.ui.HandoffRequestCard
@@ -116,3 +117,19 @@ fun Handoff_Request_Dark() = Request(true)
 fun Handoff_Request_Offline_Light() = Frame {
     Column(Modifier.padding(16.dp)) { HandoffRequestCard(HandoffRequest("i1", "t", HandoffRequestStatus.Pending, environmentId = "env-mini", label = "Mac mini"), HandoffUi()) }
 }
+
+/** "Continue on another machine…" from the thread menu, after the server refused a first try. */
+@Composable
+private fun Sheet(dark: Boolean) = Frame(dark) {
+    ContinueElsewhereContent("t", HandoffUi(canMove = true, options = mapOf("t" to options), sheetError = "Could not move the thread."))
+}
+
+@PreviewTest
+@Preview(showBackground = true, widthDp = 400)
+@Composable
+fun Handoff_Sheet_Light() = Sheet(false)
+
+@PreviewTest
+@Preview(showBackground = true, widthDp = 400, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+fun Handoff_Sheet_Dark() = Sheet(true)

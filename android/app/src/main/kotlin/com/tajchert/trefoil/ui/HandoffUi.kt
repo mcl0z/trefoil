@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -46,7 +48,9 @@ import com.tajchert.trefoil.core.model.ThreadHandoff
 import com.tajchert.trefoil.core.model.ThreadHandoffOption
 import com.tajchert.trefoil.core.model.display
 import com.tajchert.trefoil.core.model.handoffProject
+import com.tajchert.trefoil.core.model.defaultHandoffTarget
 import com.tajchert.trefoil.core.model.handoffRequestTarget
+import com.tajchert.trefoil.ui.adaptive.TfAdaptiveSheet
 import com.tajchert.trefoil.ui.adaptive.focusRing
 import com.tajchert.trefoil.ui.adaptive.handPointer
 
@@ -75,6 +79,10 @@ class HandoffUi(
     val onOpenThere: (environmentId: String, threadId: String) -> Unit = { _, _ -> },
     /** Opens "Continue on another machine" for the selected thread ("Try again" after a failed move). */
     val onContinueElsewhere: () -> Unit = {},
+    /** The thread "Continue on another machine" is open for, and its last failure. */
+    val sheetThreadId: String? = null,
+    val sheetError: String? = null,
+    val onCloseSheet: () -> Unit = {},
 )
 
 /** The [HandoffUi.busy] key of a thread's move (start or keep here) or of an answer to its request [turnItemId]. */
@@ -262,6 +270,37 @@ internal fun HandoffButton(label: String, onClick: () -> Unit, enabled: Boolean,
         modifier = modifier.alpha(if (enabled) 1f else .4f).focusRing(shape).handPointer(enabled).semantics { role = Role.Button }) {
         Box(Modifier.height(40.dp).padding(horizontal = 20.dp), contentAlignment = Alignment.Center) {
             Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+        }
+    }
+}
+
+/** "Continue on another machine" for [threadId]: pick a linked machine (and a project there when it asks), then Move. */
+@Composable
+internal fun ContinueElsewhereSheet(threadId: String, ui: HandoffUi) {
+    TfAdaptiveSheet(onDismiss = ui.onCloseSheet, dialogMaxWidth = 480.dp) { ContinueElsewhereContent(threadId, ui) }
+}
+
+@Composable
+internal fun ContinueElsewhereContent(threadId: String, ui: HandoffUi) {
+    val c = Tf.colors
+    val busy = handoffBusyKey(threadId) in ui.busy
+    var picked by rememberSaveable(threadId) { mutableStateOf<String?>(null) }
+    var pickedProject by rememberSaveable(threadId) { mutableStateOf<String?>(null) }
+    val load = ui.options[threadId]
+    val options = (load as? HandoffOptionsLoad.Loaded)?.options.orEmpty()
+    val target = picked?.let { id -> options.firstOrNull { it.environmentId == id && it.movable } } ?: defaultHandoffTarget(options, null)
+    val project = target?.let { handoffProject(it, pickedProject) }
+    Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp).testTag("continue-elsewhere"), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("Continue on another machine", style = MaterialTheme.typography.titleMedium)
+        Text("The thread moves with its conversation and its code, uncommitted changes included. It moves when the current turn ends, and this copy becomes read-only.",
+            style = MaterialTheme.typography.bodySmall, color = c.muted)
+        HandoffTargetPicker(load, target?.environmentId, enabled = !busy, onPick = { picked = it; pickedProject = null })
+        if (target != null && target.projectSelectionRequired) HandoffProjectPicker(target.projectChoices, pickedProject, enabled = !busy) { pickedProject = it }
+        ui.sheetError?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = c.red) }
+        Row(Modifier.padding(bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            HandoffButton(if (busy) "Moving…" else "Move", { if (target != null && project != null) ui.onStart(threadId, target.environmentId, project.projectId, null) },
+                enabled = ui.canMove && !busy && target != null && project?.ready == true, primary = true)
+            HandoffButton("Cancel", ui.onCloseSheet, enabled = true, primary = false)
         }
     }
 }
