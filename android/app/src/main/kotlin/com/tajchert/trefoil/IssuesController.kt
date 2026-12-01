@@ -265,9 +265,10 @@ class IssuesController(
                         cursors = (cursors - asked.keys) + page.nextCursors
                         errors = mergeErrors(errors, page.errors)
                         depth = deeper(depth, asked.keys)
-                        errored = page.errors.isNotEmpty()
+                        errored = errored || page.errors.isNotEmpty()
                     } catch (e: CancellationException) { throw e }
                     catch (e: Exception) {
+                        if (gen != generation) return@launch
                         // The rows read so far stay; the cursors that failed wait for "Try again".
                         val text = message(e)
                         failures = asked.keys.associateWith { text }

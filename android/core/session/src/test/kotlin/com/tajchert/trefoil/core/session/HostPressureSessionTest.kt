@@ -17,7 +17,7 @@ import org.junit.rules.Timeout
 class HostPressureSessionTest {
     @get:Rule val timeout: Timeout = Timeout.seconds(30)
 
-    private class Fixture(private val afterSnapshot: String = "") : AutoCloseable {
+    private class Fixture(private val afterSnapshot: String = "", private val snapshotExtra: String = "") : AutoCloseable {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val client = T3Client(scope)
         val server = MockWebServer()
@@ -41,7 +41,7 @@ class HostPressureSessionTest {
                             when (frame.string("tag")) {
                                 "subscribeServerConfig" -> {
                                     configPayloads.trySend(frame.obj("payload")); streams[id] = webSocket
-                                    chunk(webSocket, id, """{"version":1,"type":"snapshot","config":{"providers":[]}}$afterSnapshot""")
+                                    chunk(webSocket, id, """{"version":1,"type":"snapshot","config":{"providers":[]$snapshotExtra}}$afterSnapshot""")
                                 }
                                 "orchestration.subscribeShell" -> chunk(webSocket, id, """{"kind":"snapshot","snapshot":{"projects":[],"threads":[]}},{"kind":"synchronized"}""")
                             }
@@ -96,6 +96,15 @@ class HostPressureSessionTest {
         Fixture(afterSnapshot = """,{"version":1,"type":"hostPressureUpdated","payload":${severeMemoryEarly()}}""").use { f ->
             f.connect()
             withTimeout(5000) { f.client.state.first { it.hostPressure != null } }
+            assertEquals(listOf(HostPressureKind.Memory), f.client.state.value.hostPressure!!.severeKinds)
+            f.client.disconnect()
+            assertNull(f.client.state.value.hostPressure)
+        }
+    }
+
+    @Test fun pressureCarriedByTheFirstSnapshotIsApplied() = runBlocking {
+        Fixture(snapshotExtra = ""","hostPressure":${severeMemory(400)}""").use { f ->
+            f.connect()
             assertEquals(listOf(HostPressureKind.Memory), f.client.state.value.hostPressure!!.severeKinds)
             f.client.disconnect()
             assertNull(f.client.state.value.hostPressure)

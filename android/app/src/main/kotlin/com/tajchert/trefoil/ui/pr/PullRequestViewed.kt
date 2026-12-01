@@ -24,6 +24,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.tajchert.trefoil.core.model.ClientState
+import com.tajchert.trefoil.core.model.ConnectionStatus
 import com.tajchert.trefoil.core.model.DiffDocument
 import com.tajchert.trefoil.core.model.DiffRow
 import com.tajchert.trefoil.core.model.PrFilesViewed
@@ -75,6 +77,9 @@ internal class PrViewedLoader(
     /** Reads the marks once; a failed read is repeated by [ensure] on the next call. */
     fun ensure() { if (supported && !state.loaded && !reading) read() }
 
+    /** Reads the marks again after a reconnect, since another client may have changed them; a failure keeps the marks shown. */
+    fun refresh() { if (supported && state.loaded && !reading) read(keepNotice = true) }
+
     private fun read(keepNotice: Boolean = false) {
         reading = true
         scope.launch {
@@ -114,6 +119,13 @@ internal class PrViewedLoader(
         }
     }
 }
+
+/**
+ * Whether the session may send viewed marks: the same rule as the session's pull request writes (a live connection whose
+ * account can write source control), so the checkboxes never offer a write that the session would refuse.
+ */
+internal fun canMarkViewedFiles(client: ClientState): Boolean =
+    client.connection == ConnectionStatus.Connected && client.pullRequestsSupported && client.canWrite && client.canWriteSourceControl
 
 /** [document] without the files whose path is in [viewed]; file and row indexes are renumbered, row ids stay. */
 internal fun hideViewedFiles(document: DiffDocument, viewed: Set<String>): DiffDocument {
@@ -161,7 +173,8 @@ internal fun ViewedFilesBar(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
-                "$count of ${paths.size}${if (moreFiles) "+" else ""} viewed", style = TrefoilType.meta, color = c.muted,
+                // A truncated host list may omit viewed files, so the count is a lower bound.
+                "$count${if (viewed.truncated) "+" else ""} of ${paths.size}${if (moreFiles) "+" else ""} viewed", style = TrefoilType.meta, color = c.muted,
                 modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
             TfChip("Hide viewed", onClick = { onHideViewedChange(!hideViewed) }, selected = hideViewed, dense = true)

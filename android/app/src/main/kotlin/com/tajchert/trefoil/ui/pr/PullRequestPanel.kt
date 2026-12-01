@@ -114,6 +114,8 @@ internal class PrPanelEnv(
     val files: PrFilesState,
     val viewed: PrViewedState = PrViewedState(),
     val hideViewed: Boolean = false,
+    /** The session may send viewed marks; otherwise the list is read-only. */
+    val canMarkViewed: Boolean = true,
     val checksSupported: Boolean = true,
     val localError: String? = null,
     val busy: Boolean = false,
@@ -161,6 +163,12 @@ internal fun PullRequestPanel(state: ClientState, ui: PullRequestUi, onClose: ((
     val wantsFiles = current == PrSection.Files && panel.detail?.canViewDiff == true
     LaunchedEffect(loader, wantsFiles, live) { if (wantsFiles && live) loader.ensure() }
     LaunchedEffect(viewedLoader, wantsFiles, live) { if (wantsFiles && live) viewedLoader.ensure() }
+    // Another client may have changed the marks while offline: a reconnect reads them again.
+    val viewedWasLive = remember(viewedLoader) { booleanArrayOf(live) }
+    LaunchedEffect(viewedLoader, live) {
+        if (wantsFiles && shouldRefreshOnLive(viewedWasLive[0], live)) viewedLoader.refresh()
+        viewedWasLive[0] = live
+    }
 
     val busyKeys by ui.busy.collectAsStateWithLifecycle()
     val errors by ui.errors.collectAsStateWithLifecycle()
@@ -171,7 +179,7 @@ internal fun PullRequestPanel(state: ClientState, ui: PullRequestUi, onClose: ((
     }
     val nowMillis = remember(panel.lastUpdatedMillis, live) { System.currentTimeMillis() }
     val env = PrPanelEnv(
-        live = live, nowMillis = nowMillis, actions = prActionsModel(panel, state, key.number), files = loader.state, viewed = viewedLoader.state, hideViewed = hideViewed,
+        live = live, nowMillis = nowMillis, actions = prActionsModel(panel, state, key.number), files = loader.state, viewed = viewedLoader.state, hideViewed = hideViewed, canMarkViewed = canMarkViewedFiles(state),
         checksSupported = state.pullRequestChecksSupported, localError = errors[key], busy = key in busyKeys,
     )
     PullRequestPanelContent(
@@ -238,7 +246,7 @@ internal fun PullRequestPanelContent(
                     PrSection.Files -> PullRequestFiles(
                         files = env.files, live = env.live, available = panel.detail?.canViewDiff == true, wrap = wrap, onWrapChange = { wrap = it },
                         onLoadMore = onLoadMore, onRetry = onRetryFiles,
-                        viewed = env.viewed, hideViewed = env.hideViewed, onHideViewedChange = onHideViewedChange, onToggleViewed = onToggleViewed,
+                        viewed = env.viewed, hideViewed = env.hideViewed, canMarkViewed = env.canMarkViewed, onHideViewedChange = onHideViewedChange, onToggleViewed = onToggleViewed,
                     )
                     PrSection.Actions -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
                         PullRequestActionsSection(env.actions, panel.pendingAction, env.localError, env.busy, handlers, prKey = link?.key)

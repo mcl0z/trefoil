@@ -1,5 +1,7 @@
 package com.tajchert.trefoil.ui.pr
 
+import com.tajchert.trefoil.core.model.ClientState
+import com.tajchert.trefoil.core.model.ConnectionStatus
 import com.tajchert.trefoil.core.model.DiffRow
 import com.tajchert.trefoil.core.model.PrFilesViewed
 import kotlinx.coroutines.CompletableDeferred
@@ -98,6 +100,32 @@ class PullRequestViewedTest {
         assertEquals("Could not update this file", f.loader.state.error)
         assertEquals(1, f.sets.size)
         assertEquals(2, f.reads)
+    }
+
+    @Test fun refreshReadsTheMarksAgainOnlyOnceLoadedAndKeepsThemOnAFailedRead() = runTest {
+        val f = fixture()
+        f.loader.refresh(); advanceUntilIdle()
+        assertEquals("nothing to refresh before the first read", 0, f.reads)
+        f.loader.ensure(); advanceUntilIdle()
+        f.viewed = setOf("a", "c")
+        f.loader.refresh(); advanceUntilIdle()
+        assertEquals(2, f.reads)
+        assertTrue(f.loader.state.isViewed("c"))
+        f.readFailure = IllegalStateException("offline")
+        f.loader.refresh(); advanceUntilIdle()
+        assertTrue(f.loader.state.available && f.loader.state.isViewed("c"))
+        assertEquals(null, f.loader.state.error)
+    }
+
+    @Test fun marksAreOnlyOfferedToASessionThatCanWriteSourceControl() {
+        val writer = ClientState(
+            connection = ConnectionStatus.Connected, canWrite = true, canWriteSourceControl = true, pullRequestsSupported = true,
+        )
+        assertTrue(canMarkViewedFiles(writer))
+        assertFalse(canMarkViewedFiles(writer.copy(canWriteSourceControl = false)))
+        assertFalse(canMarkViewedFiles(writer.copy(canWrite = false)))
+        assertFalse(canMarkViewedFiles(writer.copy(pullRequestsSupported = false)))
+        assertFalse(canMarkViewedFiles(writer.copy(connection = ConnectionStatus.Reconnecting)))
     }
 
     @Test fun aFailedFirstReadKeepsControlsOffWithANoticeAndRetriesOnTheNextEnsure() = runTest {

@@ -175,6 +175,40 @@ class UsageClientTest {
         }
     }
 
+    @Test fun usageAccessAnswerIsRefusedWithoutALiveConfigStream() = runBlocking {
+        val settings = """{"providerInstances":{"work":{"driver":"opencode","config":{"binaryPath":"/opt/oc"}}}}"""
+        Fixture(permissions = """["orchestration:operate","providers:manage"]""", settings = settings, configStreamLive = false).use { f ->
+            f.connect()
+            assertTrue(f.client.state.value.canManageProviders)
+            assertEquals(UsageFailure.Failed, failure { f.client.answerUsageAccess(listOf(UsageAccessAnswer("work", "opencode", true))) })
+            assertTrue("A possibly stale instance is never written", f.settingsWrites.tryReceive().isFailure)
+        }
+    }
+
+    @Test fun limitsRefreshOmitsLimitsOnlyWithoutALiveConfigStream() = runBlocking {
+        Fixture(configStreamLive = false).use { f ->
+            f.connect()
+            val refresh = async { f.client.refreshUsageLimits(false) }
+            val pending = withTimeout(5_000) { f.refreshes.receive() }
+            assertNull("The reply must carry the limits", f.refreshPayloads.receive()["limitsOnly"])
+            f.success(pending.first, pending.second, """{"providers":[{"instanceId":"claude","driver":"claude","usageLimits":{"checkedAt":"now","windows":[]}}]}""")
+            assertTrue(refresh.await())
+            assertEquals("now", f.client.state.value.providers.single().usageLimits?.checkedAt)
+        }
+    }
+
+    @Test fun providerManagementAndAnswersResetOnDisconnect() = runBlocking {
+        val settings = """{"providerInstances":{"old":{"driver":"codex","usageAccess":"denied"}}}"""
+        Fixture(permissions = """["orchestration:operate","providers:manage"]""", settings = settings).use { f ->
+            f.connect()
+            assertTrue(f.client.state.value.canManageProviders)
+            assertNotNull(f.client.state.value.usageAccessAnswers)
+            f.client.disconnect()
+            assertFalse(f.client.state.value.canManageProviders)
+            assertNull(f.client.state.value.usageAccessAnswers)
+        }
+    }
+
     private suspend fun failure(block: suspend () -> Any): UsageFailure {
         try { block(); error("Expected UsageException") } catch (error: UsageException) { return error.reason }
     }
@@ -185,6 +219,8 @@ class UsageClientTest {
         permissions: String? = null,
         /** Raw server `settings` JSON for the config snapshot; null leaves the key out. */
         settings: String? = null,
+        /** False makes the server reject `subscribeServerConfig`, so the connection has no live config stream. */
+        private val configStreamLive: Boolean = true,
     ) : AutoCloseable {
         val server = MockWebServer()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -212,7 +248,7 @@ class UsageClientTest {
                             val id = frame.string("id")
                             when (frame.string("tag")) {
                                 "server.getConfig" -> success(webSocket, id, configBody)
-                                "subscribeServerConfig" -> webSocket.send("""{"_tag":"Chunk","requestId":"$id","values":[{"version":1,"type":"snapshot","config":$configBody}]}""")
+                                "subscribeServerConfig" -> if (!configStreamLive) webSocket.send("""{"_tag":"Exit","requestId":"$id","exit":{"_tag":"Failure","cause":[{"_tag":"Fail","error":{}}]}}""") else webSocket.send("""{"_tag":"Chunk","requestId":"$id","values":[{"version":1,"type":"snapshot","config":$configBody}]}""")
                                 "orchestration.subscribeShell" -> webSocket.send("""{"_tag":"Chunk","requestId":"$id","values":[{"kind":"snapshot","snapshot":{"projects":[],"threads":[]}},{"kind":"synchronized"}]}""")
                                 "server.refreshProviders" -> { refreshPayloads.trySend(frame.obj("payload")); refreshes.trySend(webSocket to id) }
                                 "server.updateSettings" -> {

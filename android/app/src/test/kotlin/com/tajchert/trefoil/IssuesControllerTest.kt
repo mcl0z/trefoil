@@ -386,6 +386,27 @@ class IssuesControllerTest {
         assertNull(c.state.value.moreFailure)
     }
 
+    @Test fun aRefreshKeepsTheErrorFlagOfAnEarlierReadPageWhenALaterPageIsClean() = runTest {
+        val fake = Fake()
+        var broken = false
+        val key = "github.com o/r"
+        fake.answer = { call ->
+            when (call.cursors?.get(key)) {
+                null -> page(rows(1..3), mapOf(key to "c1"))
+                "c1" -> if (broken) IssueListPage(rows(4..5), emptyList(), listOf(IssueProjectError("p2", "Gadgets", "rate limit")), mapOf(key to "c2"), emptyList())
+                    else page(rows(4..5), mapOf(key to "c2"))
+                else -> page(rows(6..7))
+            }
+        }
+        val c = controller(fake)
+        c.open(); advanceUntilIdle(); c.loadMore(); advanceUntilIdle(); c.loadMore(); advanceUntilIdle()
+        assertFalse(c.state.value.moreErrored)
+        broken = true
+        c.refresh(); advanceUntilIdle()
+        assertEquals(7, c.state.value.entries.size)
+        assertTrue("the error of the middle page must survive the clean last page", c.state.value.moreErrored)
+    }
+
     @Test fun anAnswerThatCarriesProjectErrorsWaitsForTryAgainInsteadOfScrolling() = runTest {
         val fake = Fake(); var broken = true
         fake.answer = { call ->

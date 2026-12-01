@@ -105,6 +105,7 @@ internal fun PullRequestFiles(
     files: PrFilesState, live: Boolean, available: Boolean, wrap: Boolean, onWrapChange: (Boolean) -> Unit,
     onLoadMore: () -> Unit, onRetry: () -> Unit, modifier: Modifier = Modifier,
     viewed: PrViewedState = PrViewedState(), hideViewed: Boolean = false, onHideViewedChange: (Boolean) -> Unit = {}, onToggleViewed: (String) -> Unit = {},
+    canMarkViewed: Boolean = true,
 ) {
     val c = Tf.colors
     val document = files.document
@@ -129,7 +130,7 @@ internal fun PullRequestFiles(
                 "Offline. Showing the loaded files; loading more is unavailable.", style = TrefoilType.meta, color = c.muted,
                 modifier = Modifier.fillMaxWidth().background(c.s2).padding(horizontal = 12.dp, vertical = 8.dp),
             )
-            if (viewed.available) ViewedFilesBar(document, viewed, files.nextCursor != null, live, hideViewed, onHideViewedChange, onToggleViewed)
+            if (viewed.available) ViewedFilesBar(document, viewed, files.nextCursor != null, live && canMarkViewed, hideViewed, onHideViewedChange, onToggleViewed)
             val shown = if (viewed.available && hideViewed) remember(document, viewed.shown) { hideViewedFiles(document, viewed.shown) } else document
             if (shown.files.isEmpty() && shown.rows.isEmpty()) Message("All files viewed", "Turn off Hide viewed to see them again.", Modifier.weight(1f))
             else DiffViewer(shown, Modifier.weight(1f).fillMaxWidth(), wrap = wrap, onWrapChange = onWrapChange)
