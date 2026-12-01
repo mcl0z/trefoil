@@ -63,7 +63,35 @@ internal fun canSendQueuedNow(projection: JsonObject, run: JsonObject, promotion
         val thread = projection.obj("thread")
         return !thread.present("archivedAt") && !thread.present("deletedAt")
     }
+    if (stopBlocksPromotion(projection, run, promotion)) return false
     return promotion.allowed && (promotion.skipsCompaction || run.flag("freshContext") != true)
+}
+
+private val SLASH_COMMAND = Regex("^/[\\w:-]+(?:\\s|$)")
+
+/** T3 `isSlashCommand`: a message that only invokes a slash command (`/context all`), not a path like `/src/a.ts`. */
+internal fun isSlashCommandMessage(message: JsonObject): Boolean =
+    message.noAttachments() && SLASH_COMMAND.containsMatchIn(message.string("text").trim())
+
+/**
+ * T3 `runStopRequested`: the server rejects a steer into a run Stop has reached, though the run still reads as running.
+ * True while [activeRun] has a `run_interrupt_request` turn item that is not cancelled.
+ */
+internal fun runStopRequested(projection: JsonObject, activeRun: JsonObject?): Boolean {
+    val runId = activeRun?.string("id")?.takeIf { it.isNotEmpty() } ?: return false
+    return projection.objects("turnItems").any {
+        it.string("runId") == runId && it.string("type") == "run_interrupt_request" && it.string("status") != "cancelled"
+    }
+}
+
+/**
+ * T3 `QueuedThreadRun.stopBlocksPromotion`: after Stop the server still moves a queued slash command first but rejects
+ * a steer, so a queued message cannot be promoted into a stopping turn (a `/compact` turn is skipped, not steered).
+ */
+private fun stopBlocksPromotion(projection: JsonObject, run: JsonObject, promotion: SteerPromotion): Boolean {
+    if (promotion.skipsCompaction || !runStopRequested(projection, promotion.activeRun)) return false
+    val message = projection.objects("messages").firstOrNull { it.string("id") == run.string("userMessageId") }
+    return !(message != null && isSlashCommandMessage(message))
 }
 
 /** T3 `isHeld`: any queued run (wakes included) is held by a stop or restart until `queue.resume`. */
@@ -103,6 +131,7 @@ internal fun steerPromotion(projection: JsonObject): SteerPromotion? {
  */
 internal fun canSteer(projection: JsonObject, steerPromotion: SteerPromotion? = steerPromotion(projection), items: List<JsonObject>? = null): Boolean {
     val promotion = steerPromotion?.takeIf { it.allowed } ?: return false
+    if (runStopRequested(projection, promotion.activeRun)) return false
     return !compactionBlocksSteering(projection, items ?: presentationItems(projection), promotion.activeRun, promotion.turns?.flag("activeSteeringDuringCompaction") == true)
 }
 

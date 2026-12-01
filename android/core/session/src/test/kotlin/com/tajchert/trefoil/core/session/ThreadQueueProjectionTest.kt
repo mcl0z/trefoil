@@ -83,6 +83,27 @@ class ThreadQueueProjectionTest {
     assertTrue("a /compact turn is skipped instead", queued(active(turns = null, userText = "/compact"), freshContext = true))
   }
 
+  @Test fun stopBlocksPromotingIntoAStoppingTurn() {
+    fun withQueued(text: String, interrupt: String?, activeText: String = "go", attachments: String = "[]") = projection("""{${session("""{"supportsActiveSteering":true}""")},
+      "messages":[{"id":"m-1","role":"user","text":"$activeText"},{"id":"m-2","role":"user","text":"$text","attachments":$attachments}],
+      "runs":[{"id":"r","status":"running","ordinal":1,"userMessageId":"m-1","activeAttemptId":"a"},
+        {"id":"q","status":"queued","ordinal":2,"userMessageId":"m-2"}],
+      "providerTurns":[{"runAttemptId":"a","status":"running"}],
+      "turnItems":[${interrupt ?: ""}]}""")
+    fun canSend(value: JsonObject) = queuedMessages(value).single().canSendNow
+    val stop = """{"id":"i","type":"run_interrupt_request","runId":"r","status":"completed"}"""
+    assertTrue("before Stop reaches the run", canSend(withQueued("Follow up", null)))
+    assertFalse("a message once Stop reaches the run", canSend(withQueued("Follow up", stop)))
+    assertTrue("a command once Stop reaches the run", canSend(withQueued("/review", stop)))
+    assertFalse("a path is not a command", canSend(withQueued("/src/a.ts", stop)))
+    assertFalse("a command with an attachment is not a command", canSend(withQueued("/review", stop, attachments = """[{"id":"a"}]""")))
+    assertTrue("a cancelled Stop does not block", canSend(withQueued("Follow up", stop.replace("completed", "cancelled"))))
+    assertTrue("a stop on another run does not block", canSend(withQueued("Follow up", stop.replace("\"runId\":\"r\"", "\"runId\":\"other\""))))
+    assertTrue("a /compact turn is skipped, not steered", canSend(withQueued("Follow up", stop, activeText = "/compact")))
+    assertFalse("the composer cannot steer a stopping turn either", canSteer(withQueued("Follow up", stop)))
+    assertTrue(canSteer(withQueued("Follow up", null)))
+  }
+
   @Test fun canStopCoversRunsBackgroundWorkAndActiveSubagents() {
     fun agent(status: String) = Subagent(id = "s", threadId = "t", runId = "r", origin = "app_owned", driver = "codex", status = status)
     assertFalse(canStopThread(null, emptyList(), emptyList()))
