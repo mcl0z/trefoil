@@ -4,6 +4,7 @@ import android.content.res.Configuration
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.tooling.preview.Preview
 import com.android.tools.screenshot.PreviewTest
+import com.tajchert.trefoil.core.model.ClientState
 import com.tajchert.trefoil.core.model.ConnectionStatus
 import com.tajchert.trefoil.core.model.ProviderInstance
 import com.tajchert.trefoil.core.model.UsageFailure
@@ -16,8 +17,9 @@ import com.tajchert.trefoil.ui.TrefoilTheme
 private fun UsageShot(
     tab: Int, dark: Boolean = false, usage: UsageUiState = UsageFixtures.usage(),
     providers: List<ProviderInstance> = UsageFixtures.providers, offline: Boolean = false, back: Boolean = true,
+    base: ClientState = UsageFixtures.state(providers),
 ) {
-    val state = UsageFixtures.state(providers)
+    val state = base
     TrefoilTheme(darkTheme = dark) {
         UsageScreen(if (offline) state.copy(connection = ConnectionStatus.Disconnected, canRead = false, canWrite = false) else state, usage, onBack = if (back) ({}) else null, onRefresh = {}, onSelectRange = {}, onRetry = {}, initialTab = tab)
     }
@@ -92,6 +94,44 @@ fun Usage_Cost_Offline_NoMonth() {
     val cached = UsageFixtures.usage(UsageRange.Month)
     UsageShot(1, usage = cached.copy(reports = cached.reports - UsageRange.Month), offline = true)
 }
+
+// Usage access consent: updated T3 servers read nothing until the user allows it.
+@PreviewTest
+@Preview(showBackground = true, widthDp = 400, heightDp = 800)
+@Composable
+fun Usage_Access_Card_Light() = UsageShot(0, usage = UsageFixtures.usageNeedingAccess(), base = UsageFixtures.accessState())
+
+@PreviewTest
+@Preview(showBackground = true, widthDp = 400, heightDp = 800, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+fun Usage_Access_Card_Dark() = UsageShot(0, dark = true, usage = UsageFixtures.usageNeedingAccess(), base = UsageFixtures.accessState())
+
+@PreviewTest
+@Preview(showBackground = true, widthDp = 400, heightDp = 800)
+@Composable
+fun Usage_Access_Card_Cost() = UsageShot(1, usage = UsageFixtures.usageNeedingAccess(), base = UsageFixtures.accessState())
+
+@PreviewTest
+@Preview(showBackground = true, widthDp = 400, heightDp = 800)
+@Composable
+fun Usage_Access_Card_Saving() = UsageShot(0, usage = UsageFixtures.usageNeedingAccess().copy(accessSaving = true), base = UsageFixtures.accessState())
+
+@PreviewTest
+@Preview(showBackground = true, widthDp = 400, heightDp = 800)
+@Composable
+fun Usage_Access_Card_Error() = UsageShot(
+    0, usage = UsageFixtures.usageNeedingAccess().copy(accessError = "T3 rejected the usage access change. Try again."), base = UsageFixtures.accessState(),
+)
+
+@PreviewTest
+@Preview(showBackground = true, widthDp = 400, heightDp = 800)
+@Composable
+fun Usage_Access_Blocked_NoPermission() = UsageShot(0, usage = UsageFixtures.usageNeedingAccess(), base = UsageFixtures.accessState(canManage = false))
+
+@PreviewTest
+@Preview(showBackground = true, widthDp = 1200, heightDp = 800)
+@Composable
+fun Usage_Access_Card_TabletLandscape() = UsageShot(0, back = false, usage = UsageFixtures.usageNeedingAccess(), base = UsageFixtures.accessState())
 
 /*
  * Adaptive sizes: the screen alone, at the size it gets in the shell. TabletLandscape 1200x800 and Desktop 1840x1080 sit

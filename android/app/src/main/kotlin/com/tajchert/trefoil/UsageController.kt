@@ -12,6 +12,7 @@ class UsageController(private val scope: CoroutineScope, private val client: () 
     val state: StateFlow<UsageUiState> = mutable.asStateFlow()
     private var loadJob: Job? = null
     private var limitsJob: Job? = null
+    private var accessJob: Job? = null
 
     fun open() { limits(true); load(state.value.range) }
     fun selectRange(range: UsageRange) {
@@ -21,7 +22,20 @@ class UsageController(private val scope: CoroutineScope, private val client: () 
     }
     fun refresh() { limits(false); load(state.value.range, true) }
     fun retry() = load(state.value.range)
-    fun reset() { loadJob?.cancel(); limitsJob?.cancel(); mutable.value = UsageUiState() }
+    /**
+     * Saves the usage access [answers] once, then re-reads usage and limits (the server read nothing for these agents
+     * before). A failure keeps the agents unanswered and shows the message on the card.
+     */
+    fun answerAccess(answers: List<UsageAccessAnswer>) {
+        if (state.value.accessSaving || answers.isEmpty()) return
+        mutable.update { it.copy(accessSaving = true, accessError = null) }
+        accessJob = scope.launch {
+            try { client().answerUsageAccess(answers); ensureActive(); mutable.update { it.copy(accessSaving = false) }; refresh() }
+            catch (e: CancellationException) { throw e }
+            catch (e: Exception) { mutable.update { it.copy(accessSaving = false, accessError = e.message ?: "Could not save usage access.") } }
+        }
+    }
+    fun reset() { loadJob?.cancel(); limitsJob?.cancel(); accessJob?.cancel(); mutable.value = UsageUiState() }
 
     private fun limits(automatic: Boolean) {
         limitsJob?.cancel()

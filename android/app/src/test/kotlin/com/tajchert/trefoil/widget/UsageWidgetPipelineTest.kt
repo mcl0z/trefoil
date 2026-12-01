@@ -61,6 +61,26 @@ class UsageWidgetPipelineTest {
         assertSame(merged, mergeWidgetReport(merged, report.copy(environmentId = "other"), 6_000))
     }
 
+    @Test fun pendingUsageAccessIsAFlagOnlyAndNeverStoresInstances() {
+        val base = mergeWidgetSnapshot(UsageWidgetSamples.snapshot(1_000), environment, UsageWidgetSamples.snapshot(1_000).providers, 2_000, true)
+        val empty = UsageWidgetSamples.report(UsageRange.Today, 4_000).copy(
+            totalCostUsd = 0.0, tokens = UsageTokens(), providers = emptyList(), models = emptyList(),
+            accessRequests = listOf(UsageAccessRequest("secret-instance", "claudeAgent", "claude")),
+        )
+        val pending = mergeWidgetReport(base, empty, 5_000)!!
+        assertTrue(pending.usageAccessPending)
+        assertTrue(pending.reports.getValue(UsageRange.Today).accessRequests.isEmpty())
+        assertFalse(com.tajchert.trefoil.widget.usage.usageWidgetNeedsAccess(base))
+        val blank = pending.copy(reports = pending.reports.mapValues { it.value.copy(providers = emptyList(), tokens = UsageTokens()) })
+        assertTrue(com.tajchert.trefoil.widget.usage.usageWidgetNeedsAccess(blank))
+        // Same report again changes nothing; once nothing waits any more the flag clears.
+        assertSame(pending, mergeWidgetReport(pending, empty, 6_000))
+        assertFalse(mergeWidgetReport(pending, empty.copy(accessRequests = emptyList()), 7_000)!!.usageAccessPending)
+        // Reports with data keep the widget on its numbers even while some agent still waits.
+        assertFalse(com.tajchert.trefoil.widget.usage.usageWidgetNeedsAccess(pending.copy(
+            reports = mapOf(UsageRange.Today to UsageWidgetSamples.report(UsageRange.Today, 4_000)))))
+    }
+
     @Test fun environmentSwitchDiscardsReportsAndErrors() {
         val old = UsageWidgetSamples.snapshot().copy(lastError = "failed")
         val next = mergeWidgetSnapshot(old, environment.copy(id = "new"), emptyList(), 10, false)

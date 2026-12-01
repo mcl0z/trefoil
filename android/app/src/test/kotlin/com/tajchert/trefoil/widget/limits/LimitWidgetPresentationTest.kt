@@ -70,4 +70,15 @@ class LimitWidgetPresentationTest {
         assertEquals(1, gaugeGrid(64f, 64f, 1f).visibleCount(20))
         assertEquals("No subscription limits", limitNotice(sample.providers.last()))
     }
+
+    @Test
+    fun `usage access asks instead of showing a blank limits widget`() {
+        val needs = sample.providers.first().copy(limits = sample.providers.first().limits!!.copy(windows = emptyList(), needsUsageAccess = true))
+        assertEquals("Allow usage access in Trefoil", limitNotice(needs))
+        val other = sample.providers.last().copy(limits = null)
+        assertEquals("Allow usage access in Trefoil", limitsEmptyNotice(listOf(other, needs)))
+        assertNull(limitsEmptyNotice(emptyList()))
+        val plain = needs.copy(limits = needs.limits!!.copy(needsUsageAccess = false))
+        assertNotEquals("Allow usage access in Trefoil", limitsEmptyNotice(listOf(plain)))
+    }
 }

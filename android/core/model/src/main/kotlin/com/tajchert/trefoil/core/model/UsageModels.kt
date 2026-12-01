@@ -50,6 +50,13 @@ data class UsageDayTotal(val day: String, val costUsd: Double = 0.0, val tokens:
 @Serializable
 data class UsageSourceState(val provider: String, val status: String, val message: String? = null)
 
+/**
+ * T3 `UsageAccessRequest`: an enabled provider instance whose usage files the server may not read until the user
+ * allows it. The folder list the server also sends is dropped on purpose (never shown, never persisted).
+ */
+@Serializable
+data class UsageAccessRequest(val instanceId: String, val driver: String, val provider: String)
+
 /** Historical cost/token usage of one environment for one period (`server.getUsageSummary`). */
 @Serializable
 data class UsageReport(
@@ -75,6 +82,11 @@ data class UsageReport(
     val sources: List<UsageSourceState> = emptyList(),
     /** True when any source answered from its last scan and a fresh scan is still running (provisional answer). */
     val refreshing: Boolean = false,
+    /**
+     * Instances that were unanswered when the scan began (T3 `UsageSummary.accessRequests`; absent from servers that
+     * read every provider without asking). Nothing was read for them.
+     */
+    val accessRequests: List<UsageAccessRequest> = emptyList(),
 )
 
 /** T3 `ServerProviderUsageWindow`; [kind] is "session" | "weekly" | "monthly" | "other" (unknown kept). */
@@ -99,14 +111,18 @@ data class ProviderUsageLimits(
     /** "unsupported" | "probeFailed" | null. */
     val unavailableReason: String? = null,
     val unavailableMessage: String? = null,
+    /** T3 `needsUsageAccess`: limits need the provider's sign-in and the user has not allowed usage access yet. */
+    val needsUsageAccess: Boolean = false,
 ) {
     /** T3 `limitsNotice`. */
-    val notice: String? get() = when (unavailableReason) {
+    val notice: String? get() = if (needsUsageAccess) USAGE_ACCESS_LIMITS_NOTICE else when (unavailableReason) {
         "unsupported" -> unavailableMessage ?: "This account has no subscription limits."
         "probeFailed" -> unavailableMessage ?: "Could not read limits."
         else -> if (windows.isEmpty()) "No limits reported." else null
     }
 }
+
+const val USAGE_ACCESS_LIMITS_NOTICE = "Allow usage access to show this agent's limits."
 
 enum class UsageFailure { NotConnected, NoPermission, Unsupported, Failed, TimedOut }
 

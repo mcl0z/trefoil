@@ -41,6 +41,8 @@ data class UsageWidgetSnapshot(
     val providers: List<UsageWidgetProvider> = emptyList(),
     /** Latest report per range; a range is missing until it has been read once. */
     val reports: Map<UsageRange, UsageReport> = emptyMap(),
+    /** The latest report listed agents that wait for usage access (nothing is read for them until the user allows it). */
+    val usageAccessPending: Boolean = false,
     /** True when a background refresh can reach this environment without user input. */
     val backgroundRefresh: Boolean = false,
     /** Short user-facing reason of the last failed refresh, cleared on success. Never contains credentials. */

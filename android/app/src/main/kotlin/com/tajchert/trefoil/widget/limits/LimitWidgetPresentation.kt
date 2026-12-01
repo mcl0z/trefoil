@@ -5,6 +5,7 @@ import com.tajchert.trefoil.ui.formatUsageReset
 import com.tajchert.trefoil.widget.UsageWidgetProvider
 import com.tajchert.trefoil.widget.WidgetChromeParts
 import com.tajchert.trefoil.widget.WIDGET_HEADER_DP
+import com.tajchert.trefoil.widget.WIDGET_USAGE_ACCESS_TEXT
 import com.tajchert.trefoil.widget.WIDGET_PAD_V
 import com.tajchert.trefoil.widget.widgetFooterDp
 import com.tajchert.trefoil.widget.widgetContentHeight
@@ -34,10 +35,15 @@ internal fun orderedGauges(providers: List<UsageWidgetProvider>, now: Long): Lis
         )
 
 internal fun limitNotice(provider: UsageWidgetProvider): String =
-    when (provider.limits?.unavailableReason) {
+    if (provider.limits?.needsUsageAccess == true) WIDGET_USAGE_ACCESS_TEXT
+    else when (provider.limits?.unavailableReason) {
         "unsupported" -> provider.limits.unavailableMessage ?: "No subscription limits"
         else -> provider.limits?.notice ?: "Limits not available"
     }
+
+/** What a widget without gauges says: the usage access ask when any agent waits for it, else the first agent's notice. */
+internal fun limitsEmptyNotice(providers: List<UsageWidgetProvider>): String? =
+    providers.firstOrNull { it.limits?.needsUsageAccess == true }?.let(::limitNotice) ?: providers.firstOrNull()?.let(::limitNotice)
 
 /** Height of one compact limit row (mark, label, meter, percent on one line). */
 internal fun compactLimitRowDp(fontScale: Float): Float = 20f * fontScale.coerceAtLeast(1f)

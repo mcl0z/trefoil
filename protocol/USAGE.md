@@ -27,6 +27,29 @@ reply. Concurrent refreshes share one request; automatic refreshes are skipped f
 five minutes after the last finished attempt per environment. Manual refreshes
 bypass the throttle but join an existing request.
 
+### Usage access consent (newer than this pin, optional)
+
+Newer T3 servers read provider session files and sign-in only after the user allows it per provider instance
+(`providerInstances.<id>.usageAccess`: `"allowed"` | `"denied"`; unset means never asked). Until then
+`UsageSummary.accessRequests` (`[{instanceId, driver, provider, paths}]`) lists the instances nothing was read for, and
+a provider's `usageLimits.needsUsageAccess` is true. All three are absent on older servers, which read every provider;
+Trefoil then shows no card. Trefoil keeps only `instanceId`, `driver` and `provider`; `paths` are never kept or shown.
+
+The Usage screen asks for the instances that are still unanswered in the live `settings.providerInstances`
+(from `server.getConfig`, the config snapshot and later settings updates), enabled, and listed by an access request or by
+limits that need access. The answer is `server.updateSettings
+{patch:{}, providerInstanceMutation:{operation:"upsert", instanceId, instance}}` where `instance` is the saved
+entry (or `{driver}` for a default instance) with `usageAccess` set; an upsert rewrites the whole instance, so the saved
+entry, including driver `config`, is kept in memory only and never logged. One write per instance, sent once, in order,
+stopping at the first failure; nothing is replayed and an unconfirmed write is not recorded. It requires
+`providers:manage` (session `permissions` are authoritative; a legacy session without `permissions` gets it from
+`orchestration:operate`). Without it, or while the settings have not loaded, no card is shown. After a successful answer
+the usage and limits are read again.
+
+`server.refreshProviders` carries `{limitsOnly:true}` (newer than this pin, optional). Newer servers reply
+`{providers:[]}` and deliver the limits through the config stream; older servers ignore the field and reply with the full
+list. An empty reply therefore never replaces the known providers.
+
 These are reads: timeout, rejection, interrupted response or parse failure throws
 `UsageException` without disconnecting or disabling writes. Replies from an old
 connection generation are discarded. No mutation is replayed. Source projections
@@ -45,7 +68,7 @@ providers and their limits, Today/Week/Month usage reports, timestamps and a gen
 refresh error. Switching machines replaces it; forgetting that machine deletes it.
 Disconnecting retains it for stale display. Credentials remain in the encrypted
 environment vault; widget snapshots contain no credentials, endpoints or conversation
-content. Source messages and provider error messages are omitted from persistence.
+content. Source messages and provider error messages are omitted from persistence. Access request instance IDs are not persisted: the snapshot keeps only a flag that some agent waits for usage access, which the widgets show as "Allow usage access in Trefoil" while no usage data exists.
 
 While widgets are placed, the connected app reads provisional reports and automatically
 refreshes limits at most once per ten minutes per environment. A unique WorkManager

@@ -257,6 +257,7 @@ class MainActivity : ComponentActivity() {
                 onUsageRange = model.usageController::selectRange,
                 onRefreshUsage = model.usageController::refresh,
                 onRetryUsage = model.usageController::retry,
+                onAnswerUsageAccess = model.usageController::answerAccess,
                 state = state.copy(error = notice ?: state.error, busy = working || state.busy),
                 savedEnvironments = environments,
                 onPair = model::pair,

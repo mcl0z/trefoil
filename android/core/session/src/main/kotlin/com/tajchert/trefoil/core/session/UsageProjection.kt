@@ -22,8 +22,16 @@ internal fun providerUsageLimits(value: JsonObject): ProviderUsageLimits? {
             window.text("resetsAt"), (window["windowDurationMins"] as? JsonPrimitive)?.intOrNull,
         )
     }
-    return ProviderUsageLimits(checkedAt, windows, value.obj("unavailable").text("reason"), value.obj("unavailable").text("message"))
+    return ProviderUsageLimits(checkedAt, windows, value.obj("unavailable").text("reason"), value.obj("unavailable").text("message"),
+        needsUsageAccess = (value["needsUsageAccess"] as? JsonPrimitive)?.booleanOrNull == true)
 }
+
+/** `UsageSummary.accessRequests`: malformed elements are skipped; the folder list is deliberately not read. */
+internal fun usageAccessRequests(value: JsonObject): List<UsageAccessRequest> = value.objects("accessRequests").mapNotNull { request ->
+    val instanceId = request.text("instanceId") ?: return@mapNotNull null
+    val driver = request.text("driver") ?: return@mapNotNull null
+    UsageAccessRequest(instanceId, driver, request.text("provider") ?: driver)
+}.distinctBy { it.instanceId }
 
 internal fun usageSummary(value: JsonObject, environmentId: String, range: UsageRange): UsageReport {
     val since = LocalDate.parse(requireNotNull(value.text("sinceDay")))
@@ -69,5 +77,6 @@ internal fun usageSummary(value: JsonObject, environmentId: String, range: Usage
             val items = byDay[day.toString()].orEmpty().map { it.second }
             UsageDayTotal(day.toString(), items.sumOf { it.costUsd }, items.sumOf { it.tokens.total })
         }.toList(), total.unpricedRecords, requireNotNull(value.obj("pricing").text("status")), sources.map { it.first }, sources.any { it.second },
+        usageAccessRequests(value),
     )
 }

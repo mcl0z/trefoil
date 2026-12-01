@@ -65,8 +65,35 @@ data class UsageUiState(
     val limitsRefreshing: Boolean = false,
     /** Last limits refresh failed; the last good limits stay visible. */
     val limitsError: String? = null,
+    /** The usage access answer is being saved. */
+    val accessSaving: Boolean = false,
+    /** Saving the usage access answer failed; the agents stay unanswered. */
+    val accessError: String? = null,
 ) {
     val report: UsageReport? get() = reports[range]
+}
+
+/** One agent the Usage screen asks usage access for. */
+data class UsageAccessPrompt(val request: UsageAccessRequest, val label: String, val reads: String)
+
+/**
+ * The agents to ask on the Usage screen: the unanswered requests of every loaded report (and limits that need access),
+ * answerable only with `providers:manage`. Empty while the settings or the session are not known.
+ */
+internal fun usageAccessPrompts(state: ClientState, usage: UsageUiState): List<UsageAccessPrompt> {
+    val requests = usage.reports.values.flatMap { it.accessRequests }
+    return unansweredUsageAccessRequests(state.canManageProviders, requests, state.usageAccessAnswers, state.providers).map { request ->
+        val instance = state.providers.firstOrNull { it.instanceId == request.instanceId }
+        UsageAccessPrompt(request, instance?.let(::providerDisplayName) ?: usageProviderLabel(request.driver), usageAccessReadsLabel(request.driver))
+    }
+}
+
+/** Shown when agents wait for usage access that this connection may not grant (no `providers:manage`). */
+internal fun usageAccessBlockedNote(state: ClientState, usage: UsageUiState): String? {
+    if (state.canManageProviders) return null
+    val requests = usage.reports.values.flatMap { it.accessRequests }
+    if (unansweredUsageAccessRequests(true, requests, state.usageAccessAnswers ?: emptyMap(), state.providers).isEmpty()) return null
+    return "Usage access is off for some agents. This connection can't change it; allow it in T3 Code's Settings → Providers."
 }
 
 internal fun usageProviderLabel(driver: String): String = driver.replaceFirstChar { it.titlecase(Locale.ROOT) }

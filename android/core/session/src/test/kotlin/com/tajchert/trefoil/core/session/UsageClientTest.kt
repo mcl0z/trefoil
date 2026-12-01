@@ -89,11 +89,103 @@ class UsageClientTest {
         }
     }
 
+    @Test fun limitsRefreshAsksForLimitsOnlyAndKeepsProvidersOnAnEmptyReply() = runBlocking {
+        Fixture().use { f ->
+            f.connect()
+            val first = async { f.client.refreshUsageLimits(false) }
+            val pending = withTimeout(5_000) { f.refreshes.receive() }
+            assertEquals(true, f.refreshPayloads.receive()["limitsOnly"]?.jsonPrimitive?.boolean)
+            f.success(pending.first, pending.second, """{"providers":[{"instanceId":"claude","driver":"claude","usageLimits":{"checkedAt":"one","windows":[]}}]}""")
+            assertTrue(first.await())
+            // A newer server answers `providers: []` and updates through the config stream: nothing is blanked.
+            val second = async { f.client.refreshUsageLimits(false) }
+            val next = withTimeout(5_000) { f.refreshes.receive() }
+            f.success(next.first, next.second, """{"providers":[]}""")
+            assertTrue(second.await())
+            assertEquals("claude", f.client.state.value.providers.single().instanceId)
+            assertEquals("one", f.client.state.value.providers.single().usageLimits?.checkedAt)
+        }
+    }
+
+    @Test fun usageAccessAnswerUpsertsTheSavedInstanceOnceAndRecordsIt() = runBlocking {
+        val settings = """{"providerInstances":{"work":{"driver":"opencode","displayName":"Work","config":{"binaryPath":"/opt/oc"}},"old":{"driver":"codex","usageAccess":"denied"}}}"""
+        Fixture(permissions = """["orchestration:operate","providers:manage"]""", settings = settings).use { f ->
+            f.connect()
+            assertTrue(f.client.state.value.canManageProviders)
+            assertEquals(mapOf("old" to "denied"), f.client.state.value.usageAccessAnswers)
+            f.client.answerUsageAccess(listOf(
+                UsageAccessAnswer("work", "opencode", allowed = true),
+                UsageAccessAnswer("claudeAgent", "claudeAgent", allowed = false),
+                UsageAccessAnswer("work", "opencode", allowed = false), // duplicate instance: only the first is sent
+            ))
+            val work = withTimeout(5_000) { f.settingsWrites.receive() }
+            val mutation = work["providerInstanceMutation"]!!.jsonObject
+            assertEquals("upsert", mutation["operation"]!!.jsonPrimitive.content)
+            assertEquals("work", mutation["instanceId"]!!.jsonPrimitive.content)
+            val instance = mutation["instance"]!!.jsonObject
+            assertEquals("allowed", instance["usageAccess"]!!.jsonPrimitive.content)
+            assertEquals("Saved config must survive the upsert", "/opt/oc", instance["config"]!!.jsonObject["binaryPath"]!!.jsonPrimitive.content)
+            val claude = withTimeout(5_000) { f.settingsWrites.receive() }["providerInstanceMutation"]!!.jsonObject
+            assertEquals("""{"driver":"claudeAgent","usageAccess":"denied"}""", claude["instance"].toString())
+            assertTrue("Exactly one write per instance", f.settingsWrites.tryReceive().isFailure)
+            assertEquals(mapOf("old" to "denied", "work" to "allowed", "claudeAgent" to "denied"), f.client.state.value.usageAccessAnswers)
+        }
+    }
+
+    @Test fun usageAccessAnswerNeedsProvidersManageAndLoadedSettings() = runBlocking {
+        val settings = """{"providerInstances":{}}"""
+        Fixture(permissions = """["orchestration:operate"]""", settings = settings).use { f ->
+            f.connect()
+            assertFalse(f.client.state.value.canManageProviders)
+            assertEquals(UsageFailure.NoPermission, failure { f.client.answerUsageAccess(listOf(UsageAccessAnswer("a", "codex", true))) })
+            assertTrue(f.settingsWrites.tryReceive().isFailure)
+        }
+        // A legacy session (no `permissions` key) is granted providers:manage through orchestration:operate.
+        Fixture(settings = settings).use { f ->
+            f.connect()
+            assertTrue(f.client.state.value.canManageProviders)
+        }
+        // Without settings in the config the answer cannot rewrite an instance safely, so nothing is sent.
+        Fixture(permissions = """["orchestration:operate","providers:manage"]""").use { f ->
+            f.connect()
+            assertNull(f.client.state.value.usageAccessAnswers)
+            assertEquals(UsageFailure.Failed, failure { f.client.answerUsageAccess(listOf(UsageAccessAnswer("a", "codex", true))) })
+            assertTrue(f.settingsWrites.tryReceive().isFailure)
+        }
+        Fixture().use { f ->
+            assertEquals(UsageFailure.NotConnected, failure { f.client.answerUsageAccess(listOf(UsageAccessAnswer("a", "codex", true))) })
+        }
+    }
+
+    @Test fun usageAccessFailuresAreNotReplayedAndStopTheBatch() = runBlocking {
+        val settings = """{"providerInstances":{}}"""
+        Fixture(permissions = """["orchestration:operate","providers:manage"]""", settings = settings).use { f ->
+            f.connect()
+            f.settingsMode = "reject"
+            assertEquals(UsageFailure.Failed, failure { f.client.answerUsageAccess(listOf(UsageAccessAnswer("a", "codex", true), UsageAccessAnswer("b", "codex", true))) })
+            withTimeout(5_000) { f.settingsWrites.receive() }
+            assertTrue("The second answer is not sent after a failure", f.settingsWrites.tryReceive().isFailure)
+            assertEquals(emptyMap<String, String>(), f.client.state.value.usageAccessAnswers)
+            f.settingsMode = "timeout"
+            assertEquals(UsageFailure.Failed, failure { f.client.answerUsageAccess(listOf(UsageAccessAnswer("a", "codex", true))) })
+            withTimeout(5_000) { f.settingsWrites.receive() }
+            assertTrue("A timed out write is never resent", f.settingsWrites.tryReceive().isFailure)
+            assertEquals("A write that was not confirmed is not recorded", emptyMap<String, String>(), f.client.state.value.usageAccessAnswers)
+            assertEquals(ConnectionStatus.Connected, f.client.state.value.connection)
+        }
+    }
+
     private suspend fun failure(block: suspend () -> Any): UsageFailure {
         try { block(); error("Expected UsageException") } catch (error: UsageException) { return error.reason }
     }
 
-    private class Fixture(diagnostics: Boolean = true) : AutoCloseable {
+    private class Fixture(
+        diagnostics: Boolean = true,
+        /** Raw `permissions` array JSON for the session; null leaves the key out (legacy session). */
+        permissions: String? = null,
+        /** Raw server `settings` JSON for the config snapshot; null leaves the key out. */
+        settings: String? = null,
+    ) : AutoCloseable {
         val server = MockWebServer()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         @Volatile var now = 1_000L
@@ -101,12 +193,16 @@ class UsageClientTest {
         val reads = AtomicInteger()
         val payloads = Channel<JsonObject>(Channel.UNLIMITED)
         val refreshes = Channel<Pair<WebSocket, String>>(Channel.UNLIMITED)
+        val refreshPayloads = Channel<JsonObject>(Channel.UNLIMITED)
+        val settingsWrites = Channel<JsonObject>(Channel.UNLIMITED)
+        @Volatile var settingsMode = "success"
+        private val configBody = """{"providers":[]${if (settings != null) ",\"settings\":$settings" else ""}}"""
         @Volatile var mode = "success"
         init {
             server.dispatcher = object : okhttp3.mockwebserver.Dispatcher() {
                 override fun dispatch(request: RecordedRequest): MockResponse = when {
                     request.path == "/.well-known/t3/environment" -> json("""{"environmentId":"fixture","orchestrationProtocolVersion":2}""")
-                    request.path == "/api/auth/session" -> json("""{"authenticated":true,"scopes":["orchestration:operate"${if (diagnostics) ",\"diagnostics:read\"" else ""}]}""")
+                    request.path == "/api/auth/session" -> json("""{"authenticated":true,"scopes":["orchestration:operate"${if (diagnostics) ",\"diagnostics:read\"" else ""}]${if (permissions != null) ",\"permissions\":$permissions" else ""}}""")
                     request.path.orEmpty().startsWith("/api/auth/websocket-ticket") -> json("""{"ticket":"fixture"}""")
                     request.path.orEmpty().startsWith("/ws?") -> MockResponse().withWebSocketUpgrade(object : WebSocketListener() {
                         override fun onClosing(webSocket: WebSocket, code: Int, reason: String) { webSocket.close(code, null) }
@@ -115,10 +211,18 @@ class UsageClientTest {
                             if (frame.string("_tag") != "Request") return
                             val id = frame.string("id")
                             when (frame.string("tag")) {
-                                "server.getConfig" -> success(webSocket, id, """{"providers":[]}""")
-                                "subscribeServerConfig" -> webSocket.send("""{"_tag":"Chunk","requestId":"$id","values":[{"version":1,"type":"snapshot","config":{"providers":[]}}]}""")
+                                "server.getConfig" -> success(webSocket, id, configBody)
+                                "subscribeServerConfig" -> webSocket.send("""{"_tag":"Chunk","requestId":"$id","values":[{"version":1,"type":"snapshot","config":$configBody}]}""")
                                 "orchestration.subscribeShell" -> webSocket.send("""{"_tag":"Chunk","requestId":"$id","values":[{"kind":"snapshot","snapshot":{"projects":[],"threads":[]}},{"kind":"synchronized"}]}""")
-                                "server.refreshProviders" -> refreshes.trySend(webSocket to id)
+                                "server.refreshProviders" -> { refreshPayloads.trySend(frame.obj("payload")); refreshes.trySend(webSocket to id) }
+                                "server.updateSettings" -> {
+                                    settingsWrites.trySend(frame.obj("payload"))
+                                    when (settingsMode) {
+                                        "reject" -> webSocket.send("""{"_tag":"Exit","requestId":"$id","exit":{"_tag":"Failure","cause":[{"_tag":"Fail","error":{}}]}}""")
+                                        "timeout" -> Unit
+                                        else -> success(webSocket, id, "{}")
+                                    }
+                                }
                                 "server.getUsageSummary" -> {
                                     reads.incrementAndGet()
                                     val payload = frame.obj("payload"); payloads.trySend(payload)

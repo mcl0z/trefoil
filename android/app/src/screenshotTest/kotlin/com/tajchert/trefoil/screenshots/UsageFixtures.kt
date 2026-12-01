@@ -6,6 +6,7 @@ import com.tajchert.trefoil.core.model.ProviderInstance
 import com.tajchert.trefoil.core.model.ProviderUsageLimits
 import com.tajchert.trefoil.core.model.ScreenCatalog
 import com.tajchert.trefoil.core.model.ScreenTarget
+import com.tajchert.trefoil.core.model.UsageAccessRequest
 import com.tajchert.trefoil.core.model.UsageLimitWindow
 import com.tajchert.trefoil.core.model.UsageRange
 import com.tajchert.trefoil.ui.UsageUiState
@@ -62,6 +63,18 @@ object UsageFixtures {
     fun usage(range: UsageRange = UsageRange.Week) = UsageUiState(
         range = range, reports = UsageRange.entries.associateWith { UsageWidgetSamples.report(it, reportNow) },
     )
+
+    /** Reports whose agents have not been asked for usage access yet (claude and codex, the first two providers). */
+    fun usageNeedingAccess(): UsageUiState {
+        val requests = listOf(
+            UsageAccessRequest("claude", "claudeAgent", "claude"), UsageAccessRequest("codex", "codex", "codex"),
+        )
+        val base = usage()
+        return base.copy(reports = base.reports.mapValues { it.value.copy(accessRequests = requests) })
+    }
+
+    /** A session that may answer ([canManage]) with settings loaded and no answers saved. */
+    fun accessState(canManage: Boolean = true) = state().copy(canManageProviders = canManage, usageAccessAnswers = emptyMap())
 
     val screenCatalog = ScreenCatalog(
         browsers = listOf(

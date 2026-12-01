@@ -222,3 +222,7 @@ Not included: issue comments and state changes, saved views, and tracker connect
 ## Thread handoff
 
 Shipped (unreleased): a thread moving to another linked machine shows a banner. While a move is pending the composer stays open with "Keep it here". While it is departing or departed, the composer closes, and a departed copy offers "Open on <machine>" when that machine is saved in Trefoil. The agent's `handoff_request` renders as a card: Move picks a linked machine (and a project there when it asks), and Not now declines. The thread menu offers "Continue on another machine…". The move message in the continuation renders as a divider. Departed copies whose continuation is listed are hidden from the thread list. Everything is gated on the server's linked-environment capabilities. Wire contract: [thread handoff](../protocol/SPEC.md#thread-handoff).
+
+## Usage access (unreleased)
+
+Updated T3 servers read agent usage and limits only after the user allows it. The Usage screen then shows a "Show agent usage?" card listing the agents that were never asked, with a switch per agent and Allow / Don't allow. The answer is saved once with `server.updateSettings` (never replayed) and needs `providers:manage`; without it the card is replaced by a note pointing to T3 Code's Settings. The usage and limits widgets show "Allow usage access in Trefoil" instead of a blank. Limits refreshes ask the server for `limitsOnly`. Older servers show no card and behave as before. Details in [protocol/USAGE.md](../protocol/USAGE.md).

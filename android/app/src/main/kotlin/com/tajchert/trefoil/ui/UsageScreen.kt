@@ -69,6 +69,8 @@ internal fun UsageScreen(
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
     initialTab: Int = 0,
+    /** Saves the usage access answers (switches on = allowed). Only offered when this connection may manage providers. */
+    onAnswerAccess: (List<UsageAccessAnswer>) -> Unit = {},
 ) {
     var tab by rememberSaveable(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 2)) }
     val c = Tf.colors
@@ -77,6 +79,12 @@ internal fun UsageScreen(
     // Offline the range chips only switch which cached report is shown; the ViewModel range (and its fetch) is untouched.
     var offlineRange by rememberSaveable(offline) { mutableStateOf<UsageRange?>(null) }
     val range = if (offline) offlineRange ?: usage.range else usage.range
+    val prompts = if (offline) emptyList() else usageAccessPrompts(state, usage)
+    val accessNote = if (offline) null else usageAccessBlockedNote(state, usage)
+    val accessHeader: (@Composable () -> Unit)? = if (prompts.isEmpty() && accessNote == null) null else ({
+        if (prompts.isNotEmpty()) UsageAccessCard(prompts, usage.accessSaving, usage.accessError, onAnswerAccess)
+        else accessNote?.let { UsageNote(it) }
+    })
     BackHandler(enabled = onBack != null) { onBack?.invoke() }
     // Laid out from this container's width, not the window: beside the rail it is narrower than the screen.
     BoxWithConstraints(modifier.fillMaxSize().background(c.bg)) {
@@ -112,15 +120,15 @@ internal fun UsageScreen(
                     .padding(horizontal = if (wide) 24.dp else 16.dp, vertical = 10.dp), style = TrefoilType.meta, color = c.muted)
             }
             when (mode) {
-                UsageLayoutMode.TwoColumn -> UsageTwoColumn(state, usage, range, offline, cost = tab != 2, onCost = { tab = if (it) 1 else 2 }, setRange, onRetry, Modifier.weight(1f))
+                UsageLayoutMode.TwoColumn -> UsageTwoColumn(state, usage, range, offline, cost = tab != 2, onCost = { tab = if (it) 1 else 2 }, setRange, onRetry, Modifier.weight(1f), accessHeader)
                 UsageLayoutMode.TabsWide ->
                     if (tab == 0) UsageLimits(state.providers, if (offline) null else usage.limitsError, offline, columns = usageLimitColumns(containerWidth, sidePaddingDp = UsageLayoutSpec.TabsWideSidePadding),
-                        contentPadding = PaddingValues(UsageLayoutSpec.TabsWideSidePadding.dp))
+                        contentPadding = PaddingValues(UsageLayoutSpec.TabsWideSidePadding.dp), header = accessHeader)
                     else UsageHistory(usage, range, offline, tab == 1, setRange, onRetry, Modifier.fillMaxHeight().maxContentWidth(UsageLayoutSpec.HistoryColumnMax.dp),
-                        wideCards = true, sidePadding = usageHistorySidePadding(containerWidth).dp)
+                        wideCards = true, sidePadding = usageHistorySidePadding(containerWidth).dp, header = accessHeader)
                 UsageLayoutMode.Tabs ->
-                    if (tab == 0) UsageLimits(state.providers, if (offline) null else usage.limitsError, offline)
-                    else UsageHistory(usage, range, offline, tab == 1, setRange, onRetry)
+                    if (tab == 0) UsageLimits(state.providers, if (offline) null else usage.limitsError, offline, header = accessHeader)
+                    else UsageHistory(usage, range, offline, tab == 1, setRange, onRetry, header = accessHeader)
             }
         }
     }
@@ -130,14 +138,14 @@ internal fun UsageScreen(
 @Composable
 private fun UsageTwoColumn(
     state: ClientState, usage: UsageUiState, range: UsageRange, offline: Boolean, cost: Boolean, onCost: (Boolean) -> Unit,
-    onSelectRange: (UsageRange) -> Unit, onRetry: () -> Unit, modifier: Modifier = Modifier,
+    onSelectRange: (UsageRange) -> Unit, onRetry: () -> Unit, modifier: Modifier = Modifier, accessHeader: (@Composable () -> Unit)? = null,
 ) {
     val c = Tf.colors
     Row(modifier.maxContentWidth(UsageLayoutSpec.TwoColumnMaxWidth.dp).padding(horizontal = UsageLayoutSpec.ColumnGap.dp), horizontalArrangement = Arrangement.spacedBy(UsageLayoutSpec.ColumnGap.dp)) {
         // The column heading and the toolbar share one height and the same top and bottom space, so the first card of each column starts on one line.
         val toolbar = UsageLayoutSpec.ToolbarHeight.dp
         UsageLimits(state.providers, if (offline) null else usage.limitsError, offline, Modifier.width(UsageLayoutSpec.LimitsColumnWidth.dp).fillMaxHeight(),
-            contentPadding = PaddingValues(top = 20.dp, bottom = 20.dp), title = "Provider limits", titleHeight = toolbar)
+            contentPadding = PaddingValues(top = 20.dp, bottom = 20.dp), title = "Provider limits", titleHeight = toolbar, header = accessHeader)
         BoxWithConstraints(Modifier.weight(1f).fillMaxHeight()) {
             val split = usageSplitsBreakdown(maxWidth.value)
             Column(Modifier.fillMaxSize()) {
@@ -177,6 +185,8 @@ private sealed interface LimitEntry {
 private fun UsageLimits(
     providers: List<ProviderInstance>, error: String?, offline: Boolean, modifier: Modifier = Modifier.fillMaxSize(),
     columns: Int = 1, contentPadding: PaddingValues = PaddingValues(16.dp), title: String? = null, titleHeight: Dp? = null,
+    /** The usage access card (or its explanation), shown on top. */
+    header: (@Composable () -> Unit)? = null,
 ) {
     val titleModifier = Modifier.padding(start = 2.dp).let { if (titleHeight != null) it.height(titleHeight) else it }
     val visible = providers.filter { it.enabled && it.usageLimits != null }
@@ -199,12 +209,14 @@ private fun UsageLimits(
     }
     if (columns <= 1) LazyColumn(modifier, contentPadding = contentPadding, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         title?.let { item { SectionLabel(it, titleModifier) } }
+        header?.let { item(key = "usage-access") { it() } }
         items(entries, key = key) { content(it) }
     } else LazyVerticalStaggeredGrid(
         StaggeredGridCells.Fixed(columns), modifier, contentPadding = contentPadding,
         verticalItemSpacing = 12.dp, horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         title?.let { item(span = StaggeredGridItemSpan.FullLine) { SectionLabel(it, titleModifier) } }
+        header?.let { item(key = "usage-access", span = StaggeredGridItemSpan.FullLine) { it() } }
         staggeredItems(entries, key = key, span = { if (it is LimitEntry.Note) StaggeredGridItemSpan.FullLine else StaggeredGridItemSpan.SingleLane }) { content(it) }
     }
 }
@@ -263,12 +275,13 @@ private fun UsageBar(share: Float, color: Color, modifier: Modifier = Modifier, 
 @Composable
 private fun UsageHistory(
     usage: UsageUiState, range: UsageRange, offline: Boolean, cost: Boolean, onSelectRange: (UsageRange) -> Unit, onRetry: () -> Unit,
-    modifier: Modifier = Modifier.fillMaxSize(), wideCards: Boolean = false, sidePadding: Dp = 16.dp,
+    modifier: Modifier = Modifier.fillMaxSize(), wideCards: Boolean = false, sidePadding: Dp = 16.dp, header: (@Composable () -> Unit)? = null,
 ) {
     // Tabbed layout from 600dp: the cards of the two-column layout, with Providers and Models side by side.
     val cards = if (wideCards) HistoryCards(split = true, dense = true, chartHeight = UsageLayoutSpec.ChartHeightTabsWide.dp) else null
     LazyColumn(modifier, contentPadding = if (wideCards) PaddingValues(horizontal = sidePadding, vertical = 16.dp) else PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(if (wideCards) 12.dp else 14.dp)) {
+        header?.let { item(key = "usage-access") { it() } }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 UsageRange.entries.forEach { option ->

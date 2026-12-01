@@ -34,6 +34,7 @@ internal fun UsageWidgetContent(kind: String, snapshot: UsageWidgetSnapshot?, pr
     val tab = if (metric == UsageMetric.Cost) UsageWidgetTab.Cost else UsageWidgetTab.Tokens
     TrefoilWidgetTheme {
         if (snapshot == null) WidgetMessage(WIDGET_SIGNED_OUT_TEXT, tab)
+        else if (usageWidgetNeedsAccess(snapshot)) WidgetMessage(WIDGET_USAGE_ACCESS_TEXT, tab)
         else
             when (kind) {
                 "summary" -> SummaryContent(snapshot, fit, tab)

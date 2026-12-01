@@ -70,7 +70,7 @@ internal fun LimitBarsContent(
         ) {
             if (gauges.isEmpty())
                 WidgetStateLine(
-                    snapshot.providers.firstOrNull()?.let(::limitNotice) ?: "No provider limits reported"
+                    limitsEmptyNotice(snapshot.providers) ?: "No provider limits reported"
                 )
             gauges.forEach { CompactLimitRow(it, now, size.width.value, scale) }
         }

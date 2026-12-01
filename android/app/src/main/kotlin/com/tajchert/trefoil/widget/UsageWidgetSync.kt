@@ -26,9 +26,11 @@ internal fun mergeWidgetSnapshot(old: UsageWidgetSnapshot?, environment: SavedEn
 
 internal fun mergeWidgetReport(old: UsageWidgetSnapshot?, report: UsageReport, now: Long): UsageWidgetSnapshot? {
     if (old == null || old.environmentId != report.environmentId) return old
-    val safe = report.copy(sources = report.sources.map { it.copy(message = null) })
-    if (old.reports[report.range] == safe) return old
-    return old.copy(reports = old.reports + (report.range to safe), updatedAtMillis = now,
+    // Instance ids of access requests are not persisted; only whether any agent still waits.
+    val safe = report.copy(sources = report.sources.map { it.copy(message = null) }, accessRequests = emptyList())
+    val pending = report.accessRequests.isNotEmpty()
+    if (old.reports[report.range] == safe && old.usageAccessPending == pending) return old
+    return old.copy(reports = old.reports + (report.range to safe), updatedAtMillis = now, usageAccessPending = pending,
         lastError = null, lastErrorAtMillis = null)
 }
 

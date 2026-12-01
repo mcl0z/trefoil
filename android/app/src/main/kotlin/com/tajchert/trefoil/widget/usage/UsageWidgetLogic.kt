@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import com.tajchert.trefoil.core.model.*
 import com.tajchert.trefoil.ui.formatUsageTokens
 import com.tajchert.trefoil.ui.formatUsageUsd
+import com.tajchert.trefoil.widget.UsageWidgetSnapshot
 import com.tajchert.trefoil.widget.widgetContentWidth
 import kotlin.math.floor
 
@@ -14,6 +15,13 @@ internal fun usageNumberFont(text: String, width: Float, fontScale: Float, maxSp
     floor(width / (text.length.coerceAtLeast(1) * 0.65f * fontScale.coerceAtLeast(1f)))
         .toInt()
         .coerceIn(12, maxSp)
+
+/**
+ * The usage widgets have nothing to show because the server reads no usage until the user allows it: agents wait for
+ * access and no report in the snapshot has any record. A widget with some data keeps showing it.
+ */
+internal fun usageWidgetNeedsAccess(snapshot: UsageWidgetSnapshot): Boolean =
+    snapshot.usageAccessPending && snapshot.reports.values.none { it.providers.any { row -> row.records > 0 } || it.tokens.total > 0 }
 
 internal enum class UsageMetric {
     Cost,

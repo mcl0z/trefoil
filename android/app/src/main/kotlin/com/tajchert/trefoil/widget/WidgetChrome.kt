@@ -53,6 +53,8 @@ const val ACTION_OPEN_USAGE = "com.tajchert.trefoil.action.OPEN_USAGE"
 
 /** One line shown by every widget when no machine snapshot exists yet. */
 const val WIDGET_SIGNED_OUT_TEXT = "Open Trefoil to connect a machine"
+/** The server reads no usage or limits for an agent until the user allows it in the app. */
+const val WIDGET_USAGE_ACCESS_TEXT = "Allow usage access in Trefoil"
 
 /**
  * Fixed Trefoil palette (light, dark) from ui/TrefoilTheme.kt, identical on every Android version.

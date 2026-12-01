@@ -115,7 +115,7 @@ internal fun LimitRingsContent(
     ) {
         if (gauges.isEmpty()) {
             WidgetStateLine(
-                snapshot.providers.firstOrNull()?.let(::limitNotice)
+                limitsEmptyNotice(snapshot.providers)
                     ?: "No provider limits reported"
             )
         } else {

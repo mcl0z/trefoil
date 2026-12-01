@@ -135,6 +135,8 @@ class T3Client(
     private var previewAuthorized = false
     /** The session holds `settings:write`; [ClientState.canWriteSettings] also needs a live shell. */
     private var settingsAuthorized = false
+    /** `settings.providerInstances` the live connection's server last reported (null until loaded). Memory only, never logged. */
+    private var settingsProviderInstances: Map<String, JsonObject>? = null
     /** Model preferences the live connection's server last reported, before [pendingFavorites] apply. */
     private var serverPreferences = ModelPreferences()
     /** Favourite changes sent on this connection and not answered yet, oldest first: shown optimistically, never resent. */
@@ -566,6 +568,9 @@ class T3Client(
             val mayOperate = permissions?.any { it.jsonPrimitive.content == "orchestration:operate" } == true
             val mayReadUsage = permissions?.any { (it as? JsonPrimitive)?.contentOrNull == "diagnostics:read" } == true
             val mayWriteSettings = permissions?.any { (it as? JsonPrimitive)?.contentOrNull == "settings:write" } == true
+            val mayManageProviders = grantsProvidersManage(
+                (session["permissions"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull },
+                (session["scopes"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty())
             val mayWriteSourceControl = permissions?.any { (it as? JsonPrimitive)?.contentOrNull == "source-control:write" } == true
             val ticket = try { ticketRequest("/api/auth/websocket-ticket/rpc") } catch (error: HttpFailure) {
                 if (error.status != 404) throw error
@@ -644,6 +649,8 @@ class T3Client(
                 authorized = mayOperate; previewAuthorized = mayPreview; settingsAuthorized = mayWriteSettings; serverPreferences = preferences; serverBrowser = browserCapable
                 directEndpoints = endpoints; tunnelConfig = tunnel; liveShellOrigin = origin; shellResume.originKnown(origin)
                 configProviders = config.objects("providers")
+                settingsProviderInstances = providerInstanceSettings(config["settings"] as? JsonObject)
+                update { it.copy(canManageProviders = mayManageProviders, usageAccessAnswers = settingsProviderInstances?.let(::usageAccessAnswers)) }
                 // An early shell synchronized before its origin was known has a checkpoint without its cursor.
                 if (shellSynced) checkpointShell(marker = false)
                 update { it.copy(connection = ConnectionStatus.Connected, threadActionsConfigured = true, activeRoute = route, canReadUsage = mayReadUsage, models = models, providers = providers, defaultRuntimeMode = defaultMode, defaultModelSelection = defaultModel, projectDefaults = projectDefaults, modelPreferences = preferences, threadStopSupported = threadStop, sideChatsSupported = sideChats, issuesSupported = issues, issueLinkedThreadsSupported = issueLinkedThreads, pullRequestsSupported = pullRequestsCapable, pullRequestChecksSupported = pullRequestChecksCapable, threadHandoffSupported = handoffSupported, canWriteSourceControl = mayWriteSourceControl, previewTunnelSetting = tunnel.capability, previewTunnelDisabled = tunnel.disabled,
@@ -790,6 +797,16 @@ class T3Client(
     private fun applyModelPreferences(settings: JsonObject?) {
         serverPreferences = modelPreferences(settings, serverPreferences)
         publishModelPreferences()
+        applyUsageAccessSettings(settings)
+    }
+    /** Adopts the usage access answers of server [settings] (absent settings keep the last ones). Caller holds [lifecycleLock]. */
+    private fun applyUsageAccessSettings(settings: JsonObject?) {
+        settingsProviderInstances = providerInstanceSettings(settings) ?: settingsProviderInstances
+        publishUsageAccess()
+    }
+    private fun publishUsageAccess() {
+        val answers = settingsProviderInstances?.let(::usageAccessAnswers)
+        if (state.value.usageAccessAnswers != answers) update { it.copy(usageAccessAnswers = answers) }
     }
     /** Publishes [serverPreferences] with the [pendingFavorites] on top. Caller holds [lifecycleLock]. */
     private fun publishModelPreferences() {
@@ -1058,13 +1075,15 @@ class T3Client(
             scope.launch {
                 val outcome = runCatching {
                     usageRead {
-                        val reply = rpc("server.refreshProviders", buildJsonObject {}, epoch).jsonObject
+                        // `limitsOnly` re-reads limits only; the server answers with no providers and the config stream
+                        // carries the result. A server that predates it ignores the field and answers with the full list.
+                        val reply = rpc("server.refreshProviders", buildJsonObject { put("limitsOnly", true) }, epoch).jsonObject
                         val providers = reply["providers"] as? JsonArray ?: error("Missing providers")
                         require(providers.all { it is JsonObject && it.string("instanceId").isNotBlank() && it.string("driver").isNotBlank() })
                         val instances = providerInstances(reply)
                         synchronized(lifecycleLock) {
                             check(epoch == generation && environment.id == state.value.environment?.id)
-                            update { it.copy(providers = instances) }
+                            if (instances.isNotEmpty()) update { it.copy(providers = instances) }
                         }
                         true
                     }
@@ -2215,6 +2234,41 @@ class T3Client(
                 is ServerRejected -> "T3 rejected the favourite change. Try again."
                 else -> "The favourite change was not confirmed. Favourites show the server's list once it reports it."
             }, error)
+        }
+    }
+    /**
+     * Saves usage access answers one instance at a time with `server.updateSettings` (`providerInstanceMutation` upsert of
+     * the instance as last saved, plus `usageAccess`). Each request is sent once; a lost reply is never replayed, the
+     * config stream or the next connection reports the saved value. Stops at the first failure: answers confirmed before it
+     * stay applied and the rest stay unanswered.
+     */
+    override suspend fun answerUsageAccess(answers: List<UsageAccessAnswer>): Unit = mutating {
+        if (answers.isEmpty()) return@mutating
+        val epoch = synchronized(lifecycleLock) {
+            if (socket == null || state.value.connection != ConnectionStatus.Connected) throw UsageException(UsageFailure.NotConnected, "Connect to save usage access.")
+            if (!state.value.canManageProviders) throw UsageException(UsageFailure.NoPermission, "This connection cannot change provider settings.")
+            if (settingsProviderInstances == null) throw UsageException(UsageFailure.Failed, "The server settings have not loaded yet. Try again.")
+            generation
+        }
+        for (answer in answers.distinctBy { it.instanceId }) {
+            val instance = synchronized(lifecycleLock) { withUsageAccess(settingsProviderInstances?.get(answer.instanceId), answer) }
+            try {
+                rpc("server.updateSettings", usageAccessPayload(answer.instanceId, instance), epoch,
+                    guard = { state.value.canManageProviders && shellReady && state.value.connection == ConnectionStatus.Connected })
+                synchronized(lifecycleLock) {
+                    if (epoch == generation) {
+                        settingsProviderInstances = settingsProviderInstances.orEmpty() + (answer.instanceId to instance)
+                        publishUsageAccess()
+                    }
+                }
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                throw UsageException(if (error is CommandNotSent) UsageFailure.NotConnected else UsageFailure.Failed, when (error) {
+                    is CommandNotSent -> "Wait for a fresh connection before saving usage access."
+                    is ServerRejected -> "T3 rejected the usage access change. Try again."
+                    else -> "The usage access change was not confirmed. Check it before trying again."
+                })
+            }
         }
     }
     /** A thread model selection compared by value: instance, model, and explicit options. */

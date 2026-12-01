@@ -198,6 +198,7 @@ fun TrefoilApp(
     onUsageRange: (UsageRange) -> Unit = {},
     onRefreshUsage: () -> Unit = {},
     onRetryUsage: () -> Unit = {},
+    onAnswerUsageAccess: (List<UsageAccessAnswer>) -> Unit = {},
     usageOpenRequest: Pair<Long, com.tajchert.trefoil.widget.UsageWidgetTab>? = null,
     pairLinkRequest: Pair<Long, String>? = null,
     onAllowLocalNetworkHttp: (String, Boolean) -> Unit = { _, _ -> },
@@ -824,7 +825,7 @@ fun TrefoilApp(
                     when {
                         showUsage -> key(usageOpenRequest?.first) {
                             UsageScreen(state, usage, if (besideRail) null else ({ navigate(ShellDestination.Threads) }), onRefreshUsage, onUsageRange, onRetryUsage,
-                                m.windowInsetsPadding(WindowInsets.systemBars), initialTab = usageTab)
+                                m.windowInsetsPadding(WindowInsets.systemBars), initialTab = usageTab, onAnswerAccess = onAnswerUsageAccess)
                         }
                         machines -> Column(m.statusBarsPadding()) {
                             ConnectionBanner(state, onReconnect)

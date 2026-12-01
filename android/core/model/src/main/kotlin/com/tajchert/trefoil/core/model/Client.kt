@@ -286,6 +286,13 @@ data class ClientState(
     val canStop: Boolean = false,
     /** Session grants `diagnostics:read`, which `server.getUsageSummary` requires. Limits only need read access. */
     val canReadUsage: Boolean = false,
+    /** Session grants `providers:manage`, which saving the usage access answer needs. */
+    val canManageProviders: Boolean = false,
+    /**
+     * Usage access answers saved in the server settings: instance to "allowed" | "denied". Null until the settings loaded
+     * (and after a disconnect); an instance without an entry was never asked.
+     */
+    val usageAccessAnswers: Map<String, String>? = null,
     /** Route of the live connection. For SSH: `EnvironmentRoute(Ssh, <ephemeral loopback>, Paired)`, display only, never persisted. */
     val activeRoute: EnvironmentRoute? = null,
     /**
@@ -475,6 +482,13 @@ interface TrefoilClient {
      */
     suspend fun refreshUsageLimits(automatic: Boolean = false): Boolean =
         throw UsageException(UsageFailure.Unsupported, "Usage limits are unavailable")
+    /**
+     * Saves the usage access answers (`server.updateSettings` with a `providerInstanceMutation` upsert of each instance),
+     * one request per instance, each sent once and never replayed. Needs `providers:manage`. Throws [UsageException] when
+     * nothing was sent or an answer was not confirmed; answers confirmed before that stay applied.
+     */
+    suspend fun answerUsageAccess(answers: List<UsageAccessAnswer>): Unit =
+        throw UsageException(UsageFailure.Unsupported, "Usage access is unavailable")
     /** Streams [threadId], a side thread of the selected thread, into [ClientState.inspector] without touching the selection. */
     suspend fun openInspector(threadId: String) { error("The thread inspector is unavailable") }
     /** Stops the inspector stream and clears [ClientState.inspector]. */

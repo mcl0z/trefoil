@@ -53,6 +53,29 @@ class UsageProjectionTest {
         assertEquals("No limits reported.", providerUsageLimits(obj("""{"checkedAt":"now","windows":[]}"""))!!.notice)
     }
 
+    @Test fun accessRequestsKeepIdentityOnlyAndAreAbsentOnOlderServers() {
+        assertTrue("Older servers send none", usageSummary(summary(), "env", UsageRange.Week).accessRequests.isEmpty())
+        val withRequests = JsonObject(summary() + ("accessRequests" to Json.parseToJsonElement(
+            """[null,{},{"instanceId":"claudeAgent"},
+            {"instanceId":"claudeAgent","driver":"claudeAgent","provider":"claude","paths":["/home/me/.claude"]},
+            {"instanceId":"claudeAgent","driver":"claudeAgent","provider":"claude"},
+            {"instanceId":"work","driver":"opencode"}]""")))
+        val report = usageSummary(withRequests, "env", UsageRange.Week)
+        assertEquals(
+            listOf(UsageAccessRequest("claudeAgent", "claudeAgent", "claude"), UsageAccessRequest("work", "opencode", "opencode")),
+            report.accessRequests,
+        )
+        assertFalse("Folders are never kept", report.toString().contains("/home/me"))
+    }
+
+    @Test fun limitsReadNeedsUsageAccess() {
+        val needs = providerUsageLimits(obj("""{"checkedAt":"now","windows":[],"needsUsageAccess":true}"""))!!
+        assertTrue(needs.needsUsageAccess)
+        assertEquals(USAGE_ACCESS_LIMITS_NOTICE, needs.notice)
+        assertFalse(providerUsageLimits(obj("""{"checkedAt":"now","windows":[]}"""))!!.needsUsageAccess)
+        assertFalse(providerUsageLimits(obj("""{"checkedAt":"now","windows":[],"needsUsageAccess":"yes"}"""))!!.needsUsageAccess)
+    }
+
     companion object {
         fun obj(value: String) = Json.parseToJsonElement(value).jsonObject
         fun summary(refreshing: Boolean = true) = obj("""{"readAt":"now","sinceDay":"2026-01-01","untilDay":"2026-01-07","timeZone":"UTC",
