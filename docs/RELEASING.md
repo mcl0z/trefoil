@@ -1,5 +1,19 @@
 # Android releases
 
+Release `0.26.0` (`versionCode = 45`) catches up with T3 Code. When the server supports thread import, the
+thread menu's **Continue on another machine…** moves a thread to another linked machine and project; moved
+threads show a "Moving to"/"Moved to" banner instead of the composer, and an agent's move request is a card
+with Accept and Decline. Newer servers read no provider usage until it is allowed, so the Usage screen asks
+(Allow/Deny, with the manage providers permission) and the widget explains why it is empty; limit refreshes ask
+only for limits. The `cursor` driver shows as Grok Build and `grok` as legacy. A pill shows heavy machine load
+and marks the culprit thread, and thread rows say Reconnecting or Offline while the machine is not live. Issue
+refresh keeps loaded pages, retries per tracker and badges internal comments; the PR Files tab tracks viewed
+files when the server keeps them. After Stop, queued messages wait for the run to end; approval cards show
+invisible characters as tokens; threads can be snoozed indefinitely, replies shared, side chats deleted, and
+`html_render` pages follow the app theme. Check a thread move between two machines, usage access consent,
+host pressure and PR viewed files against real environments on a device; none were exercised on a device
+against a live T3 server.
+
 Release `0.25.0` (`versionCode = 44`) adds turn diffs, pull requests, issue trackers and side chats. The
 thread overflow's Changes entry opens a turn picker, a review-ordered file list and a native diff viewer
 (docked on wide windows). A header chip opens the pull request panel (overview, checks, files) with merge,
