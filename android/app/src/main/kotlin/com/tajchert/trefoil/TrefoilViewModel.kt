@@ -1183,6 +1183,8 @@ class TrefoilViewModel internal constructor(
     /** The conversation is on screen (reported by the UI); a visit is recorded only while it is shown in the foreground. */
     fun setThreadShown(shown: Boolean) { threadShown = shown; updateThreadViewing(); agentAlerts.setThreadShown(shown) }
     private fun updateThreadViewing() = client.setThreadViewing(foreground && threadShown)
+    /** The device's `html_render` palette (null when the UI leaves); the client sends it only for servers that advertise `htmlPreviewTheme`. */
+    fun setHtmlPreviewTheme(theme: HtmlPreviewTheme?) = client.setHtmlPreviewTheme(theme)
     fun pause() {
         flushComposerDrafts()
         state.value.environment?.id?.let(shellCacheWriter::flush)

@@ -1,5 +1,6 @@
 package com.tajchert.trefoil.ui.htmlrender
 
+import androidx.compose.ui.graphics.toArgb
 import com.tajchert.trefoil.core.model.HtmlRenderReference
 import com.tajchert.trefoil.ui.TrefoilDark
 import com.tajchert.trefoil.ui.TrefoilLight
@@ -121,5 +122,17 @@ class HtmlRenderThemeTest {
         other.update(htmlRenderTheme(TrefoilLight))
         other.update(dark)
         assertNull(other.documentFinished())
+    }
+
+    @Test fun previewThemeCarriesOnlyColorVariablesOfTheActivePalette() {
+        for (colors in listOf(TrefoilDark, TrefoilLight)) {
+            val theme = htmlRenderTheme(colors).previewTheme()
+            assertEquals(if (colors.isDark) "dark" else "light", theme.appearance)
+            assertEquals(colors.bg.toArgb() and 0xFFFFFF, theme.colors.getValue("--background").removePrefix("#").toInt(16))
+            assertTrue(theme.colors.size <= 48)
+            assertTrue(theme.colors.values.all { it.startsWith("#") })
+            assertFalse("--radius" in theme.colors || "--font-sans" in theme.colors || "--font-mono" in theme.colors)
+            assertTrue("--chart-5" in theme.colors && "--primary" in theme.colors)
+        }
     }
 }

@@ -247,6 +247,7 @@ class MainActivity : ComponentActivity() {
             val promptSuggestionUi = remember(dismissedSuggestions) { PromptSuggestionUi(dismissedSuggestions, model::dismissPromptSuggestion) }
             ProvideWindowFold { TrefoilApp(
                 onThreadShown = model::setThreadShown,
+                onHtmlPreviewTheme = model::setHtmlPreviewTheme,
                 usageOpenRequest = usageRequest,
                 pairLinkRequest = pairLinkRequest,
                 openedThread = openedThread,

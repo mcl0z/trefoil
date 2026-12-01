@@ -217,7 +217,7 @@ Not included: issue comments and state changes, saved views, and tracker connect
 - Snooze has an "Indefinitely" preset, sent as T3's `9999-12-31T23:59:59.000Z` sentinel; `indefiniteSnoozeLabel` gives the ∞ label, but Trefoil shows no snooze wake time anywhere yet, so nothing displays it.
 - An assistant reply has a Share button that opens the system share sheet with its text (capped at 100,000 characters).
 - Long-press a side chat chip (or use its accessibility action) for Delete side chat, confirmed in a dialog and sent once as `thread.delete`; offered only while the shell is writable.
-- Not included: the `html_render` theme subscription (`subscribeHtmlPreviewTheme`, capability `htmlPreviewTheme`).
+- While a conversation is open, a server that advertises `htmlPreviewTheme` is told the app's light/dark palette so the pages it renders for the agent use the same colors. Nothing changes on older servers.
 
 ## Thread handoff
 

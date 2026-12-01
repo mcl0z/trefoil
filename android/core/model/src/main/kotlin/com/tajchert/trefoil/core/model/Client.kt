@@ -404,6 +404,8 @@ interface TrefoilClient {
     }
     /** False while the app is in the background: the open thread is then not being looked at, so no visit is recorded. */
     fun setThreadViewing(viewing: Boolean) {}
+    /** The device's `html_render` theme (null: none). Sent to servers advertising `htmlPreviewTheme`, only while a conversation is on screen; see [htmlPreviewTheme]. */
+    fun setHtmlPreviewTheme(theme: HtmlPreviewTheme?) {}
     /**
      * Re-reads the live environment's shell (projects and thread rows, including run status and background work):
      * the shell stream is resubscribed for a full snapshot (never a cursor resume) that replaces the list. Returns

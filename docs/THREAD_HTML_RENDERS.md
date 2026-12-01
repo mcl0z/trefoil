@@ -41,6 +41,16 @@ Agent `html_render` pages (T3 Code's MCP tool) show inline in a thread as their 
 
 `htmlRenderTheme` maps Trefoil colors onto the CSS variable names T3's bootstrap applies, with appearance following the app's light/dark. The initial theme travels in the URL fragment (`#t3-theme=…`). On a live theme change, `evaluateJavascript` posts T3's `ui/notifications/host-context-changed` message to `window`.
 
+### Server-side preview theme (`subscribeHtmlPreviewTheme`)
+
+Newer than the pinned T3 source, optional. T3 Code lets the viewing client tell the server which palette to use when the server itself renders an agent's `html_render` page (T3 `useThreadHtmlPreviewTheme`, `previewEnvironment.htmlPreviewTheme`). Trefoil mirrors it:
+
+- Gate: `environment.capabilities.htmlPreviewTheme` is a JSON `true` in the connection's first config. Otherwise nothing is sent.
+- Request: the stream `subscribeHtmlPreviewTheme` with `{threadId, theme: {appearance: "dark" | "light", colors: {"--background": "#…", …}}}`, readable with `orchestration:read`. It yields `true` once and stays open; the server uses the newest open theme for that thread and falls back to the previous viewer's when one leaves, and stores nothing.
+- `colors` is the render theme's variables filtered the way T3 filters them (`htmlPreviewTheme` in `core/model`): names `--[a-z0-9-]{1,40}`, values hex, a keyword or a `rgb()`/`hsl()`/`oklch()`-style function up to 96 characters, at most 48 entries. `--radius` and the font stacks are therefore left out.
+- Lifecycle: the stream runs only for the selected thread while its own subscription is live, the connection is up and the conversation is on screen in the foreground (the `setThreadViewing` signal that also gates visits). A theme change (system dark mode) replaces the stream, as the theme is part of the request. A thread switch, deselect, leaving the screen and disconnect interrupt it.
+- The stream is optional: an end or rejection is silent, never fails the session and is not retried for the same thread and theme. Nothing about it is cached or logged.
+
 ## Sizing and full screen
 
 - Live content height comes from an appended script that reports `scrollHeight` through `WebViewCompat.addWebMessageListener`, restricted to the page's own origin and its main frame, (only when `WEB_MESSAGE_LISTENER` is supported). Without it the fallback is a port of T3's `htmlRenderFrameHeight` from the agent hint and measured `heights`.
@@ -53,4 +63,4 @@ Loading, Offline (not cached: "Reconnect to load “title”"), Failed ("Unable 
 
 ## Tests
 
-`core/model` `HtmlRenderParsingTest`; `core/session` `HtmlRenderProjectionTest`; app `HtmlRenderLoaderTest`, `HtmlRenderPolicyTest`, `HtmlRenderSubresourcesTest`, `HtmlRenderThemeTest`, `HtmlRenderCardTest`; timeline coverage in `ConversationTimelineTest`. `HtmlRenderPageTest` (instrumented, `app/src/androidTest`) loads fixture pages in the real WebView and checks that they report a height without failing, that sessions never share storage, that WebRTC and WebTransport are gone (also in frames and before a parser-closed comment), that WebSockets, frames, workers and form posts are blocked, and that a page without document-start support runs no script; run it with `./gradlew :app:connectedDebugAndroidTest` on an emulator. Screenshots are in `HtmlRenderScreenshots.kt` (see [Screenshot testing](SCREENSHOT_TESTING.md)); WebViews do not render there, so Ready is the placeholder and the conversation shot shows the row offline. Use fixtures only, never real user threads.
+`core/model` `HtmlRenderParsingTest`, `HtmlPreviewThemeTest`; `core/session` `HtmlRenderProjectionTest`, `HtmlPreviewThemeSessionTest`; app `HtmlRenderLoaderTest`, `HtmlRenderPolicyTest`, `HtmlRenderSubresourcesTest`, `HtmlRenderThemeTest`, `HtmlRenderCardTest`; timeline coverage in `ConversationTimelineTest`. `HtmlRenderPageTest` (instrumented, `app/src/androidTest`) loads fixture pages in the real WebView and checks that they report a height without failing, that sessions never share storage, that WebRTC and WebTransport are gone (also in frames and before a parser-closed comment), that WebSockets, frames, workers and form posts are blocked, and that a page without document-start support runs no script; run it with `./gradlew :app:connectedDebugAndroidTest` on an emulator. Screenshots are in `HtmlRenderScreenshots.kt` (see [Screenshot testing](SCREENSHOT_TESTING.md)); WebViews do not render there, so Ready is the placeholder and the conversation shot shows the row offline. Use fixtures only, never real user threads.

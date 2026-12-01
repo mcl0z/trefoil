@@ -108,6 +108,14 @@ class T3Client(
     private var suggestionThread: String? = null
     /** Bumped on every suggestion stream start and stop; a handler of an older stream never publishes. */
     private var suggestionGeneration = 0L
+    /** Capability `htmlPreviewTheme` of the live connection (only a JSON `true`). Guarded by [lifecycleLock]. */
+    private var htmlPreviewThemeSupported = false
+    /** The device's current `html_render` theme (see [setHtmlPreviewTheme]); a device setting, kept across connections. */
+    private var htmlPreviewTheme: HtmlPreviewTheme? = null
+    /** Request id of the live `subscribeHtmlPreviewTheme` stream; null once it ended. */
+    private var themeSubscription: String? = null
+    /** Thread and theme the stream was started for; kept after the stream ends so it is never retried for that pair. */
+    private var themeKey: Pair<String, HtmlPreviewTheme>? = null
     private val visits = ThreadVisitTracker()
     private var visitTimer: Job? = null
     private var threadViewing = false
@@ -646,6 +654,7 @@ class T3Client(
             synchronized(lifecycleLock) {
                 check(epoch == generation) { "Connection was cancelled" }
                 promptSuggestionsEnabled = suggestions
+                htmlPreviewThemeSupported = htmlPreviewThemeCapability(config)
                 authorized = mayOperate; previewAuthorized = mayPreview; settingsAuthorized = mayWriteSettings; serverPreferences = preferences; serverBrowser = browserCapable
                 directEndpoints = endpoints; tunnelConfig = tunnel; liveShellOrigin = origin; shellResume.originKnown(origin)
                 configProviders = config.objects("providers")
@@ -659,6 +668,7 @@ class T3Client(
                 // link; they wait for the shell's synchronized marker.
                 pendingRouteHints = { startRouteHints(epoch, environment, base) }
                 syncPromptSuggestion()
+                syncHtmlPreviewTheme()
                 // Without a live config stream (rejected, or ended), nothing keeps the setting and policy current.
                 if (configSubscription == null) configStreamLost()
                 // Stream events that followed the first snapshot apply on top of it, in order.
@@ -863,6 +873,39 @@ class T3Client(
         }.getOrNull()
     }
 
+    /**
+     * Keeps `subscribeHtmlPreviewTheme` running exactly while the server advertises `htmlPreviewTheme`, the app has a theme,
+     * the selected thread's conversation is on screen in the foreground and that thread's own subscription is live: the
+     * server then renders the agent's `html_render` pages with this device's colors. The theme is part of the request, so a
+     * new theme replaces the stream. The stream is optional: its end or rejection is silent and not retried for the same
+     * thread and theme (a thread switch, theme change or reconnect starts afresh). Caller holds [lifecycleLock].
+     */
+    private fun syncHtmlPreviewTheme() {
+        val threadId = state.value.selectedThreadId
+        val theme = htmlPreviewTheme
+        val wanted = htmlPreviewThemeSupported && theme != null && threadViewing && socket != null &&
+            state.value.connection == ConnectionStatus.Connected && threadId != null && threadSubscription != null
+        val key = if (threadId != null && theme != null) threadId to theme else null
+        if (wanted && themeKey == key) return
+        stopHtmlPreviewTheme()
+        if (!wanted || key == null) return
+        themeKey = key
+        themeSubscription = runCatching {
+            subscribe("subscribeHtmlPreviewTheme", htmlPreviewThemePayload(threadId!!, theme!!)) { }
+        }.getOrNull()
+    }
+
+    /** Interrupts the theme stream. Caller holds [lifecycleLock]. */
+    private fun stopHtmlPreviewTheme() {
+        themeSubscription?.let { streams.remove(it); runCatching { send(EffectRpc.signal("Interrupt", it)) } }
+        themeSubscription = null; themeKey = null
+    }
+
+    override fun setHtmlPreviewTheme(theme: HtmlPreviewTheme?) = synchronized(lifecycleLock) {
+        if (htmlPreviewTheme == theme) return@synchronized
+        htmlPreviewTheme = theme; syncHtmlPreviewTheme()
+    }
+
     /** Interrupts the suggestion stream and clears its value. Caller holds [lifecycleLock]. */
     private fun stopPromptSuggestion() {
         suggestionGeneration++
@@ -962,6 +1005,8 @@ class T3Client(
                     if (id == configSubscription) { configSubscription = null; firstConfig?.takeUnless { it.isCompleted }?.completeExceptionally(ConfigStreamUnavailable()); if (configPublished) configStreamLost() }
                     // Prompt suggestions are optional too: an end or rejection clears the value, without a retry.
                     else if (id == suggestionSubscription) { suggestionSubscription = null; suggestionGeneration++; if (state.value.promptSuggestion != null) update { it.copy(promptSuggestion = null) } }
+                    // The `html_render` theme stream is optional too: it ends silently and stays unsubscribed for that thread and theme.
+                    else if (id == themeSubscription) themeSubscription = null
                     else if (id == discoverySubscription) discoveryEnded(exit)
                     else if (optionalScreenStreams.remove(id)) {
                         if (id == previewScreenSubscription) { previewScreenSubscription = null; browserScreensFresh = false }
@@ -1014,7 +1059,8 @@ class T3Client(
     private fun resetRoute() { endDiscovery(); tunnelConfig = PreviewTunnelConfig(); activeBase = null; liveShellOrigin = null; pendingRouteHints = null; directEndpoints = null; initialHintSent = false; endpointsProvisional = false; configSubscription = null
         firstConfig?.completeExceptionally(IllegalStateException("Connection was cancelled")); firstConfig = null; configPublished = false; earlyConfigEvents.clear(); configProviders = emptyList(); linkStateJob?.cancel(); linkStateJob = null; renewJob?.cancel(); renewJob = null
         // The socket is gone with its streams; the next connection reads the setting again.
-        promptSuggestionsEnabled = false; stopPromptSuggestion() }
+        promptSuggestionsEnabled = false; stopPromptSuggestion()
+        htmlPreviewThemeSupported = false; stopHtmlPreviewTheme() }
     override suspend fun disconnect() = disconnectNow()
     /** [reason] replaces any stale error when the disconnect was not requested by the user. */
     private fun disconnectNow(reason: String? = null) = synchronized(lifecycleLock) {
@@ -1226,6 +1272,7 @@ class T3Client(
         threadSubscription?.let { streams.remove(it); send(EffectRpc.signal("Interrupt", it)) }
         threadSubscription = null
         syncPromptSuggestion()
+        syncHtmlPreviewTheme()
         threadReady = false
         val selection = ++threadGeneration
         visits.reset(threadId); visitTimer?.cancel()
@@ -1268,6 +1315,7 @@ class T3Client(
             }
         }
         syncPromptSuggestion()
+        syncHtmlPreviewTheme()
     }
     private fun showEmptySelection(threadId: String?) = update { projectionLive = false; it.copy(selectedThreadId = threadId, messages = emptyList(), requests = emptyList(), activities = emptyList(), runs = emptyList(), attempts = emptyList(), subagents = emptyList(), backgroundWork = emptyList(), queuedMessages = emptyList(), queueHeld = false, canSteer = false, canStop = false, activeRunId = null, canWrite = false, selectedRuntimeMode = null, selectedModel = null, selectedModelOptions = emptyMap(), selectedProviderLocked = false, checkpoints = emptyList(), threadPullRequests = emptyList(), selectedThreadHandoff = null) }
     /** Drops the selection of a thread the synchronized shell no longer lists, without touching the connection. Caller holds [lifecycleLock]. */
@@ -1275,6 +1323,7 @@ class T3Client(
         threadSubscription?.let { streams.remove(it); runCatching { send(EffectRpc.signal("Interrupt", it)) } }
         threadSubscription = null; deferredThread = null; threadReady = false; threadGeneration++
         stopPromptSuggestion()
+        stopHtmlPreviewTheme()
         inspector.close()
         refreshSignals?.close(); refreshJob?.cancel(); visits.reset(null); visitTimer?.cancel(); visitTimer = null
         projection = JsonObject(emptyMap())
@@ -1282,7 +1331,7 @@ class T3Client(
         showEmptySelection(null)
         writable()
     }
-    override fun setThreadViewing(viewing: Boolean) = synchronized(lifecycleLock) { threadViewing = viewing; noteThreadVisit() }
+    override fun setThreadViewing(viewing: Boolean) = synchronized(lifecycleLock) { threadViewing = viewing; noteThreadVisit(); syncHtmlPreviewTheme() }
     /** Records a visit (T3 `thread.visit`) once, fire-and-forget: a failure is dropped, never retried or surfaced. */
     private fun noteThreadVisit() {
         val current = state.value; val threadId = current.selectedThreadId
@@ -2787,6 +2836,19 @@ internal const val SHELL_REFRESH_STALE_LINK_MS = 30_000L
 /** Server setting `promptSuggestionsEnabled`; only a JSON `true` counts (older servers omit it and lack the method). */
 internal fun promptSuggestionsSetting(settings: JsonObject?): Boolean =
     (settings?.get("promptSuggestionsEnabled") as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull == true
+
+/** Capability `environment.capabilities.htmlPreviewTheme`: only a JSON `true` means the server has `subscribeHtmlPreviewTheme`. */
+internal fun htmlPreviewThemeCapability(config: JsonObject): Boolean =
+    ((config["environment"] as? JsonObject)?.get("capabilities") as? JsonObject)?.get("htmlPreviewTheme").let { it is JsonPrimitive && !it.isString && it.booleanOrNull == true }
+
+/** `subscribeHtmlPreviewTheme` payload: `{threadId, theme: {appearance, colors}}` (T3 `HtmlPreviewTheme`). */
+internal fun htmlPreviewThemePayload(threadId: String, theme: HtmlPreviewTheme): JsonObject = buildJsonObject {
+    put("threadId", threadId)
+    put("theme", buildJsonObject {
+        put("appearance", theme.appearance)
+        put("colors", buildJsonObject { theme.colors.forEach { (name, value) -> put(name, value) } })
+    })
+}
 
 /** One `orchestration.subscribePromptSuggestion` item; `null`, a malformed item or blank text is no suggestion. */
 internal fun promptSuggestion(item: JsonObject): PromptSuggestion? {

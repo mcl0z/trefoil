@@ -43,6 +43,7 @@ import com.tajchert.trefoil.ui.ports.DevServersPane
 import com.tajchert.trefoil.ui.ports.StoppedForwardNotice
 import com.tajchert.trefoil.ui.ports.PortsUiState
 import com.tajchert.trefoil.ui.ports.ThreadPortsChip
+import com.tajchert.trefoil.ui.htmlrender.HtmlPreviewThemeEffect
 import com.tajchert.trefoil.ui.adaptive.LocalCompactHeight
 import com.tajchert.trefoil.ui.adaptive.LocalFold
 import com.tajchert.trefoil.ui.adaptive.TfIconButton
@@ -163,6 +164,7 @@ fun TrefoilApp(
     onSetRuntimeMode: (RuntimeMode) -> Unit, onSetModel: (ModelOption) -> Unit,
     onReconnect: () -> Unit, onDisconnect: () -> Unit, onForget: (SavedEnvironment) -> Unit,
     onThreadShown: (Boolean) -> Unit = {},
+    onHtmlPreviewTheme: (HtmlPreviewTheme?) -> Unit = {},
     onSubmitMessage: (ComposerSubmission, FollowUpMode?) -> Unit = { submission, _ -> onSend(submission.text) },
     sendOutcomes: Map<String, SendOutcome> = emptyMap(), onConsumeSendOutcome: (String) -> Unit = {}, stopPendingKeys: Set<String> = emptySet(),
     sendsInFlight: Set<String> = emptySet(), queueOperationKeys: Set<String> = emptySet(),
@@ -446,6 +448,7 @@ fun TrefoilApp(
         // Visit tracking follows what is on screen, not merely which thread is selected.
         LaunchedEffect(openThreadId != null) { onThreadShown(openThreadId != null) }
         DisposableEffect(Unit) { onDispose { onThreadShown(false) } }
+        HtmlPreviewThemeEffect(onHtmlPreviewTheme)
         val otherNeedsYou = if (state.connection == ConnectionStatus.Connected) needsYouThreads.count { it.id != openThreadId } else 0
         // A thread that enters Needs you while another screen is open surfaces as a snackbar. Detection only queues the
         // message; one long-lived collector shows them in turn so a state update never dismisses a snackbar on screen.
