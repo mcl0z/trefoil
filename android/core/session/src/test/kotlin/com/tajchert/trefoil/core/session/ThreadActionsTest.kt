@@ -27,6 +27,21 @@ class ThreadActionsTest {
         assertEquals("a0", threadActionCommand(target, ThreadAction.Pin, "a0", "c").string("orderKey"))
         assertEquals("2099-01-01T00:00:00Z", threadActionCommand(target, ThreadAction.Snooze, "2099-01-01T00:00:00Z", "c").string("snoozedUntil"))
     }
+    @Test fun indefiniteSnoozeUsesT3SentinelAndLabelsInfinity() {
+        val target = ThreadTarget("env", "row")
+        assertEquals("9999-12-31T23:59:59.000Z", INDEFINITE_SNOOZE_UNTIL)
+        assertEquals(INDEFINITE_SNOOZE_UNTIL, threadActionCommand(target, ThreadAction.Snooze, INDEFINITE_SNOOZE_UNTIL, "c").string("snoozedUntil"))
+        assertTrue(isIndefiniteSnooze(INDEFINITE_SNOOZE_UNTIL))
+        assertTrue(isIndefiniteSnooze("9999-12-31T23:59:59Z"))
+        assertFalse(isIndefiniteSnooze("9999-12-31T23:59:58Z"))
+        assertFalse(isIndefiniteSnooze("2099-01-01T00:00:00Z"))
+        assertFalse(isIndefiniteSnooze(null))
+        assertFalse(isIndefiniteSnooze("soon"))
+        assertEquals("∞", indefiniteSnoozeLabel(INDEFINITE_SNOOZE_UNTIL))
+        assertNull(indefiniteSnoozeLabel("2099-01-01T00:00:00Z"))
+        val row = ThreadSummary("row", "p", "T", snoozedUntil = INDEFINITE_SNOOZE_UNTIL)
+        assertEquals("a settled indefinite snooze is restored on undo", ThreadAction.Snooze, settlementUndoSteps(row).last().first)
+    }
     @Test fun settlementUndoRestoresPinBeforeSnooze() {
         val row = ThreadSummary("row", "p", "T", pinnedAt = "now", pinOrderKey = "a0", snoozedUntil = "2099-01-01T00:00:00Z")
         assertEquals(listOf(ThreadAction.Unsettle, ThreadAction.Pin, ThreadAction.Snooze), settlementUndoSteps(row).map { it.first })

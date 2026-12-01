@@ -16,6 +16,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import com.tajchert.trefoil.core.model.*
+import com.tajchert.trefoil.core.session.INDEFINITE_SNOOZE_UNTIL
 import com.tajchert.trefoil.core.session.canSnoozeThread
 import com.tajchert.trefoil.ui.adaptive.TfIconButton
 import java.net.URLEncoder
@@ -103,6 +104,7 @@ internal fun ThreadActionsDropdown(
                 listOf("For one hour" to ZonedDateTime.now().plusHours(1), "Tomorrow at 9 AM" to LocalDate.now().plusDays(1).atTime(9, 0).atZone(ZoneId.systemDefault()), "In one week" to ZonedDateTime.now().plusWeeks(1)).forEach { (label, time) ->
                     TextButton(enabled = configured, onClick = { snooze = false; act(ThreadAction.Snooze, time.toInstant().toString()) }) { Text(label) }
                 }
+                TextButton(enabled = configured, onClick = { snooze = false; act(ThreadAction.Snooze, INDEFINITE_SNOOZE_UNTIL) }) { Text("Indefinitely") }
                 TextButton(enabled = configured, onClick = {
                     snooze = false
                     val now = LocalDateTime.now()

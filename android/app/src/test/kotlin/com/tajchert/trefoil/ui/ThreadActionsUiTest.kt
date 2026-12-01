@@ -62,7 +62,7 @@ class ThreadActionsUiTest {
         compose.setContent { MaterialTheme { ThreadActionsMenu(state, ThreadSummary("row", "p", "Row")) { _, _, _ -> } } }
         compose.onNodeWithContentDescription("Thread actions for Row").performClick()
         compose.onNodeWithText("Snooze…").performClick()
-        listOf("For one hour", "Tomorrow at 9 AM", "In one week", "Custom date and time…").forEach { compose.onNodeWithText(it).assertExists() }
+        listOf("For one hour", "Tomorrow at 9 AM", "In one week", "Indefinitely", "Custom date and time…").forEach { compose.onNodeWithText(it).assertExists() }
     }
     @Test fun missingServerConfigurationDisablesPinAndSnooze() {
         compose.setContent { MaterialTheme { ThreadActionsMenu(ClientState(environment = environment, connection = ConnectionStatus.Connected, canWriteThreads = true), ThreadSummary("row", "p", "Row")) { _, _, _ -> } } }

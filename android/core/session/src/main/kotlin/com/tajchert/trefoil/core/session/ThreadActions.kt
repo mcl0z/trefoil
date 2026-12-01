@@ -52,6 +52,16 @@ internal fun settlementUndoSteps(row: ThreadSummary): List<Pair<ThreadAction, St
     row.snoozedUntil?.let { add(ThreadAction.Snooze to it) }
 }
 
+/** T3 `INDEFINITE_SNOOZE_UNTIL` (`threadSettled.ts`): a wake so far out it never comes; the thread stays snoozed until woken by hand. */
+const val INDEFINITE_SNOOZE_UNTIL = "9999-12-31T23:59:59.000Z"
+
+/** T3 `isIndefiniteSnooze`: [snoozedUntil] is the indefinite sentinel or later; an unreadable value is not. */
+fun isIndefiniteSnooze(snoozedUntil: String?): Boolean =
+    runCatching { !Instant.parse(snoozedUntil).isBefore(Instant.parse(INDEFINITE_SNOOZE_UNTIL)) }.getOrDefault(false)
+
+/** T3 `snoozeWakeLabel` for an indefinite snooze: "∞", else null (the caller shows its own countdown). */
+fun indefiniteSnoozeLabel(snoozedUntil: String?): String? = if (isIndefiniteSnooze(snoozedUntil)) "∞" else null
+
 fun canSnoozeThread(row: ThreadSummary, now: Instant = Instant.now()): Boolean {
     if (row.pendingRequestKind != null && row.pendingRequestKind != "user_input") return false
     if (row.pendingChildRequestKind != null || row.pendingGuestMessageCount > 0) return false
