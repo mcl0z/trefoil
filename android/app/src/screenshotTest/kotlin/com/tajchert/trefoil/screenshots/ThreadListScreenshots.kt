@@ -26,7 +26,6 @@ import com.tajchert.trefoil.core.session.ComposerDraftKey
 import com.tajchert.trefoil.ui.ComposerDraftUi
 import com.tajchert.trefoil.ui.HostPressurePill
 import com.tajchert.trefoil.ui.ThreadList
-import com.tajchert.trefoil.ui.TrefoilTheme
 import com.tajchert.trefoil.ui.adaptive.LocalCompactHeight
 import com.tajchert.trefoil.ui.adaptive.ThreadListChrome
 
@@ -34,21 +33,21 @@ import com.tajchert.trefoil.ui.adaptive.ThreadListChrome
 @Preview(showBackground = true, widthDp = 400, heightDp = 800)
 @Composable
 fun ThreadList_Populated_Light() {
-    TrefoilTheme(darkTheme = false) { ThreadList(ScreenshotFixtures.connectedState(), select = {}, create = {}) }
+    PinnedTheme(darkTheme = false) { ThreadList(ScreenshotFixtures.connectedState(), select = {}, create = {}) }
 }
 
 @PreviewTest
 @Preview(showBackground = true, widthDp = 400, heightDp = 800, uiMode = Configuration.UI_MODE_NIGHT_YES)
 @Composable
 fun ThreadList_Populated_Dark() {
-    TrefoilTheme(darkTheme = true) { ThreadList(ScreenshotFixtures.connectedState(), select = {}, create = {}) }
+    PinnedTheme(darkTheme = true) { ThreadList(ScreenshotFixtures.connectedState(), select = {}, create = {}) }
 }
 
 @PreviewTest
 @Preview(showBackground = true, widthDp = 400, heightDp = 800)
 @Composable
 fun ThreadList_Refreshing_Light() {
-    TrefoilTheme(darkTheme = false) { ThreadList(ScreenshotFixtures.connectedState(), select = {}, create = {}, isRefreshing = true) }
+    PinnedTheme(darkTheme = false) { ThreadList(ScreenshotFixtures.connectedState(), select = {}, create = {}, isRefreshing = true) }
 }
 
 /** Waiting threads name what they want: amber kind label, then the preview; a long preview gives way, the label never does. */
@@ -56,14 +55,14 @@ fun ThreadList_Refreshing_Light() {
 @Preview(showBackground = true, widthDp = 400, heightDp = 420)
 @Composable
 fun ThreadList_NeedsYouPreview_Light() {
-    TrefoilTheme(darkTheme = false) { ThreadList(ScreenshotFixtures.connectedState(needsYouThreads()), select = {}, create = {}) }
+    PinnedTheme(darkTheme = false) { ThreadList(ScreenshotFixtures.connectedState(needsYouThreads()), select = {}, create = {}) }
 }
 
 @PreviewTest
 @Preview(showBackground = true, widthDp = 400, heightDp = 420, uiMode = Configuration.UI_MODE_NIGHT_YES)
 @Composable
 fun ThreadList_NeedsYouPreview_Dark() {
-    TrefoilTheme(darkTheme = true) { ThreadList(ScreenshotFixtures.connectedState(needsYouThreads()), select = {}, create = {}) }
+    PinnedTheme(darkTheme = true) { ThreadList(ScreenshotFixtures.connectedState(needsYouThreads()), select = {}, create = {}) }
 }
 
 private fun needsYouThreads() = listOf(
@@ -77,7 +76,7 @@ private fun needsYouThreads() = listOf(
 /** Unsent prompts: a "Drafts" block above the threads, and a thread with an unsent reply shows a pencil "Draft:" preview. */
 private fun draftsUi(): ComposerDraftUi {
     val env = ScreenshotFixtures.workstation.id
-    val now = System.currentTimeMillis()
+    val now = PinnedTime.nowMillis
     val drafts = listOf(
         ComposerDraft(ComposerDraftKey.NewThread(env, ScreenshotFixtures.website.id), "Add a dark mode toggle to the settings page\nand remember the choice", updatedAtMillis = now - 12 * 60_000),
         ComposerDraft(ComposerDraftKey.Reply(env, "t-reply"), "Sounds good, but keep the old endpoint working", updatedAtMillis = now - 5 * 60_000),
@@ -94,14 +93,14 @@ private fun draftThreads() = listOf(
 @Preview(showBackground = true, widthDp = 400, heightDp = 520)
 @Composable
 fun ThreadList_Drafts_Light() {
-    TrefoilTheme(darkTheme = false) { ThreadList(ScreenshotFixtures.connectedState(draftThreads()), select = {}, create = {}, composerDrafts = draftsUi()) }
+    PinnedTheme(darkTheme = false) { ThreadList(ScreenshotFixtures.connectedState(draftThreads()), select = {}, create = {}, composerDrafts = draftsUi()) }
 }
 
 @PreviewTest
 @Preview(showBackground = true, widthDp = 400, heightDp = 520, uiMode = Configuration.UI_MODE_NIGHT_YES)
 @Composable
 fun ThreadList_Drafts_Dark() {
-    TrefoilTheme(darkTheme = true) { ThreadList(ScreenshotFixtures.connectedState(draftThreads()), select = {}, create = {}, composerDrafts = draftsUi()) }
+    PinnedTheme(darkTheme = true) { ThreadList(ScreenshotFixtures.connectedState(draftThreads()), select = {}, create = {}, composerDrafts = draftsUi()) }
 }
 
 /** Rows restored from the on-device cache (or kept from the last connection) while connecting: shown, not live, under the progress bar. */
@@ -112,14 +111,14 @@ private fun cachedWhileConnectingState() = ScreenshotFixtures.connectedState().c
 @Preview(showBackground = true, widthDp = 400, heightDp = 800)
 @Composable
 fun ThreadList_CachedWhileConnecting_Light() {
-    TrefoilTheme(darkTheme = false) { ThreadList(cachedWhileConnectingState(), select = {}, create = {}) }
+    PinnedTheme(darkTheme = false) { ThreadList(cachedWhileConnectingState(), select = {}, create = {}) }
 }
 
 @PreviewTest
 @Preview(showBackground = true, widthDp = 400, heightDp = 800, uiMode = Configuration.UI_MODE_NIGHT_YES)
 @Composable
 fun ThreadList_CachedWhileConnecting_Dark() {
-    TrefoilTheme(darkTheme = true) { ThreadList(cachedWhileConnectingState(), select = {}, create = {}) }
+    PinnedTheme(darkTheme = true) { ThreadList(cachedWhileConnectingState(), select = {}, create = {}) }
 }
 
 /** Connected (or connecting) before the first shell snapshot: placeholder rows and the progress bar, never "no threads". */
@@ -129,14 +128,14 @@ private fun loadingState() = ScreenshotFixtures.connectedState(emptyList()).copy
 @Preview(showBackground = true, widthDp = 400, heightDp = 800)
 @Composable
 fun ThreadList_Loading_Light() {
-    TrefoilTheme(darkTheme = false) { ThreadList(loadingState(), select = {}, create = {}) }
+    PinnedTheme(darkTheme = false) { ThreadList(loadingState(), select = {}, create = {}) }
 }
 
 @PreviewTest
 @Preview(showBackground = true, widthDp = 400, heightDp = 800, uiMode = Configuration.UI_MODE_NIGHT_YES)
 @Composable
 fun ThreadList_Loading_Dark() {
-    TrefoilTheme(darkTheme = true) { ThreadList(loadingState(), select = {}, create = {}) }
+    PinnedTheme(darkTheme = true) { ThreadList(loadingState(), select = {}, create = {}) }
 }
 
 /* ---------- Adaptive chrome (tablets and foldables) ---------- */
@@ -154,7 +153,7 @@ private val railChrome = ThreadListChrome(onCollapse = {}, railPresent = true)
 private val navChrome = ThreadListChrome(onCollapse = {}, onOpenNavigation = {})
 
 @Composable
-private fun WideList(dark: Boolean = false, chrome: ThreadListChrome = railChrome, selectedId: String? = null, compact: Boolean = false, fontScale: Float = 1f) = TrefoilTheme(darkTheme = dark) {
+private fun WideList(dark: Boolean = false, chrome: ThreadListChrome = railChrome, selectedId: String? = null, compact: Boolean = false, fontScale: Float = 1f) = PinnedTheme(darkTheme = dark) {
     val density = LocalDensity.current
     CompositionLocalProvider(LocalCompactHeight provides compact, LocalDensity provides Density(density.density, fontScale)) {
         Box(Modifier.fillMaxSize()) { ThreadList(wideState(), select = {}, create = {}, shell = ShellFixtures.noActions, selectedId = selectedId, chrome = chrome) }
@@ -226,14 +225,14 @@ private fun activeThreads() = listOf(
 @Preview(showBackground = true, widthDp = 400, heightDp = 420)
 @Composable
 fun ThreadList_Reconnecting_Light() {
-    TrefoilTheme(darkTheme = false) { ThreadList(ScreenshotFixtures.connectedState(activeThreads()).copy(connection = ConnectionStatus.Reconnecting), select = {}, create = {}) }
+    PinnedTheme(darkTheme = false) { ThreadList(ScreenshotFixtures.connectedState(activeThreads()).copy(connection = ConnectionStatus.Reconnecting), select = {}, create = {}) }
 }
 
 @PreviewTest
 @Preview(showBackground = true, widthDp = 400, heightDp = 420, uiMode = Configuration.UI_MODE_NIGHT_YES)
 @Composable
 fun ThreadList_Offline_Dark() {
-    TrefoilTheme(darkTheme = true) { ThreadList(ScreenshotFixtures.connectedState(activeThreads()).copy(connection = ConnectionStatus.Disconnected), select = {}, create = {}) }
+    PinnedTheme(darkTheme = true) { ThreadList(ScreenshotFixtures.connectedState(activeThreads()).copy(connection = ConnectionStatus.Disconnected), select = {}, create = {}) }
 }
 
 private fun pressureState(pressure: HostPressure) = ScreenshotFixtures.connectedState(activeThreads()).copy(hostPressure = pressure)
@@ -247,14 +246,14 @@ private val memoryPressure = HostPressure(
 @Preview(showBackground = true, widthDp = 400, heightDp = 560)
 @Composable
 fun ThreadList_HostPressure_Light() {
-    TrefoilTheme(darkTheme = false) { ThreadList(pressureState(memoryPressure), select = {}, create = {}) }
+    PinnedTheme(darkTheme = false) { ThreadList(pressureState(memoryPressure), select = {}, create = {}) }
 }
 
 @PreviewTest
 @Preview(showBackground = true, widthDp = 400, heightDp = 560, uiMode = Configuration.UI_MODE_NIGHT_YES)
 @Composable
 fun ThreadList_HostPressure_Dark() {
-    TrefoilTheme(darkTheme = true) { ThreadList(pressureState(memoryPressure), select = {}, create = {}) }
+    PinnedTheme(darkTheme = true) { ThreadList(pressureState(memoryPressure), select = {}, create = {}) }
 }
 
 @PreviewTest
@@ -262,7 +261,7 @@ fun ThreadList_HostPressure_Dark() {
 @Composable
 fun HostPressurePill_Expanded_Light() {
     val pressure = memoryPressure.copy(disk = HostPressureLevel.Severe, diskFreeBytes = 536_870_912)
-    TrefoilTheme(darkTheme = false) {
+    PinnedTheme(darkTheme = false) {
         Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.BottomStart) {
             HostPressurePill(pressure, pressure.severeKinds, activeThreads(), onHide = {}, onOpenThread = {}, startExpanded = true)
         }

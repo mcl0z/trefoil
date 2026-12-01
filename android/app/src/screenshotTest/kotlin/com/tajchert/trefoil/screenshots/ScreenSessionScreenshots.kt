@@ -20,7 +20,6 @@ import com.android.tools.screenshot.PreviewTest
 import com.tajchert.trefoil.core.model.ClientState
 import com.tajchert.trefoil.core.model.ScreenAccess
 import com.tajchert.trefoil.core.model.ScreenCatalog
-import com.tajchert.trefoil.ui.TrefoilTheme
 import com.tajchert.trefoil.ui.adaptive.Fold
 import com.tajchert.trefoil.ui.adaptive.FoldOrientation
 import com.tajchert.trefoil.ui.adaptive.LocalCompactHeight
@@ -34,7 +33,7 @@ import com.tajchert.trefoil.ui.screens.StreamViewerStatus
 @Composable
 private fun SessionsShot(catalog: ScreenCatalog, dark: Boolean = false) {
     val state: ClientState = ScreenshotFixtures.connectedState().copy(selectedThreadId = "t-approval", screens = catalog)
-    TrefoilTheme(darkTheme = dark) {
+    PinnedTheme(darkTheme = dark) {
         ScreenSessionsScreen(
             state, ScreenViewerState(), fullscreen = false, onFullscreen = {}, onRefresh = {},
             onOpen = {}, onClose = {}, onLeave = {},
@@ -75,7 +74,7 @@ private fun AdaptiveSessionsShot(open: Boolean, dark: Boolean = false, fullscree
         ScreenshotFixtures.workstation.id, shotTarget,
         ScreenAccess("fixture", 1, shotTarget, "https://fixture.invalid/api/device-hub", "wss://fixture.invalid/api/device-hub", mapOf("wsTicket" to "fixture-media", "hostId" to "host-1"), interactive = true),
     )
-    TrefoilTheme(darkTheme = dark) {
+    PinnedTheme(darkTheme = dark) {
         CompositionLocalProvider(LocalFold provides fold, LocalCompactHeight provides compactHeight) {
             ScreenSessionsScreen(
                 state, viewer, fullscreen = fullscreen, onFullscreen = {}, onRefresh = {}, onOpen = {}, onClose = {}, onLeave = null,

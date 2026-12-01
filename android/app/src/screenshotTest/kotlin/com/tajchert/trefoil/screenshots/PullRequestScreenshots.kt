@@ -36,7 +36,6 @@ import com.tajchert.trefoil.core.model.PrUnavailableReason
 import com.tajchert.trefoil.core.model.PullRequestKey
 import com.tajchert.trefoil.core.model.ThreadPullRequest
 import com.tajchert.trefoil.ui.Tf
-import com.tajchert.trefoil.ui.TrefoilTheme
 import com.tajchert.trefoil.ui.pr.PrActionHandlers
 import com.tajchert.trefoil.ui.pr.PrFilesState
 import com.tajchert.trefoil.ui.pr.PrViewedState
@@ -126,7 +125,7 @@ private fun PrContent(
 
 @Composable
 private fun PrShot(dark: Boolean = false, content: @Composable () -> Unit) {
-    TrefoilTheme(darkTheme = dark) { Column(Modifier.fillMaxSize().background(Tf.colors.bg)) { content() } }
+    PinnedTheme(darkTheme = dark) { Column(Modifier.fillMaxSize().background(Tf.colors.bg)) { content() } }
 }
 
 private val loadedFiles get() = PrFilesState(document = DiffFixtures.small, started = true)
@@ -289,7 +288,7 @@ fun PullRequest_Offline_Actions_Light() {
 @Preview(showBackground = true, widthDp = 400, heightDp = 760)
 @Composable
 fun PullRequest_Sheet_Phone_Light() {
-    TrefoilTheme {
+    PinnedTheme {
         Column(Modifier.fillMaxSize().background(Tf.colors.scrim).padding(top = 48.dp)) {
             Column(Modifier.fillMaxWidth().background(Tf.colors.sheet, RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))) {
                 PrContent(PrFixtures.link(), PrFixtures.detail(checks = PrFixtures.failing), modifier = Modifier.fillMaxWidth())
@@ -300,7 +299,7 @@ fun PullRequest_Sheet_Phone_Light() {
 
 @Composable
 private fun DockedShot(dark: Boolean, section: PrSection) {
-    TrefoilTheme(darkTheme = dark) {
+    PinnedTheme(darkTheme = dark) {
         Row(Modifier.fillMaxSize().background(Tf.colors.bg)) {
             Column(Modifier.weight(1f).fillMaxSize().background(Tf.colors.s1)) {}
             Column(Modifier.padding(0.dp).fillMaxSize().weight(1f)) {
@@ -331,7 +330,7 @@ fun PullRequest_Docked_Files_Dark() { DockedShot(dark = true, section = PrSectio
 @Preview(showBackground = true, widthDp = 400, heightDp = 120)
 @Composable
 fun PullRequest_Chips_Light() {
-    TrefoilTheme {
+    PinnedTheme {
         Row(Modifier.fillMaxWidth().background(Tf.colors.bg).padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for (link in listOf(
                 PrFixtures.link(), PrFixtures.link(draft = true, checks = PrChecksState.Pending), PrFixtures.link(PrState.Merged, checks = null),

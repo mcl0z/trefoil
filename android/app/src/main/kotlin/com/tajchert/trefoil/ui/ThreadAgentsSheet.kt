@@ -57,10 +57,11 @@ internal fun ThreadAgentsSheet(
     dismiss: () -> Unit, onOpen: (String) -> Unit, onStop: (String) -> Unit,
 ) {
     val c = Tf.colors
-    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    val fixedClock = LocalFixedClock.current
+    var now by remember { mutableLongStateOf(fixedClock ?: System.currentTimeMillis()) }
     LaunchedEffect(roster.liveCount > 0) {
-        now = System.currentTimeMillis()
-        while (roster.liveCount > 0) { delay(1000); now = System.currentTimeMillis() }
+        now = fixedClock ?: System.currentTimeMillis()
+        while (roster.liveCount > 0) { delay(1000); now = fixedClock ?: System.currentTimeMillis() }
     }
     // One stop per agent while the sheet is open: the row keeps its button until the projection settles it.
     var requested by remember { mutableStateOf(emptySet<String>()) }

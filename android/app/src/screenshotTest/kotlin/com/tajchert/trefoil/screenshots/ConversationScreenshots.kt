@@ -26,7 +26,6 @@ import com.tajchert.trefoil.ui.QuickReplies
 import com.tajchert.trefoil.ui.ReadOnlySubagentBar
 import com.tajchert.trefoil.ui.RequestCard
 import com.tajchert.trefoil.ui.ThreadAgentsSheetContent
-import com.tajchert.trefoil.ui.TrefoilTheme
 import com.tajchert.trefoil.ui.LocalFixedClock
 import com.tajchert.trefoil.ui.SubagentTimelineRowContent
 import com.tajchert.trefoil.ui.ThinkingRow
@@ -48,7 +47,7 @@ private val fx = ConversationFixtures
 
 @Composable
 private fun Frame(dark: Boolean = false, content: @Composable () -> Unit) {
-    TrefoilTheme(darkTheme = dark) {
+    PinnedTheme(darkTheme = dark) {
         CompositionLocalProvider(LocalFixedClock provides fx.now) {
             Surface(Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.background) { content() }
         }
@@ -300,7 +299,7 @@ fun AgentsChip_Light() {
 @Composable
 private fun AgentsSheet(dark: Boolean) {
     val rows = agentRows(fx.roster(), providers = emptyList(), models = listOf(fx.model), now = 0L, canWrite = true)
-    TrefoilTheme(darkTheme = dark) {
+    PinnedTheme(darkTheme = dark) {
         Surface(Modifier.fillMaxWidth(), color = com.tajchert.trefoil.ui.Tf.colors.sheet) {
             ThreadAgentsSheetContent(rows, onOpen = {}, onStop = {})
         }

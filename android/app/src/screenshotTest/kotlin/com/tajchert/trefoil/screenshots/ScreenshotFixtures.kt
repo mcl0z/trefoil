@@ -13,10 +13,10 @@ import java.time.Instant
 
 /**
  * Fake data for preview screenshot tests. Never put real machines, tokens, threads or conversation
- * content here. Times are relative to render time ([ago]) so relative labels ("5m", "2h") stay stable.
+ * content here. Times count back from [PinnedTime.NOW] ([ago]), the instant [PinnedTheme] gives the UI, so relative labels ("5m", "2h") stay stable.
  */
 object ScreenshotFixtures {
-    fun ago(minutes: Long): String = Instant.now().minusSeconds(minutes * 60).toString()
+    fun ago(minutes: Long): String = PinnedTime.NOW.minusSeconds(minutes * 60).toString()
 
     val workstation = SavedEnvironment(id = "env-workstation", name = "Workstation", baseUrl = "https://workstation.example.test", accessToken = "fake-token")
     val laptop = SavedEnvironment(id = "env-laptop", name = "Laptop", baseUrl = "https://laptop.example.test", accessToken = "fake-token")

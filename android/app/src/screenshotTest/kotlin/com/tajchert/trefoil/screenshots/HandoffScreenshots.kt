@@ -28,13 +28,12 @@ import com.tajchert.trefoil.ui.HandoffUi
 import com.tajchert.trefoil.ui.LocalFixedClock
 import com.tajchert.trefoil.ui.ThreadHandoffBar
 import com.tajchert.trefoil.ui.ThreadMovedDivider
-import com.tajchert.trefoil.ui.TrefoilTheme
 
 private val fx = ConversationFixtures
 
 @Composable
 private fun Frame(dark: Boolean = false, content: @Composable () -> Unit) {
-    TrefoilTheme(darkTheme = dark) {
+    PinnedTheme(darkTheme = dark) {
         CompositionLocalProvider(LocalFixedClock provides fx.now) {
             Surface(Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.background) { content() }
         }

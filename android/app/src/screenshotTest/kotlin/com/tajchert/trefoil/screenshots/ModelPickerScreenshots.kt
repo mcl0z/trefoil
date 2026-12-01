@@ -15,7 +15,6 @@ import com.tajchert.trefoil.core.model.ModelPreferences
 import com.tajchert.trefoil.core.model.ProviderInstance
 import com.tajchert.trefoil.ui.ModelPickerContent
 import com.tajchert.trefoil.ui.Tf
-import com.tajchert.trefoil.ui.TrefoilTheme
 
 /** Live-catalog style models: Claude, Codex (GPT-6.x families) and Antigravity. */
 private object ModelPickerFixtures {
@@ -65,7 +64,7 @@ private fun Picker(
     loading: Boolean = false,
 ) {
     val fx = ModelPickerFixtures
-    TrefoilTheme(darkTheme = dark) {
+    PinnedTheme(darkTheme = dark) {
         ModelPickerContent(
             models, fx.providers, current, explicit, enabled, {}, {}, { _, _ -> }, Modifier.background(Tf.colors.sheet),
             preferences = prefs, canWriteSettings = canWriteSettings, initialQuery = query, startOnFavourites = startOnFavourites, threadSelection = threadSelection, loading = loading,

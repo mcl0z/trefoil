@@ -16,7 +16,6 @@ import com.tajchert.trefoil.core.model.ConversationMessage
 import com.tajchert.trefoil.core.model.joinCitationDraft
 import com.tajchert.trefoil.ui.ConversationComposer
 import com.tajchert.trefoil.ui.MessageRow
-import com.tajchert.trefoil.ui.TrefoilTheme
 
 private val fx = ConversationFixtures
 
@@ -32,7 +31,7 @@ private val SentText = joinCitationDraft("Please apply both to the sync code.", 
 
 @Composable
 private fun SentMessage(dark: Boolean) {
-    TrefoilTheme(darkTheme = dark) {
+    PinnedTheme(darkTheme = dark) {
         Surface(Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.background) {
             Column(Modifier.padding(16.dp)) { MessageRow(ConversationMessage("user-1", "user", SentText), stacked = false, showMetadata = false) }
         }
@@ -41,7 +40,7 @@ private fun SentMessage(dark: Boolean) {
 
 @Composable
 private fun CitationComposer(dark: Boolean) {
-    TrefoilTheme(darkTheme = dark) {
+    PinnedTheme(darkTheme = dark) {
         Surface(Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.background) {
             ConversationComposer(fx.chatState(), null, joinCitationDraft("Apply both.", Quotes), {}, false, false, {}, {}, { _, _ -> }, stop = {}, onSend = {},
                 onCancelQueued = {}, onSteerQueued = {}, onResumeQueue = {})

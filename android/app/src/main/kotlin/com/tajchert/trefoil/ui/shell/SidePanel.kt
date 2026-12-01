@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import com.tajchert.trefoil.core.model.ModelOption
 import com.tajchert.trefoil.core.model.ProviderInstance
 import com.tajchert.trefoil.core.model.SideThreadKind
+import com.tajchert.trefoil.ui.LocalFixedClock
 import com.tajchert.trefoil.ui.SubagentRoster
 import com.tajchert.trefoil.ui.Tf
 import com.tajchert.trefoil.ui.TfIcons
@@ -196,10 +197,11 @@ internal fun SidePanelAgents(
     roster: SubagentRoster, providers: List<ProviderInstance>, models: List<ModelOption>, canWrite: Boolean,
     onOpen: (String) -> Unit, onStop: (String) -> Unit, modifier: Modifier = Modifier,
 ) {
-    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    val fixedClock = LocalFixedClock.current
+    var now by remember { mutableLongStateOf(fixedClock ?: System.currentTimeMillis()) }
     LaunchedEffect(roster.liveCount > 0) {
-        now = System.currentTimeMillis()
-        while (roster.liveCount > 0) { delay(1000); now = System.currentTimeMillis() }
+        now = fixedClock ?: System.currentTimeMillis()
+        while (roster.liveCount > 0) { delay(1000); now = fixedClock ?: System.currentTimeMillis() }
     }
     var requested by remember { mutableStateOf(emptySet<String>()) }
     val rows = remember(roster, providers, models, now, canWrite, requested) {

@@ -275,7 +275,8 @@ internal fun NewThreadSheetContent(
         }
     }
     val hidden = filtered.size - shown.size
-    val now = remember { System.currentTimeMillis() }
+    val fixedClock = LocalFixedClock.current
+    val now = remember { fixedClock ?: System.currentTimeMillis() }
 
     // The layout pieces are shared by the one-column body (phone sheet, 520dp dialog) and the two-pane body (640dp dialog).
     val titleRow: @Composable () -> Unit = {

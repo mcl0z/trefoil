@@ -13,14 +13,13 @@ import androidx.compose.ui.unit.dp
 import com.android.tools.screenshot.PreviewTest
 import com.tajchert.trefoil.ui.ProviderMark
 import com.tajchert.trefoil.ui.Tf
-import com.tajchert.trefoil.ui.TrefoilTheme
 
 // Every T3 Code provider driver with a bundled mark, plus an unknown driver for the fallback.
 private val drivers = listOf("codex", "claudeAgent", "cursor", "grok", "opencode", "antigravity", "fx", "kiro", "muse", "pi", "acpRegistry", "unknown")
 
 @Composable
 private fun Marks(dark: Boolean) {
-    TrefoilTheme(darkTheme = dark) {
+    PinnedTheme(darkTheme = dark) {
         Column(Modifier.background(Tf.colors.bg).padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             drivers.chunked(6).forEach { row ->
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {

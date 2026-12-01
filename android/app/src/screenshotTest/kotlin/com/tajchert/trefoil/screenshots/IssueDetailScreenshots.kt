@@ -8,7 +8,6 @@ import androidx.compose.ui.tooling.preview.Preview
 import com.android.tools.screenshot.PreviewTest
 import com.tajchert.trefoil.IssueDetailUiState
 import com.tajchert.trefoil.IssueLinkAction
-import com.tajchert.trefoil.ui.TrefoilTheme
 import com.tajchert.trefoil.ui.issues.IssueDetailActions
 import com.tajchert.trefoil.ui.issues.IssueDetailContent
 import com.tajchert.trefoil.ui.issues.IssueLinkToolbarButton
@@ -18,7 +17,7 @@ import java.time.ZoneOffset
 
 @Composable
 private fun IssueDetailShot(state: IssueDetailUiState, dark: Boolean = false, extras: @Composable RowScope.() -> Unit = {}) {
-    TrefoilTheme(darkTheme = dark) {
+    PinnedTheme(darkTheme = dark) {
         CompositionLocalProvider(LocalIssueTimeZone provides ZoneOffset.UTC) {
             IssueDetailContent(state, IssueDetailActions({}, {}, {}, {}, {}, {}), toolbarExtras = extras)
         }

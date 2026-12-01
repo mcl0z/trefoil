@@ -90,7 +90,7 @@ object ReadmeFixtures {
 
     // ---- Orchestration conversation: Fable fans one task out to four providers ----
     /** Frozen "now" for live timers: 4m 12s into the run. */
-    val now: Long = Instant.parse("2026-01-01T10:04:12Z").toEpochMilli()
+    val now: Long = PinnedTime.nowMillis
     private const val RUN = "run-w"
     private const val RUN_STARTED = "2026-01-01T10:00:00Z"
     private fun at(seconds: Int) = Instant.parse(RUN_STARTED).plusSeconds(seconds.toLong()).toString()
@@ -192,7 +192,7 @@ object ReadmeFixtures {
     )
 
     // ---- Limits: four providers, Antigravity last ----
-    private val usageNow = System.currentTimeMillis()
+    private val usageNow = PinnedTime.nowMillis
     // +30s keeps "in 2h 5m" labels stable while rendering.
     private fun resetIn(minutes: Long) = Instant.ofEpochMilli(usageNow + minutes * 60_000 + 30_000).toString()
     private val checked = Instant.ofEpochMilli(usageNow - 2 * 60_000).toString()

@@ -281,7 +281,8 @@ internal fun ThreadList(
         inProject.filter { thread -> query.isBlank() || listOf(thread.title, thread.latestMessage, projects[thread.projectId]?.title.orEmpty(), thread.branch.orEmpty()).any { it.contains(query.trim(), ignoreCase = true) } }
     }
     var expanded by rememberSaveable(state.environment?.id) { mutableStateOf(defaultExpanded) }
-    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    val fixedClock = LocalFixedClock.current
+    var now by remember { mutableLongStateOf(fixedClock ?: System.currentTimeMillis()) }
     val shelves = remember(filtered, now) { threadShelves(filtered, now) }
     val sections = remember(shelves, filter) { threadSections(shelves, filter) }
     // Drafts belong to "All": the Needs you and Working chips are about threads.
@@ -299,7 +300,7 @@ internal fun ThreadList(
     LaunchedEffect(lifecycle, liveTiming, state.threads) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (coroutineContext.isActive) {
-                val current = System.currentTimeMillis()
+                val current = fixedClock ?: System.currentTimeMillis()
                 now = current
                 delay(nextThreadClockDelay(current, liveTiming, state.threads.mapNotNull { validThreadInstant(it.snoozedUntil) }))
             }

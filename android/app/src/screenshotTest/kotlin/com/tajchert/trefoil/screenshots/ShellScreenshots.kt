@@ -38,7 +38,6 @@ import com.tajchert.trefoil.ui.ShellMenuItems
 import com.tajchert.trefoil.ui.Tf
 import com.tajchert.trefoil.ui.ThreadList
 import com.tajchert.trefoil.ui.ThreadListEmpty
-import com.tajchert.trefoil.ui.TrefoilTheme
 import com.tajchert.trefoil.ui.ShellStart
 import com.tajchert.trefoil.ui.TrefoilApp
 import com.tajchert.trefoil.ui.UsageUiState
@@ -54,7 +53,7 @@ private const val NIGHT = Configuration.UI_MODE_NIGHT_YES
 
 @Composable
 private fun Phone(dark: Boolean = false, content: @Composable () -> Unit) {
-    TrefoilTheme(darkTheme = dark) { Box(Modifier.fillMaxSize().background(Tf.colors.bg)) { content() } }
+    PinnedTheme(darkTheme = dark) { Box(Modifier.fillMaxSize().background(Tf.colors.bg)) { content() } }
 }
 
 @Composable
@@ -184,10 +183,10 @@ private fun KeepConnectedMenu(dark: Boolean, checked: Boolean) = Phone(dark) {
 private fun App(
     state: ClientState = FormFactorFixtures.conversationState(), start: ShellStart = ShellStart(), fold: Fold? = null,
     usage: UsageUiState = UsageUiState(),
-) = CompositionLocalProvider(LocalFold provides fold) {
+) = PinnedClock { CompositionLocalProvider(LocalFold provides fold) {
     TrefoilApp(state, listOf(ScreenshotFixtures.workstation), { _, _, _ -> }, {}, {}, {}, {}, { _, _, _ -> }, null, {}, {}, {}, {}, {}, {}, {},
         usage = usage, start = start)
-}
+} }
 
 @PreviewTest @Preview(showBackground = true, widthDp = 800, heightDp = 1280)
 @Composable fun Tablet_App_RailPortrait_Light() = App()

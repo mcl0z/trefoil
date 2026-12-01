@@ -27,7 +27,6 @@ import com.tajchert.trefoil.ui.MachinesScreen
 import com.tajchert.trefoil.ui.ShellMenuItems
 import com.tajchert.trefoil.ui.Tf
 import com.tajchert.trefoil.ui.ThreadList
-import com.tajchert.trefoil.ui.TrefoilTheme
 
 // Entry points into the Limits & usage screen. DropdownMenu popups are not captured, so the menu items are
 // rendered in a Column with the same container color and shape as the real popup, overlaid on the screen.
@@ -36,7 +35,7 @@ private fun usageState(): ClientState = ShellFixtures.connected().copy(providers
 
 @Composable
 private fun Phone(content: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit) {
-    TrefoilTheme(darkTheme = false) { Box(Modifier.fillMaxSize().background(Tf.colors.bg)) { content() } }
+    PinnedTheme(darkTheme = false) { Box(Modifier.fillMaxSize().background(Tf.colors.bg)) { content() } }
 }
 
 @Composable
@@ -75,7 +74,7 @@ private fun amberState(): ClientState = ShellFixtures.connected().copy(providers
     ProviderInstance("claude", "claudeAgent", "Claude", usageLimits = ProviderUsageLimits("", listOf(UsageLimitWindow("weekly", "weekly", "Weekly", 75.0))))))
 
 @Composable
-private fun HeaderList(state: ClientState, dark: Boolean = false) = TrefoilTheme(darkTheme = dark) {
+private fun HeaderList(state: ClientState, dark: Boolean = false) = PinnedTheme(darkTheme = dark) {
     Box(Modifier.fillMaxSize().background(Tf.colors.bg)) { ThreadList(state, select = {}, create = {}, shell = ShellFixtures.noActions) }
 }
 

@@ -190,11 +190,12 @@ private fun UsageLimits(
 ) {
     val titleModifier = Modifier.padding(start = 2.dp).let { if (titleHeight != null) it.height(titleHeight) else it }
     val visible = providers.filter { it.enabled && it.usageLimits != null }
-    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    val fixedClock = LocalFixedClock.current
+    var now by remember { mutableLongStateOf(fixedClock ?: System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
         while (true) {
             kotlinx.coroutines.delay(60_000)
-            now = System.currentTimeMillis()
+            now = fixedClock ?: System.currentTimeMillis()
         }
     }
     val freshness = usageFreshness(visible.mapNotNull { it.usageLimits }, now)

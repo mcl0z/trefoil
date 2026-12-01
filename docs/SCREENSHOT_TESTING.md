@@ -69,11 +69,15 @@ sips --resampleWidth 1560 $D/Readme_Tablet_*.png --out docs/screenshots/tablet.p
 sips --resampleWidth 820 $D/Readme_Foldable_*.png --out docs/screenshots/foldable.png
 ```
 
+## Time
+
+Every preview renders at one instant, `PinnedTime.NOW` (`PinnedTime.kt`), in UTC. Fixtures count back from it (`ScreenshotFixtures.ago`, usage resets, draft times), and `PinnedTheme`/`PinnedClock` hand it to the UI through `LocalFixedClock` and `LocalIssueClock`, so "3m", "resets in 2h 5m" and clock times such as "16:40" never depend on when or where the suite runs. Never read `System.currentTimeMillis()` or `Instant.now()` in a fixture; a screen that reads the wall clock itself must honour `LocalFixedClock`. A preview may still provide its own `LocalFixedClock` inside (Conversation previews freeze a run's live timer that way).
+
 ## Adding a preview test
 
 1. Use the file for the area, or add one named after it (`UsageScreenshots.kt`). Put area-specific fake data in a matching `*Fixtures.kt`.
 2. Write a top-level function with `@PreviewTest` and `@Preview`, named `<Area>_<State>[_Light|_Dark]`, for example `DownloadFileCard_Downloading_Light`.
-3. Wrap it in `TrefoilTheme(darkTheme = …)` and pass fixture state.
+3. Wrap it in `PinnedTheme(darkTheme = …)` (or `PinnedClock { … }` around `TrefoilApp`, which brings its own theme) and pass fixture state. Both pin the clock and zone, see "Time" below.
 4. Run the update task for just that file, open the new PNG, then run the validate task.
 5. Commit the Kotlin and the PNGs together.
 

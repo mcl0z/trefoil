@@ -98,9 +98,8 @@ internal object FormFactorFixtures {
         requests = listOf(cf.approval),
     )
 
-    // Usage and screen data are built here, at call time, rather than read from UsageFixtures: that object captures the
-    // wall clock when first touched, and touching it this early would shift the reset labels of Usage_Limits_* later in the run.
-    private fun at(minutes: Long) = Instant.ofEpochMilli(System.currentTimeMillis() + minutes * 60_000 + 30_000).toString()
+    // Usage and screen data are built here rather than read from UsageFixtures; both count from PinnedTime.
+    private fun at(minutes: Long) = Instant.ofEpochMilli(PinnedTime.nowMillis + minutes * 60_000 + 30_000).toString()
     private fun window(id: String, kind: String, label: String, used: Double, resetMin: Long) = UsageLimitWindow(id, kind, label, used, at(resetMin), null)
 
     private fun usageProviders() = listOf(

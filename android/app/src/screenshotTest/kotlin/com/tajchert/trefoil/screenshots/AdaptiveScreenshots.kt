@@ -14,7 +14,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.android.tools.screenshot.PreviewTest
 import com.tajchert.trefoil.ui.Tf
-import com.tajchert.trefoil.ui.TrefoilTheme
 import com.tajchert.trefoil.ui.TrefoilType
 import com.tajchert.trefoil.ui.adaptive.TfTwoPane
 import com.tajchert.trefoil.ui.adaptive.rememberTwoPaneState
@@ -26,7 +25,7 @@ private fun Pane(label: String, color: (com.tajchert.trefoil.ui.TrefoilColors) -
     Box(Modifier.fillMaxSize().background(color(Tf.colors)).padding(16.dp)) { Text(label, style = TrefoilType.meta, color = Tf.colors.text) }
 
 @Composable
-private fun TwoPanes(width: Dp = 340.dp, dark: Boolean = false, locked: Boolean = false, hinge: Dp = 0.dp) = TrefoilTheme(darkTheme = dark) {
+private fun TwoPanes(width: Dp = 340.dp, dark: Boolean = false, locked: Boolean = false, hinge: Dp = 0.dp) = PinnedTheme(darkTheme = dark) {
     // Rail colour behind the panes so the empty hinge band is visible in the locked preview.
     Box(Modifier.fillMaxSize().background(Tf.colors.rail)) {
         TfTwoPane(rememberTwoPaneState(width), defaultStartWidth = 340.dp, start = { Pane("List") { it.bg } }, end = { Pane("Conversation") { it.s1 } },

@@ -10,12 +10,11 @@ import androidx.compose.ui.tooling.preview.Preview
 import com.android.tools.screenshot.PreviewTest
 import com.tajchert.trefoil.core.model.DiffDocument
 import com.tajchert.trefoil.ui.Tf
-import com.tajchert.trefoil.ui.TrefoilTheme
 import com.tajchert.trefoil.ui.diff.DiffViewer
 
 @Composable
 private fun DiffShot(document: DiffDocument, dark: Boolean = false, wrap: Boolean = false, toolbar: Boolean = false) {
-    TrefoilTheme(darkTheme = dark) {
+    PinnedTheme(darkTheme = dark) {
         Box(Modifier.fillMaxSize().background(Tf.colors.bg)) {
             DiffViewer(document, wrap = wrap, onWrapChange = if (toolbar) ({}) else null)
         }

@@ -14,7 +14,6 @@ import androidx.compose.foundation.background
 import androidx.compose.material3.Text
 import com.android.tools.screenshot.PreviewTest
 import com.tajchert.trefoil.ui.Tf
-import com.tajchert.trefoil.ui.TrefoilTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.foundation.layout.Arrangement
 import com.tajchert.trefoil.ui.adaptive.LocalCompactHeight
@@ -27,7 +26,7 @@ import com.tajchert.trefoil.ui.ports.TunnelBrowserLayout
 
 @Composable
 private fun PortsShot(state: PortsUiState, dark: Boolean = false) {
-    TrefoilTheme(darkTheme = dark) { PortsScreen(state, PortsFixtures.actions) }
+    PinnedTheme(darkTheme = dark) { PortsScreen(state, PortsFixtures.actions) }
 }
 
 @PreviewTest
@@ -92,7 +91,7 @@ fun Ports_ReadOnly_Light() { PortsShot(PortsFixtures.readOnly) }
 
 @Composable
 private fun ChipShot(content: @Composable () -> Unit) {
-    TrefoilTheme { Column(Modifier.background(Tf.colors.bg).padding(16.dp)) { content() } }
+    PinnedTheme { Column(Modifier.background(Tf.colors.bg).padding(16.dp)) { content() } }
 }
 
 @PreviewTest
@@ -109,13 +108,13 @@ fun ThreadPortsChip_Multiple_Light() { ChipShot { ThreadPortsChip(listOf(PortsFi
 @Preview(showBackground = true, widthDp = 400, heightDp = 80, uiMode = Configuration.UI_MODE_NIGHT_YES)
 @Composable
 fun ThreadPortsChip_Single_Dark() {
-    TrefoilTheme(darkTheme = true) { Column(Modifier.background(Tf.colors.bg).padding(16.dp)) { ThreadPortsChip(listOf(PortsFixtures.vite), onClick = {}) } }
+    PinnedTheme(darkTheme = true) { Column(Modifier.background(Tf.colors.bg).padding(16.dp)) { ThreadPortsChip(listOf(PortsFixtures.vite), onClick = {}) } }
 }
 
 /** The WebView itself does not render under Layoutlib, so a placeholder stands in for the page. */
 @Composable
 private fun BrowserShot(error: String? = null, loading: Boolean = false, dark: Boolean = false) {
-    TrefoilTheme(darkTheme = dark) {
+    PinnedTheme(darkTheme = dark) {
         TunnelBrowserLayout(
             title = "vite", address = "http://localhost:5173/", canGoBack = true, canGoForward = false,
             loading = loading, progress = 60, error = error,
@@ -152,7 +151,7 @@ private val openVite = PortBrowserState("env-workstation", 5173, "http://localho
 
 @Composable
 private fun DevServersShot(state: PortsUiState, browser: PortBrowserState?, hosted: Boolean = false, dark: Boolean = false, compactHeight: Boolean = false) {
-    TrefoilTheme(darkTheme = dark) {
+    PinnedTheme(darkTheme = dark) {
         CompositionLocalProvider(LocalCompactHeight provides compactHeight) {
             DevServersPaneLayout(state, PortsFixtures.actions, browser, hosted) { url, title, singleToolbar ->
                 TunnelBrowserLayout(

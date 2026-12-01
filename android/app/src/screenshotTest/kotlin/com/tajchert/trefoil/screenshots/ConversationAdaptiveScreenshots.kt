@@ -13,7 +13,6 @@ import com.tajchert.trefoil.core.model.ClientState
 import com.tajchert.trefoil.ui.ComposerDraftUi
 import com.tajchert.trefoil.ui.Conversation
 import com.tajchert.trefoil.ui.LocalFixedClock
-import com.tajchert.trefoil.ui.TrefoilTheme
 import com.tajchert.trefoil.ui.adaptive.LocalCompactHeight
 
 /**
@@ -25,7 +24,7 @@ private const val NIGHT = Configuration.UI_MODE_NIGHT_YES
 
 @Composable
 private fun Pane(state: ClientState, dark: Boolean = false, compactHeight: Boolean = false, drafts: ComposerDraftUi = ComposerDraftUi()) {
-    TrefoilTheme(darkTheme = dark) {
+    PinnedTheme(darkTheme = dark) {
         CompositionLocalProvider(LocalFixedClock provides fx.now, LocalCompactHeight provides compactHeight) {
             Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                 Conversation(state, send = {}, interrupt = {}, respond = { _, _, _ -> }, onBack = {}, onOpenAgents = null, onOpenThread = {}, composerDrafts = drafts)

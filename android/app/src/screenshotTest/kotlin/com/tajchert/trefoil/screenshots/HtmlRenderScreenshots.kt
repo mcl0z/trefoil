@@ -14,7 +14,6 @@ import com.tajchert.trefoil.core.model.ClientState
 import com.tajchert.trefoil.core.model.HtmlRenderReference
 import com.tajchert.trefoil.core.model.ToolActivity
 import com.tajchert.trefoil.ui.Conversation
-import com.tajchert.trefoil.ui.TrefoilTheme
 import com.tajchert.trefoil.ui.htmlrender.HtmlRenderCardContent
 import com.tajchert.trefoil.ui.htmlrender.HtmlRenderState
 
@@ -22,7 +21,7 @@ private val reference = HtmlRenderReference(attachmentId = "att-demo", title = "
 
 @Composable
 private fun CardShot(state: HtmlRenderState, dark: Boolean, canRetry: Boolean = false) {
-    TrefoilTheme(darkTheme = dark) {
+    PinnedTheme(darkTheme = dark) {
         Surface(Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.background) {
             HtmlRenderCardContent(reference, state, Modifier.padding(16.dp), canRetry = canRetry)
         }
@@ -43,7 +42,7 @@ private fun renderState(): ClientState {
 
 @Composable
 private fun ConversationShot(dark: Boolean) {
-    TrefoilTheme(darkTheme = dark) {
+    PinnedTheme(darkTheme = dark) {
         Surface(Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.background) {
             Conversation(renderState(), send = {}, interrupt = {}, respond = { _, _, _ -> }, onBack = {}, onOpenAgents = null)
         }

@@ -15,7 +15,7 @@ import java.time.Instant
 
 /** Fake usage and screen-session data for preview screenshots. */
 object UsageFixtures {
-    private val now = System.currentTimeMillis()
+    private val now = PinnedTime.nowMillis
     // Fixed so the chart's date labels do not change from day to day.
     private val reportNow = Instant.parse("2026-06-15T12:00:00Z").toEpochMilli()
 

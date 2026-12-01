@@ -15,7 +15,6 @@ import com.tajchert.trefoil.core.model.SavedEnvironment
 import com.tajchert.trefoil.ui.MachinesScreen
 import com.tajchert.trefoil.ui.PairDialog
 import com.tajchert.trefoil.ui.Tf
-import com.tajchert.trefoil.ui.TrefoilTheme
 
 private const val NIGHT = Configuration.UI_MODE_NIGHT_YES
 
@@ -29,7 +28,7 @@ private val chooserProbes = ShellFixtures.probes + (RouteFixtures.lanWithTunnel.
 /** The screen alone, as the shell gives it room beside the rail: no back arrow unless [back]. */
 @Composable
 private fun MachinesShot(saved: List<SavedEnvironment>, state: ClientState, dark: Boolean = false, back: Boolean = false, probes: Map<String, MachineProbe> = emptyMap()) =
-    TrefoilTheme(darkTheme = dark) {
+    PinnedTheme(darkTheme = dark) {
         Box(Modifier.fillMaxSize().background(Tf.colors.bg)) {
             MachinesScreen(state, saved, onConnect = {}, onForget = {}, onPair = {}, onSsh = {}, onDisconnect = {}, onBack = if (back) ({}) else null, probes = probes, onOpenUsage = {})
         }
@@ -37,7 +36,7 @@ private fun MachinesShot(saved: List<SavedEnvironment>, state: ClientState, dark
 
 @Composable
 private fun PairShot(dark: Boolean = false, privateHttp: Boolean = true) =
-    TrefoilTheme(darkTheme = dark) {
+    PinnedTheme(darkTheme = dark) {
         Box(Modifier.fillMaxSize().background(Tf.colors.bg)) {
             MachinesScreen(connectedState, connectedSaved, onConnect = {}, onForget = {}, onPair = {}, onSsh = {}, onDisconnect = {}, onBack = null, probes = chooserProbes, onOpenUsage = {})
             // Fake link: the pairing link is masked in the field and never leaves the preview.

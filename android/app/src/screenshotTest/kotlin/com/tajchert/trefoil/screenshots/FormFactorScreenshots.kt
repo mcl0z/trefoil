@@ -25,10 +25,12 @@ private const val NIGHT = Configuration.UI_MODE_NIGHT_YES
 private fun Shell(
     state: ClientState, saved: List<SavedEnvironment> = listOf(ScreenshotFixtures.workstation), start: ShellStart = ShellStart(),
     usage: UsageUiState = UsageUiState(), probes: Map<String, MachineProbe> = emptyMap(),
-) = TrefoilApp(
-    state, saved, { _, _, _ -> }, {}, {}, {}, {}, { _, _, _ -> }, null, {}, {}, {}, {}, {}, {}, {},
-    machineProbes = probes, usage = usage, start = start,
-)
+) = PinnedClock {
+    TrefoilApp(
+        state, saved, { _, _, _ -> }, {}, {}, {}, {}, { _, _, _ -> }, null, {}, {}, {}, {}, {}, {}, {},
+        machineProbes = probes, usage = usage, start = start,
+    )
+}
 
 // ThreadsConversation
 @PreviewTest @Preview(showBackground = true, widthDp = 673, heightDp = 841)

@@ -25,7 +25,6 @@ import com.tajchert.trefoil.ui.Tf
 import com.tajchert.trefoil.ui.ThreadAgentsSheetContent
 import com.tajchert.trefoil.ui.ThreadList
 import com.tajchert.trefoil.ui.TrefoilApp
-import com.tajchert.trefoil.ui.TrefoilTheme
 import com.tajchert.trefoil.ui.UsageScreen
 import com.tajchert.trefoil.ui.agentRows
 import com.tajchert.trefoil.ui.subagentRoster
@@ -40,7 +39,7 @@ private val rx = ReadmeFixtures
 
 @Composable
 private fun ReadmeFrame(dark: Boolean, content: @Composable () -> Unit) {
-    TrefoilTheme(darkTheme = dark) {
+    PinnedTheme(darkTheme = dark) {
         CompositionLocalProvider(LocalFixedClock provides rx.now) {
             Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) { content() }
         }
@@ -56,8 +55,7 @@ private fun ReadmeConversation(state: ClientState, showAgentsChip: Boolean = fal
 @Preview(showBackground = true, widthDp = 400, heightDp = 880, uiMode = Configuration.UI_MODE_NIGHT_YES)
 @Composable
 fun Readme_Threads_Dark() {
-    // Thread rows count time from the real clock, so they use relative fixture times instead of the frozen clock.
-    TrefoilTheme(darkTheme = true) { ThreadList(rx.threadListState(), select = {}, create = {}) }
+    PinnedTheme(darkTheme = true) { ThreadList(rx.threadListState(), select = {}, create = {}) }
 }
 
 @PreviewTest
@@ -103,14 +101,13 @@ fun Readme_Approval_Light() = ReadmeFrame(dark = false) { ReadmeConversation(rx.
 @Preview(showBackground = true, widthDp = 400, heightDp = 880, uiMode = Configuration.UI_MODE_NIGHT_YES)
 @Composable
 fun Readme_Usage_Dark() {
-    TrefoilTheme(darkTheme = true) {
+    PinnedTheme(darkTheme = true) {
         UsageScreen(rx.usageState(), UsageFixtures.usage(), onBack = {}, onRefresh = {}, onSelectRange = {}, onRetry = {}, initialTab = 0)
     }
 }
 
 /**
- * The whole app around the full thread list: the README's tablet and foldable images. The selected thread is one without a live
- * timer: the list counts from the real clock and the conversation from the frozen one, and one thread cannot satisfy both.
+ * The whole app around the full thread list: the README's tablet and foldable images.
  */
 @Composable
 private fun ReadmeShell(state: ClientState) {

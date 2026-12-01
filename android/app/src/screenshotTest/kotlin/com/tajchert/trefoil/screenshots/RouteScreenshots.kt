@@ -13,14 +13,13 @@ import com.tajchert.trefoil.core.model.RouteKind
 import com.tajchert.trefoil.core.model.SavedEnvironment
 import com.tajchert.trefoil.ui.MachinesScreen
 import com.tajchert.trefoil.ui.Tf
-import com.tajchert.trefoil.ui.TrefoilTheme
 
 private const val NIGHT = Configuration.UI_MODE_NIGHT_YES
 
 /** Machines list with one saved machine whose route list is expanded. */
 @Composable
 private fun RouteMachine(environment: SavedEnvironment, state: ClientState, dark: Boolean = false) =
-    TrefoilTheme(darkTheme = dark) {
+    PinnedTheme(darkTheme = dark) {
         Box(Modifier.fillMaxSize().background(Tf.colors.bg)) {
             MachinesScreen(state, listOf(environment), onConnect = {}, onForget = {}, onPair = {}, onSsh = {}, onDisconnect = {}, onBack = {}, expandedRoutes = setOf(environment.id))
         }

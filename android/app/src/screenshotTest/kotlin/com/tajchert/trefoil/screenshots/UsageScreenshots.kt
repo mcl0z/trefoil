@@ -11,7 +11,6 @@ import com.tajchert.trefoil.core.model.UsageFailure
 import com.tajchert.trefoil.core.model.UsageRange
 import com.tajchert.trefoil.ui.UsageScreen
 import com.tajchert.trefoil.ui.UsageUiState
-import com.tajchert.trefoil.ui.TrefoilTheme
 
 @Composable
 private fun UsageShot(
@@ -20,7 +19,7 @@ private fun UsageShot(
     base: ClientState = UsageFixtures.state(providers),
 ) {
     val state = base
-    TrefoilTheme(darkTheme = dark) {
+    PinnedTheme(darkTheme = dark) {
         UsageScreen(if (offline) state.copy(connection = ConnectionStatus.Disconnected, canRead = false, canWrite = false) else state, usage, onBack = if (back) ({}) else null, onRefresh = {}, onSelectRange = {}, onRetry = {}, initialTab = tab)
     }
 }

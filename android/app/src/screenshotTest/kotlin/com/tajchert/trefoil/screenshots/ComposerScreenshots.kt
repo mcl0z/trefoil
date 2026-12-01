@@ -15,13 +15,12 @@ import com.tajchert.trefoil.core.model.PromptSuggestion
 import com.tajchert.trefoil.ui.PromptSuggestionUi
 import com.tajchert.trefoil.ui.adaptive.LocalCompactHeight
 import com.tajchert.trefoil.ui.ConversationComposer
-import com.tajchert.trefoil.ui.TrefoilTheme
 
 private val fx = ConversationFixtures
 
 @Composable
 private fun Composer(state: ClientState, text: String = "", dark: Boolean = false, stopPending: Boolean = false, compactHeight: Boolean = false, hint: PromptSuggestionUi = PromptSuggestionUi()) {
-    TrefoilTheme(darkTheme = dark) {
+    PinnedTheme(darkTheme = dark) {
         Surface(Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.background) {
             CompositionLocalProvider(LocalCompactHeight provides compactHeight) {
                 ConversationComposer(state, null, text, {}, false, stopPending, {}, {}, { _, _ -> }, stop = {}, onSend = {},

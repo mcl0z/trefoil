@@ -50,6 +50,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.tajchert.trefoil.core.model.ClientState
+import com.tajchert.trefoil.ui.LocalFixedClock
 import com.tajchert.trefoil.core.model.ConnectionStatus
 import com.tajchert.trefoil.core.model.PrAction
 import com.tajchert.trefoil.core.model.PrCheck
@@ -177,7 +178,8 @@ internal fun PullRequestPanel(state: ClientState, ui: PullRequestUi, onClose: ((
     val handlers = remember(ui, key) {
         PrActionHandlers(onRun = { action, method -> ui.runAction(key, action, method) }, onComment = { body -> ui.comment(key, body) })
     }
-    val nowMillis = remember(panel.lastUpdatedMillis, live) { System.currentTimeMillis() }
+    val fixedClock = LocalFixedClock.current
+    val nowMillis = remember(panel.lastUpdatedMillis, live) { fixedClock ?: System.currentTimeMillis() }
     val env = PrPanelEnv(
         live = live, nowMillis = nowMillis, actions = prActionsModel(panel, state, key.number), files = loader.state, viewed = viewedLoader.state, hideViewed = hideViewed, canMarkViewed = canMarkViewedFiles(state),
         checksSupported = state.pullRequestChecksSupported, localError = errors[key], busy = key in busyKeys,

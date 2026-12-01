@@ -17,7 +17,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.android.tools.screenshot.PreviewTest
 import com.tajchert.trefoil.ui.Tf
-import com.tajchert.trefoil.ui.TrefoilTheme
 import com.tajchert.trefoil.ui.shell.KeyboardShortcutsContent
 
 /**
@@ -27,7 +26,7 @@ import com.tajchert.trefoil.ui.shell.KeyboardShortcutsContent
 private const val DARK = Configuration.UI_MODE_NIGHT_YES
 
 @Composable
-private fun ShortcutsDialog(width: Dp, height: Dp, dark: Boolean) = TrefoilTheme(darkTheme = dark) {
+private fun ShortcutsDialog(width: Dp, height: Dp, dark: Boolean) = PinnedTheme(darkTheme = dark) {
     Box(Modifier.fillMaxSize().background(Tf.colors.bg)) {
         Box(Modifier.fillMaxSize().background(Tf.colors.scrim), contentAlignment = Alignment.Center) {
             Surface(

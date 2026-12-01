@@ -15,7 +15,6 @@ import com.tajchert.trefoil.core.model.ThreadIssueLink
 import com.tajchert.trefoil.ui.ShellStart
 import com.tajchert.trefoil.ui.Tf
 import com.tajchert.trefoil.ui.TrefoilApp
-import com.tajchert.trefoil.ui.TrefoilTheme
 import com.tajchert.trefoil.ui.adaptive.Fold
 import com.tajchert.trefoil.ui.adaptive.LocalFold
 import com.tajchert.trefoil.ui.issues.ThreadIssueChip
@@ -23,24 +22,24 @@ import com.tajchert.trefoil.ui.issues.ThreadIssueLinksContent
 
 @Composable
 private fun ChipFrame(dark: Boolean = false, links: List<ThreadIssueLink>) {
-    TrefoilTheme(darkTheme = dark) {
+    PinnedTheme(darkTheme = dark) {
         Surface(Modifier.fillMaxWidth(), color = Tf.colors.bg) { Column(Modifier.padding(16.dp)) { ThreadIssueChip(links, onClick = {}) } }
     }
 }
 
 @Composable
 private fun SheetFrame(dark: Boolean, onUnlink: ((ThreadIssueLink) -> Unit)? = null) {
-    TrefoilTheme(darkTheme = dark) {
+    PinnedTheme(darkTheme = dark) {
         Surface(Modifier.fillMaxWidth(), color = Tf.colors.sheet) { ThreadIssueLinksContent(IssueFixtures.three, onOpen = {}, onUnlink = onUnlink) }
     }
 }
 
 /** The thread screen with linked issues on the selected thread; the header budget decides whether the chip fits. */
 @Composable
-private fun App(links: List<ThreadIssueLink>, fold: Fold? = null) = CompositionLocalProvider(LocalFold provides fold) {
+private fun App(links: List<ThreadIssueLink>, fold: Fold? = null) = PinnedClock { CompositionLocalProvider(LocalFold provides fold) {
     TrefoilApp(IssueFixtures.withIssues(FormFactorFixtures.conversationState(), links), listOf(ScreenshotFixtures.workstation),
         { _, _, _ -> }, {}, {}, {}, {}, { _, _, _ -> }, null, {}, {}, {}, {}, {}, {}, {}, start = ShellStart(showThread = true))
-}
+} }
 
 /** One linked issue: its key. */
 @PreviewTest @Preview(showBackground = true, widthDp = 200, heightDp = 64)

@@ -8,7 +8,6 @@ import com.android.tools.screenshot.PreviewTest
 import com.tajchert.trefoil.IssueListUiState
 import com.tajchert.trefoil.ui.ShellStart
 import com.tajchert.trefoil.ui.TrefoilApp
-import com.tajchert.trefoil.ui.TrefoilTheme
 import com.tajchert.trefoil.ui.issues.IssueListActions
 import com.tajchert.trefoil.ui.issues.IssuesScreen
 import com.tajchert.trefoil.ui.issues.IssuesUi
@@ -19,7 +18,7 @@ private val pinnedClock: () -> Long = { Instant.parse(IssueListFixtures.NOW).toE
 
 @Composable
 private fun IssueListShot(state: IssueListUiState, dark: Boolean = false, selected: Boolean = false) {
-    TrefoilTheme(darkTheme = dark) {
+    PinnedTheme(darkTheme = dark) {
         CompositionLocalProvider(LocalIssueClock provides pinnedClock) {
             IssuesScreen(state, ScreenshotFixtures.projects, IssueDetailFixtures.ref.takeIf { selected }, IssueListActions({}, {}, {}, {}, {}, onBack = {}))
         }
@@ -88,8 +87,10 @@ fun IssueList_TrackerFailed_Dark() { IssueListShot(IssueListFixtures.trackerFail
 fun IssueList_TwoPane_Light() {
     val state = FormFactorFixtures.listState().copy(issuesSupported = true)
     val issues = IssuesUi(IssueListFixtures.list, IssueDetailFixtures.header.copy(environmentId = IssueListFixtures.ENV))
-    CompositionLocalProvider(LocalIssueClock provides pinnedClock) {
-        TrefoilApp(state, listOf(ScreenshotFixtures.workstation), { _, _, _ -> }, {}, {}, {}, {}, { _, _, _ -> }, null, {}, {}, {}, {}, {}, {}, {},
-            issues = issues, start = ShellStart(showIssues = true))
+    PinnedClock {
+        CompositionLocalProvider(LocalIssueClock provides pinnedClock) {
+            TrefoilApp(state, listOf(ScreenshotFixtures.workstation), { _, _, _ -> }, {}, {}, {}, {}, { _, _, _ -> }, null, {}, {}, {}, {}, {}, {}, {},
+                issues = issues, start = ShellStart(showIssues = true))
+        }
     }
 }

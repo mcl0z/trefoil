@@ -7,7 +7,6 @@ import com.android.tools.screenshot.PreviewTest
 import com.tajchert.trefoil.core.model.CheckpointFile
 import com.tajchert.trefoil.core.model.CheckpointStatus
 import com.tajchert.trefoil.core.model.ThreadCheckpoint
-import com.tajchert.trefoil.ui.TrefoilTheme
 import com.tajchert.trefoil.ui.diff.ChangesContent
 import com.tajchert.trefoil.ui.diff.TurnDiffState
 import com.tajchert.trefoil.ui.diff.newestFirst
@@ -32,7 +31,7 @@ private fun ChangesShot(
     dark: Boolean = false, turns: List<ThreadCheckpoint> = ChangesFixtures.turns, selected: Int? = 3, diff: TurnDiffState? = TurnDiffState.Loaded(DiffFixtures.small),
     twoPane: Boolean? = null, onClose: (() -> Unit)? = {}, offline: Boolean = false,
 ) {
-    TrefoilTheme(darkTheme = dark) {
+    PinnedTheme(darkTheme = dark) {
         ChangesContent(
             turns = turns, selectedTurn = selected, onSelectTurn = {}, diff = diff, offline = offline, onReload = {},
             hideTests = false, onHideTestsChange = {}, wrap = false, onWrapChange = {}, onClose = onClose, twoPane = twoPane,
