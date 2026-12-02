@@ -480,11 +480,16 @@ internal fun Conversation(
             goTo = { citation -> latestCitedIndex(citation)?.let { index -> following = false; scope.launch { list.animateScrollToItem(index) } } },
         )
     }
+    // MCP sign-in scoped to this conversation: the read-only inspector never signs in, and the sheet shows only where it was opened.
+    val appMcpSignIn = LocalMcpSignIn.current
+    val mcpSignIn = remember(appMcpSignIn, readOnly, draft == null, state.selectedThreadId) {
+        appMcpSignIn.forConversation(state.selectedThreadId?.takeIf { draft == null && !readOnly })
+    }
     // The layout follows the width of the pane this conversation is given, never the window: a pane under 600dp is the phone UI.
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val layout = remember(maxWidth) { conversationLayoutFor(maxWidth.value) }
         val compactHeight = LocalCompactHeight.current
-        CompositionLocalProvider(LocalFileDownloadUi provides fileDownloadUi, LocalContentColor provides c.text, LocalConversationLayout provides layout, LocalAssistantCiting provides assistantCiting, LocalThreadReferenceLinks provides referenceLinks) {
+        CompositionLocalProvider(LocalFileDownloadUi provides fileDownloadUi, LocalContentColor provides c.text, LocalConversationLayout provides layout, LocalAssistantCiting provides assistantCiting, LocalThreadReferenceLinks provides referenceLinks, LocalMcpSignIn provides mcpSignIn) {
             val citedMessage = citingMessageId?.let { id -> state.messages.find { it.id == id && it.role == "assistant" && !it.streaming } }
             if (citedMessage != null && citeEnvironment != null && citeThread != null) {
                 CiteSheet(remember(citedMessage.text) { renderedAssistantText(citedMessage.text) }, { citingMessageId = null }) { selector, comment ->
@@ -552,7 +557,7 @@ internal fun Conversation(
                 } }
                 // The composer owns its bottom insets: it rides above the keyboard, or above the navigation bar when closed.
                 Column(Modifier.windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))) {
-                    LocalMcpSignIn.current.let { mcp -> mcp.sheet?.let { McpSignInSheet(it, mcp) } }
+                    mcpSignIn.sheet?.let { McpSignInSheet(it, mcpSignIn) }
                     if (readOnlyNotice != null) { ReadOnlyInspectorBar(readOnlyNotice); return@Column }
                     handoff.sheetThreadId?.takeIf { !readOnly && draft == null && it == state.selectedThreadId }?.let { ContinueElsewhereSheet(it, handoff) }
                     if (selectedHandoff != null && state.selectedThreadId != null) { ThreadHandoffBar(selectedHandoff, state.selectedThreadId!!, handoff); if (selectedHandoff.closesComposer) return@Column }

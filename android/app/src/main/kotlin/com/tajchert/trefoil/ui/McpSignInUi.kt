@@ -33,24 +33,40 @@ import java.time.Instant
 /** Where the open sheet is: [Open] asks for the sign-in page, [Paste] waits for the address the browser landed on. */
 enum class McpSignInStep { Open, Paste }
 
-/** The open MCP sign-in sheet; [token] changes with every opening so a field never carries a pasted address over. */
+/**
+ * The open MCP sign-in sheet, opened from the conversation of [conversationThreadId]. [token] changes with every opening and
+ * [challenge] with every new authorization page, so the field never carries a pasted address over to another challenge.
+ */
 @Immutable
-data class McpSignInSheetUi(val token: Long, val server: String, val step: McpSignInStep, val busy: Boolean = false, val error: String? = null)
+data class McpSignInSheetUi(
+    val token: Long, val server: String, val step: McpSignInStep, val busy: Boolean = false, val error: String? = null,
+    val conversationThreadId: String = "", val challenge: Int = 0,
+)
 
 /**
  * MCP sign-in for the conversation's `system_notice` rows (T3 `mcpSignIn`). [canSignIn] is `providers:manage` on a live connection;
- * [signedIn] maps [mcpSignInKey] to the `signedInAt` remembered for this environment (memory only).
+ * [signedIn] maps [mcpSignInKey] to the `signedInAt` remembered for this environment (memory only). [conversationThreadId] is set by
+ * the conversation that hosts the rows ([forConversation]); a sheet opens there and is shown only there.
  */
 @Immutable
 data class McpSignInUi(
     val canSignIn: Boolean = false,
     val signedIn: Map<String, String> = emptyMap(),
     val sheet: McpSignInSheetUi? = null,
-    val onSignIn: (target: McpSignInTarget, noticeUpdatedAt: String?) -> Unit = { _, _ -> },
+    val conversationThreadId: String? = null,
+    val onSignIn: (target: McpSignInTarget, conversationThreadId: String) -> Unit = { _, _ -> },
     val onOpenPage: () -> Unit = {},
     val onFinish: (callbackUrl: String) -> Unit = {},
     val onClose: () -> Unit = {},
 )
+
+/**
+ * The app-wide sign-in seen from one conversation: null (the read-only inspector, a draft) offers no sign-in and hosts no sheet;
+ * otherwise only the sheet opened from [threadId] shows.
+ */
+fun McpSignInUi.forConversation(threadId: String?): McpSignInUi =
+    if (threadId == null) copy(canSignIn = false, sheet = null, conversationThreadId = null)
+    else copy(sheet = sheet?.takeIf { it.conversationThreadId == threadId }, conversationThreadId = threadId)
 
 val LocalMcpSignIn = staticCompositionLocalOf { McpSignInUi() }
 
@@ -81,7 +97,7 @@ internal fun McpSignInSheet(sheet: McpSignInSheetUi, ui: McpSignInUi) {
 internal fun McpSignInContent(sheet: McpSignInSheetUi, ui: McpSignInUi) {
     val c = Tf.colors
     // Never saved: the address carries an authorization code and must not outlive the sheet in saved state.
-    var callback by remember(sheet.token) { mutableStateOf("") }
+    var callback by remember(sheet.token, sheet.challenge) { mutableStateOf("") }
     val pasting = sheet.step == McpSignInStep.Paste
     Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp).testTag("mcp-sign-in"), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Sign in to ${sheet.server}", style = MaterialTheme.typography.titleMedium)

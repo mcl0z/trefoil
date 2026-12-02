@@ -2,6 +2,7 @@ package com.tajchert.trefoil
 
 import com.tajchert.trefoil.core.model.*
 import com.tajchert.trefoil.ui.McpSignInStep
+import com.tajchert.trefoil.ui.forConversation
 import com.tajchert.trefoil.ui.isSignedIn
 import com.tajchert.trefoil.ui.mcpNoticeSignedIn
 import kotlinx.coroutines.*
@@ -46,7 +47,7 @@ class McpSignInControllerTest {
     @Test fun openingThePageThenFinishingSignsIn() = run { fake, controller ->
         controller.open(target)
         controller.openPage()
-        assertEquals("https://auth.example/a", withTimeout(5000) { controller.pageOpens.first() })
+        assertEquals("https://auth.example/a", controller.pageToOpen(withTimeout(5000) { controller.pageOpens.first() }))
         val pasting = controller.state.first { it.sheet?.step == McpSignInStep.Paste && !it.sheet!!.busy }
         assertNull(pasting.sheet!!.error)
         controller.finish("http://127.0.0.1:1/cb?code=c")
@@ -118,6 +119,57 @@ class McpSignInControllerTest {
         assertEquals(McpSignInStep.Open, controller.state.value.sheet?.step)
         assertNotNull(controller.state.value.sheet?.error)
         Unit
+    }
+
+    @Test fun aStartThatLandsAfterCancelOrAMachineSwitchOpensNoPage() = run { fake, controller ->
+        fake.gate = CompletableDeferred()
+        controller.open(target)
+        controller.openPage()
+        controller.state.first { it.sheet?.busy == true }
+        controller.close()
+        fake.gate.complete(Unit)
+        assertNull("Not queued for a closed sheet", withTimeoutOrNull(300) { controller.pageOpens.first() })
+        // Queued while open, then the sheet moved on before the activity took it: dropped on delivery.
+        controller.open(target)
+        controller.openPage()
+        val page = withTimeout(5000) { controller.pageOpens.first() }
+        fake.state.value = fake.state.value.copy(environment = SavedEnvironment("other", "There", "https://there.example", "unused"))
+        controller.state.first { it.sheet == null }
+        assertNull(controller.pageToOpen(page))
+        assertEquals("Page objects never print their address", false, page.toString().contains("auth.example"))
+    }
+
+    @Test fun reopeningReusesTheChallengeAndARestartClearsIt() = run { fake, controller ->
+        controller.open(target)
+        controller.openPage()
+        val first = withTimeout(5000) { controller.pageOpens.first() }
+        val pasting = controller.state.first { it.sheet?.step == McpSignInStep.Paste && !it.sheet!!.busy }.sheet!!
+        controller.pageOpenFailed()
+        controller.openPage()
+        val again = withTimeout(5000) { controller.pageOpens.first() }
+        assertEquals(1, fake.starts.size)
+        assertEquals(controller.pageToOpen(first), controller.pageToOpen(again))
+        assertEquals("Same challenge: the pasted address stays", pasting.challenge, controller.state.value.sheet!!.challenge)
+        assertEquals(McpSignInStep.Paste, controller.state.value.sheet!!.step)
+        fake.failure = UncertainOutcomeException("x")
+        controller.finish("http://127.0.0.1/cb")
+        controller.state.first { it.sheet?.error?.contains("uncertain") == true }
+        fake.failure = null
+        fake.start = McpSignInStart("https://auth.example/b", null)
+        controller.openPage()
+        assertEquals("https://auth.example/b", controller.pageToOpen(withTimeout(5000) { controller.pageOpens.first() }))
+        val restarted = controller.state.first { it.sheet?.step == McpSignInStep.Paste && !it.sheet!!.busy }.sheet!!
+        assertEquals(2, fake.starts.size)
+        assertEquals("A new challenge clears the pasted address", pasting.challenge + 1, restarted.challenge)
+    }
+
+    @Test fun theSheetShowsOnlyInTheConversationItCameFrom() = run { fake, controller ->
+        controller.open(target, conversationThreadId = "t")
+        val ui = mcpSignInUi(controller.state.value, fake.state.value, controller)
+        assertNotNull(ui.forConversation("t").sheet)
+        assertNull("Another thread's conversation", ui.forConversation("side").sheet)
+        val inspector = ui.forConversation(null)
+        assertNull(inspector.sheet); assertFalse("The read-only inspector never signs in", inspector.canSignIn)
     }
 
     @Test fun signedInComparesInstants() {

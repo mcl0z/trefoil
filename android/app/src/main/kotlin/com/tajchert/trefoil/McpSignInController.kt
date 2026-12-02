@@ -21,11 +21,20 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-/** The sheet open for [target] of [environmentId]; [token] tells its replies from those of an earlier opening. */
+/**
+ * The sheet open for [target] of [environmentId], from the conversation of [conversationThreadId]; [token] tells its replies from
+ * those of an earlier opening, and [challenge] counts the authorization pages started in it.
+ */
 data class McpSignInSheet(
     val token: Long, val environmentId: String, val target: McpSignInTarget,
     val step: McpSignInStep = McpSignInStep.Open, val busy: Boolean = false, val error: String? = null,
+    val conversationThreadId: String = target.threadId, val challenge: Int = 0,
 )
+
+/** An authorization page to open for the sheet [token] of [environmentId]. Its [url] carries a challenge: never printed. */
+class McpSignInPage(val token: Long, val environmentId: String, val url: String) {
+    override fun toString() = "McpSignInPage(token=$token)"
+}
 
 /** Remembered sign-ins by environment, then [mcpSignInKey] to `signedInAt` (memory only, like T3), and the open sheet. */
 data class McpSignInControllerState(val signedIn: Map<String, Map<String, String>> = emptyMap(), val sheet: McpSignInSheet? = null)
@@ -40,8 +49,8 @@ internal fun mcpSignInUi(state: McpSignInControllerState, client: ClientState, c
     return McpSignInUi(
         canSignIn = canSignInToMcp(client),
         signedIn = environmentId?.let { state.signedIn[it] }.orEmpty(),
-        sheet = sheet?.let { McpSignInSheetUi(it.token, it.target.server, it.step, it.busy, it.error) },
-        onSignIn = { target, _ -> controller.open(target) }, onOpenPage = controller::openPage, onFinish = controller::finish, onClose = controller::close,
+        sheet = sheet?.let { McpSignInSheetUi(it.token, it.target.server, it.step, it.busy, it.error, it.conversationThreadId, it.challenge) },
+        onSignIn = controller::open, onOpenPage = controller::openPage, onFinish = controller::finish, onClose = controller::close,
     )
 }
 
@@ -58,10 +67,15 @@ class McpSignInController(
 ) {
     private val _state = MutableStateFlow(McpSignInControllerState())
     val state: StateFlow<McpSignInControllerState> = _state.asStateFlow()
-    private val pages = Channel<String>(Channel.CONFLATED)
-    /** Authorization pages to open in the browser; the activity reports a page it could not open with [pageOpenFailed]. */
-    val pageOpens: Flow<String> = pages.receiveAsFlow()
+    private val pages = Channel<McpSignInPage>(Channel.CONFLATED)
+    /**
+     * Authorization pages to open in the browser. The activity opens only [pageToOpen] of each (a page of a sheet closed or moved
+     * to another machine meanwhile is dropped) and reports a page it could not open with [pageOpenFailed].
+     */
+    val pageOpens: Flow<McpSignInPage> = pages.receiveAsFlow()
     private var tokens = 0L
+    /** The open sheet's current authorization page, reopened as is (a new start would orphan the pasted callback). Memory only. */
+    @Volatile private var authorization: McpSignInPage? = null
 
     init {
         scope.launch {
@@ -72,27 +86,49 @@ class McpSignInController(
         }
     }
 
-    fun open(target: McpSignInTarget) {
+    fun open(target: McpSignInTarget, conversationThreadId: String = target.threadId) {
         val current = client.state.value
         val environmentId = current.environment?.id ?: return
         if (!canSignInToMcp(current)) return
-        _state.update { it.copy(sheet = McpSignInSheet(++tokens, environmentId, target)) }
+        authorization = null
+        _state.update { it.copy(sheet = McpSignInSheet(++tokens, environmentId, target, conversationThreadId = conversationThreadId)) }
     }
 
-    fun close() = _state.update { it.copy(sheet = null) }
+    fun close() { authorization = null; _state.update { it.copy(sheet = null) } }
 
-    /** "Open sign-in page": starts the sign-in; an already signed-in server closes the sheet, otherwise its page opens. */
-    fun openPage() = step { sheet ->
-        val start = client.startMcpSignIn(sheet.environmentId, sheet.target)
-        val url = start.authorizationUrl
-        if (url == null) { signedIn(sheet, start.signedInAt); null }
-        else { pages.trySend(url); McpSignInStep.Paste }
+    /**
+     * "Open sign-in page": reopens the sheet's current authorization page, else starts the sign-in (a new challenge, which clears
+     * a pasted address); an already signed-in server closes the sheet, otherwise its page opens.
+     */
+    fun openPage() {
+        val sheet = _state.value.sheet ?: return
+        val page = authorization?.takeIf { it.token == sheet.token }
+        if (page != null && !sheet.busy) {
+            _state.update { s -> s.sheet?.takeIf { it.token == page.token }?.let { s.copy(sheet = it.copy(step = McpSignInStep.Paste, error = null)) } ?: s }
+            queuePage(page)
+            return
+        }
+        step { current ->
+            val start = client.startMcpSignIn(current.environmentId, current.target)
+            val url = start.authorizationUrl
+            if (url == null) { signedIn(current, start.signedInAt); StepResult(null) }
+            else StepResult(McpSignInStep.Paste, McpSignInPage(current.token, current.environmentId, url))
+        }
     }
+
+    /** [page]'s address while its sheet is still open on the connected machine; null drops a page that arrived too late. */
+    fun pageToOpen(page: McpSignInPage): String? = page.url.takeIf { pageCurrent(page) }
+
+    private fun pageCurrent(page: McpSignInPage): Boolean {
+        val sheet = _state.value.sheet ?: return false
+        return sheet.token == page.token && sheet.environmentId == page.environmentId && client.state.value.environment?.id == page.environmentId
+    }
+    private fun queuePage(page: McpSignInPage) { if (pageCurrent(page)) pages.trySend(page) }
 
     /** "Finish sign-in" with the address the browser landed on. */
     fun finish(callbackUrl: String) {
         if (callbackUrl.isBlank()) return
-        step { sheet -> signedIn(sheet, client.completeMcpSignIn(sheet.environmentId, sheet.target, callbackUrl)); null }
+        step { sheet -> signedIn(sheet, client.completeMcpSignIn(sheet.environmentId, sheet.target, callbackUrl)); StepResult(null) }
     }
 
     /** The browser could not show the page: the sheet stays on its first step. */
@@ -108,27 +144,40 @@ class McpSignInController(
         }
     }
 
-    /** Runs one step of the open sheet; [block] returns the next step, or null when the sign-in finished (the sheet closes). */
-    private fun step(block: suspend (McpSignInSheet) -> McpSignInStep?) {
+    /** The step after one call: null when the sign-in finished (the sheet closes); [page] is a newly started challenge. */
+    private class StepResult(val next: McpSignInStep?, val page: McpSignInPage? = null)
+
+    /**
+     * Runs one step of the open sheet. A refusal or unknown outcome drops the current authorization page, so the next "Open sign-in
+     * page" starts a new challenge; an unknown outcome also returns to the first step, where starting again reports a landed sign-in.
+     */
+    private fun step(block: suspend (McpSignInSheet) -> StepResult) {
         val before = _state.value
         val sheet = before.sheet ?: return
         if (sheet.busy || client.state.value.environment?.id != sheet.environmentId) return
         if (!_state.compareAndSet(before, before.copy(sheet = sheet.copy(busy = true, error = null)))) return
         scope.launch {
-            var next: McpSignInStep? = sheet.step
-            val error = try { track { next = block(sheet) }; null }
+            var result = StepResult(sheet.step)
+            val error = try { track { result = block(sheet) }; null }
             catch (e: CancellationException) { throw e }
-            catch (_: UncertainOutcomeException) { next = McpSignInStep.Open; "The sign-in outcome is uncertain. Open the sign-in page again to check." }
+            catch (_: UncertainOutcomeException) { result = StepResult(McpSignInStep.Open); "The sign-in outcome is uncertain. Open the sign-in page again to check." }
             catch (e: McpSignInRefused) { e.message ?: "The sign-in failed." }
             catch (e: Exception) { e.message ?: "The sign-in failed." }
+            var current = false
             _state.update { s ->
+                current = false
                 val open = s.sheet?.takeIf { it.token == sheet.token } ?: return@update s
-                val step = next
+                current = true
+                val step = result.next
                 when {
                     error == null && step == null -> s.copy(sheet = null)
-                    else -> s.copy(sheet = open.copy(busy = false, error = error, step = step ?: open.step))
+                    else -> s.copy(sheet = open.copy(busy = false, error = error, step = step ?: open.step,
+                        challenge = if (result.page != null) open.challenge + 1 else open.challenge))
                 }
             }
+            if (!current) return@launch
+            if (error != null) authorization = null
+            result.page?.let { page -> authorization = page; queuePage(page) }
         }
     }
 }

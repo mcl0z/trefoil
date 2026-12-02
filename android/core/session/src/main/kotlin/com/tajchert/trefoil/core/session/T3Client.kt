@@ -1137,10 +1137,13 @@ class T3Client(
         return false
     }
     /** [onSent] runs (under [lifecycleLock]) once the request frame is on the socket: failures before it were never sent. */
-    private suspend fun rpc(tag: String, payload: JsonObject, epoch: Long = generation, guard: () -> Boolean = { true }, timeoutMillis: Long = requestTimeoutMillis, onSent: () -> Unit = {}): JsonElement {
+    /** [onSettled] runs where the request settles (a reply under [lifecycleLock]), even if the caller was cancelled meanwhile. */
+    private suspend fun rpc(tag: String, payload: JsonObject, epoch: Long = generation, guard: () -> Boolean = { true }, timeoutMillis: Long = requestTimeoutMillis, onSent: () -> Unit = {}, onSettled: ((Throwable?) -> Unit)? = null): JsonElement {
         check(pending.size < 64) { "Too many outstanding requests" }
         val id = serial.incrementAndGet().toString()
-        val result = CompletableDeferred<JsonElement>(); pending[id] = result
+        val result = CompletableDeferred<JsonElement>()
+        onSettled?.let { handler -> result.invokeOnCompletion { cause -> handler(cause) } }
+        pending[id] = result
         val context = currentCoroutineContext()
         var sent = false
         try { synchronized(lifecycleLock) {
@@ -1748,14 +1751,18 @@ class T3Client(
                 activityLeased = appForeground
                 appForeground to state.value.environment?.id
             }
+            // Renewals keep T3's fixed cadence: the next one is due an interval after this one went out, not after it settled.
+            val startedAt = System.nanoTime()
             try {
                 rpc("server.reportClientActivity", clientActivityPayload(environmentId, clientId, foreground, Instant.now()), epoch,
-                    guard = { state.value.connection == ConnectionStatus.Connected }, timeoutMillis = CLIENT_ACTIVITY_TIMEOUT_MS)
+                    guard = { state.value.connection == ConnectionStatus.Connected }, timeoutMillis = CLIENT_ACTIVITY_TIMEOUT_MS,
+                    // Recorded where the reply lands, so a foreground change that cancels this loop cannot lose the rejection.
+                    onSettled = { cause -> if (cause is ServerRejected) synchronized(lifecycleLock) { if (epoch == generation) activityRejected = true } })
             } catch (error: CancellationException) { throw error }
-            catch (_: ServerRejected) { synchronized(lifecycleLock) { if (epoch == generation) activityRejected = true }; return }
+            catch (_: ServerRejected) { return }
             catch (_: Exception) { /* Best effort; see scheduleActivityReports. */ }
             if (!foreground) return
-            delay(clientActivityIntervalMillis)
+            delay((clientActivityIntervalMillis - java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt)).coerceAtLeast(0))
         }
     }
     /** Records a visit (T3 `thread.visit`) once, fire-and-forget: a failure is dropped, never retried or surfaced. */
@@ -2585,11 +2592,12 @@ class T3Client(
         val epoch = synchronized(lifecycleLock) {
             check(state.value.environment?.id == environmentId) { "Switch to that machine first" }
             if (!state.value.canManageProviders) throw McpSignInRefused("This session may not manage providers")
-            if (!threadWritable()) throw CommandNotSent()
+            if (!providersWritable(environmentId)) throw CommandNotSent()
             generation
         }
         var sent = false
-        val reply = try { rpc(tag, payload, epoch, guard = ::threadWritable, timeoutMillis = mcpSignInTimeoutMillis, onSent = { sent = true }) }
+        // T3 authorizes both RPCs with `providers:manage` alone (no `orchestration:operate`); [rpc] also checks the generation.
+        val reply = try { rpc(tag, payload, epoch, guard = { providersWritable(environmentId) }, timeoutMillis = mcpSignInTimeoutMillis, onSent = { sent = true }) }
         catch (error: CancellationException) { throw error }
         catch (error: ServerRejected) {
             throw McpSignInRefused(error.error?.let(::mcpSignInRefusal) ?: throw UncertainOutcomeException("The sign-in outcome is uncertain"))
@@ -2663,6 +2671,9 @@ class T3Client(
         ThreadHandoffRefused(error.error?.string("message")?.trim()?.takeIf { it.isNotEmpty() }?.take(300) ?: fallback)
     /** Shell-level writes (no selected thread needed) on the live connection. Caller holds [lifecycleLock] or reads a snapshot. */
     private fun threadWritable() = authorized && shellReady && state.value.connection == ConnectionStatus.Connected
+    /** `providers:manage` on the live, fresh (shell ready) connection to [environmentId]. Caller holds [lifecycleLock]. */
+    private fun providersWritable(environmentId: String) = state.value.canManageProviders && shellReady &&
+        state.value.connection == ConnectionStatus.Connected && state.value.environment?.id == environmentId
     /**
      * Best effort, after a definite failure only: deletes the side chat [threadId] if it is still unused. Sent once through
      * [mutation] (an uncertain delete fails the session like any other); its own failure is not reported over the original.

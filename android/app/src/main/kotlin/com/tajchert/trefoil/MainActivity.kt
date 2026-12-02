@@ -179,7 +179,9 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             // An MCP server's sign-in page opens in the browser; its address is never logged.
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                model.mcpSignIn.pageOpens.collect { url ->
+                model.mcpSignIn.pageOpens.collect { page ->
+                    // Checked again on delivery: a Cancel or machine switch since the page was queued drops it.
+                    val url = model.mcpSignIn.pageToOpen(page) ?: return@collect
                     try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE)) }
                     catch (_: Exception) { model.mcpSignIn.pageOpenFailed() }
                 }

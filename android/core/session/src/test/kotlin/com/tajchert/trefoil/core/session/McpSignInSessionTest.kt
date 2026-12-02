@@ -95,9 +95,9 @@ class McpSignInSessionTest {
             }
             server.start()
         }
-        suspend fun connect() {
+        suspend fun connect(ready: (ClientState) -> Boolean = { it.canWriteThreads }) {
             client.connect(SavedEnvironment("env", "Fixture", server.url("/").toString(), "bearer-secret"))
-            withTimeout(5000) { client.state.first { it.canWriteThreads } }
+            withTimeout(5000) { client.state.first(ready) }
         }
         fun calls(tag: String) = calls.filter { it.first == tag }.map { it.second }
         override fun close() { client.close(); scope.cancel(); server.shutdown() }
@@ -118,6 +118,16 @@ class McpSignInSessionTest {
             assertEquals(listOf(json("""{"threadId":"t","providerThreadId":"pt","server":"linear"}""")), f.calls("provider.mcpSignIn.start"))
             assertEquals(listOf(json("""{"threadId":"t","providerThreadId":"pt","server":"linear","callbackUrl":"http://127.0.0.1:1/cb?code=c"}""")),
                 f.calls("provider.mcpSignIn.complete"))
+        }
+    }
+
+    @Test fun providersManageAloneIsEnough() = runBlocking<Unit> {
+        // T3 authorizes both RPCs with `providers:manage` only; a token without `orchestration:operate` still signs in.
+        Fixture(permissions = """"orchestration:read","providers:manage"""").use { f ->
+            f.connect { it.canManageProviders && it.shellLive }
+            assertFalse(f.client.state.value.canWriteThreads)
+            assertEquals(McpSignInStart("https://auth.example/a", null), f.client.startMcpSignIn("env", target))
+            assertEquals(1, f.calls("provider.mcpSignIn.start").size)
         }
     }
 

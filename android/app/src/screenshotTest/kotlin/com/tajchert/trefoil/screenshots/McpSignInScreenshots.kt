@@ -45,7 +45,7 @@ private fun notice(id: String, target: McpSignInTarget, updatedAt: String) = Too
 /** Notice rows: one waiting for a sign-in (the row opens the sheet), one signed in after it was posted. */
 @Composable
 private fun Rows(dark: Boolean) = Frame(dark) {
-    val ui = McpSignInUi(canSignIn = true, signedIn = mapOf(mcpSignInKey(github) to "2026-01-01T10:05:00Z"))
+    val ui = McpSignInUi(canSignIn = true, signedIn = mapOf(mcpSignInKey(github) to "2026-01-01T10:05:00Z"), conversationThreadId = "thread-1")
     CompositionLocalProvider(LocalMcpSignIn provides ui) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             WorkGroup(listOf(notice("n-linear", linear, "2026-01-01T10:00:00Z")))
