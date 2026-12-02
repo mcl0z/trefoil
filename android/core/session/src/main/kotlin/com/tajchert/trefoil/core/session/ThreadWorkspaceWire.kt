@@ -6,6 +6,7 @@ import com.tajchert.trefoil.core.model.ThreadWorkspaceMove
 import com.tajchert.trefoil.core.model.ThreadWorkspaceTarget
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
@@ -37,6 +38,17 @@ internal fun threadDelegatedFrom(value: JsonElement?): ThreadDelegatedFrom? {
     return ThreadDelegatedFrom(environmentId = from.text("environmentId").orEmpty(), threadId = from.text("threadId").orEmpty(), title = from.text("title").orEmpty())
 }
 
+/** Typed `threads.moveWorkspace` failures that mean the server refused; anything else (a defect) is an unknown outcome. */
+internal val WORKSPACE_MOVE_ERROR_TAGS = setOf("OrchestrationDispatchCommandError", "EnvironmentAuthorizationError")
+/** Typed `threadHandoff.adopt` failures that mean the server refused. */
+internal val HANDOFF_ADOPT_ERROR_TAGS = setOf("ThreadHandoffError", "EnvironmentAuthorizationError")
+
+/**
+ * T3 `ThreadWorkspaceService.moveWorkspace` fails this way after the thread already moved (updating its scheduled tasks
+ * failed). The message is the only marker on the wire.
+ */
+internal fun isPartialWorkspaceMove(message: String): Boolean = message.startsWith("The thread moved, but ")
+
 /** `threads.moveWorkspace` payload `{threadId, target}`. */
 internal fun threadMoveWorkspacePayload(threadId: String, target: ThreadWorkspaceTarget): JsonObject = buildJsonObject {
     put("threadId", threadId)
@@ -65,11 +77,18 @@ internal fun filesystemMetadataPayload(path: String): JsonObject = buildJsonObje
 }
 
 /**
- * `filesystem.getMetadata` success for a single-path request: true when the entry is a directory, false when it is null
- * (missing, unreadable, unsupported) or another kind. A reply without exactly one entry is malformed and throws.
+ * `filesystem.getMetadata` success for a single-path request: true when the entry is a directory, false when it is JSON
+ * null (missing, unreadable, unsupported) or a `file`/`other`. Anything else is malformed and throws, so callers take the
+ * failed-check path instead of reading it as missing.
  */
 internal fun filesystemPathIsDirectory(value: JsonElement): Boolean {
     val entries = (value as? JsonObject)?.get("entries") as? JsonArray ?: error("Could not check the folder.")
     check(entries.size == 1) { "Could not check the folder." }
-    return (entries.single() as? JsonObject)?.text("kind") == "directory"
+    val entry = entries.single()
+    if (entry is JsonNull) return false
+    return when ((entry as? JsonObject)?.text("kind")) {
+        "directory" -> true
+        "file", "other" -> false
+        else -> error("Could not check the folder.")
+    }
 }

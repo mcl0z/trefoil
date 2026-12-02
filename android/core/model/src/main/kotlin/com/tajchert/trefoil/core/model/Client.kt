@@ -555,7 +555,8 @@ interface TrefoilClient {
     /**
      * Moves [threadId] to another workspace (`threads.moveWorkspace`), only on the connected [environmentId] and when
      * [ClientState.threadWorkspaceMovesSupported]. Sent once, never replayed: a rejection throws [ThreadWorkspaceRefused]
-     * with the server's reason (unfinished work, pending handoff, archived, subagent); an unknown outcome throws
+     * with the server's reason (unfinished work, pending handoff, archived, subagent); a move that happened but failed a
+     * follow-up step throws [ThreadWorkspacePartiallyMoved] (reconcile from the shell); a defect or unknown outcome throws
      * [UncertainOutcomeException] and reconciles from the next shell snapshot. Null when the server accepted the move but
      * its reply lacked `projectId`/`cwd`; the shell still shows the result.
      */

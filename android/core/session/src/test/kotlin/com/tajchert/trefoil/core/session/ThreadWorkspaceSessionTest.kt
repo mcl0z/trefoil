@@ -70,6 +70,10 @@ class ThreadWorkspaceSessionTest {
         assertTrue(filesystemPathIsDirectory(json("""{"entries":[{"kind":"directory"}]}""")))
         assertFalse(filesystemPathIsDirectory(json("""{"entries":[null]}""")))
         assertFalse(filesystemPathIsDirectory(json("""{"entries":[{"kind":"file","byteLength":3}]}""")))
+        assertFalse(filesystemPathIsDirectory(json("""{"entries":[{"kind":"other"}]}""")))
+        assertTrue("A malformed entry is a failed check, not a missing folder", runCatching { filesystemPathIsDirectory(json("""{"entries":[{}]}""")) }.isFailure)
+        assertTrue(runCatching { filesystemPathIsDirectory(json("""{"entries":[{"kind":"symlink"}]}""")) }.isFailure)
+        assertTrue(runCatching { filesystemPathIsDirectory(json("""{"entries":["x"]}""")) }.isFailure)
         assertTrue(runCatching { filesystemPathIsDirectory(json("""{"entries":[]}""")) }.isFailure)
         assertTrue(runCatching { filesystemPathIsDirectory(json("{}")) }.isFailure)
     }
@@ -79,7 +83,9 @@ class ThreadWorkspaceSessionTest {
         val client = T3Client(scope, requestTimeoutMillis = requestTimeoutMillis)
         val server = MockWebServer()
         val calls = CopyOnWriteArrayList<Pair<String, JsonObject>>()
-        /** Reply value per tag; null answers with a typed failure, [SILENT] never answers. */
+        /** Exit cause sent when [reply] answers null. */
+        @Volatile var failure: String = """[{"_tag":"Fail","error":{"_tag":"OrchestrationDispatchCommandError","message":"Thread has unfinished work"}}]"""
+        /** Reply value per tag; null answers with [failure], [SILENT] never answers. */
         @Volatile var reply: (String) -> String? = { tag ->
             when (tag) {
                 "threads.moveWorkspace" -> """{"projectId":"p2","cwd":"/w2"}"""
@@ -109,7 +115,7 @@ class ThreadWorkspaceSessionTest {
                                     val answer = reply(tag)
                                     if (answer == SILENT) return
                                     answer?.let { complete(webSocket, id, it) }
-                                        ?: webSocket.send("""{"_tag":"Exit","requestId":"$id","exit":{"_tag":"Failure","cause":[{"_tag":"Fail","error":{"_tag":"OrchestrationDispatchCommandError","message":"Thread has unfinished work"}}]}}""")
+                                        ?: webSocket.send("""{"_tag":"Exit","requestId":"$id","exit":{"_tag":"Failure","cause":${if (tag == "threadHandoff.adopt" && failure.contains("OrchestrationDispatchCommandError")) failure.replace("OrchestrationDispatchCommandError", "ThreadHandoffError") else failure}}}""")
                                 }
                             }
                         }
@@ -172,6 +178,36 @@ class ThreadWorkspaceSessionTest {
             assertEquals(1, f.calls("threads.moveWorkspace").size)
             assertEquals(1, f.calls("threadHandoff.adopt").size)
             assertEquals(ConnectionStatus.Connected, f.client.state.value.connection)
+        }
+    }
+
+    @Test fun aMoveThatHappenedButFailedAfterwardsIsNotARefusal() = runBlocking<Unit> {
+        Fixture().use { f ->
+            f.connect()
+            val reason = "The thread moved, but its scheduled tasks could not be updated. Retry the move."
+            f.failure = """[{"_tag":"Fail","error":{"_tag":"OrchestrationDispatchCommandError","message":"$reason"}}]"""
+            f.reply = { null }
+            val error = runCatching { f.client.moveThreadWorkspace("env", "t", ThreadWorkspaceTarget.Scratch) }.exceptionOrNull()
+            assertTrue(error is ThreadWorkspacePartiallyMoved)
+            assertEquals(reason, error?.message)
+            assertEquals(1, f.calls("threads.moveWorkspace").size)
+            assertEquals(ConnectionStatus.Connected, f.client.state.value.connection)
+        }
+    }
+
+    @Test fun defectsAndUnknownFailuresAreUncertainNotRefusals() = runBlocking<Unit> {
+        val causes = listOf("""[{"_tag":"Die","defect":"boom"}]""", """[{"_tag":"Fail","error":{"_tag":"SomethingNew","message":"No"}}]""", """[{"_tag":"Fail","error":"text"}]""")
+        for (cause in causes) for (adopt in listOf(false, true)) {
+            Fixture().use { f ->
+                f.connect()
+                f.failure = cause
+                f.reply = { null }
+                val error = runCatching {
+                    if (adopt) f.client.adoptHandoff("env", "t") else f.client.moveThreadWorkspace("env", "t", ThreadWorkspaceTarget.Scratch)
+                }.exceptionOrNull()
+                assertTrue("$cause adopt=$adopt: $error", error is UncertainOutcomeException)
+                assertEquals(1, f.calls.size)
+            }
         }
     }
 

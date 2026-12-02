@@ -2314,14 +2314,17 @@ class T3Client(
     override suspend fun cancelHandoff(threadId: String, turnItemId: String?) =
         handoffMutation(if (turnItemId == null) "keep-here request" else "move decline", requestTimeoutMillis) { threadHandoffCancelPayload(threadId, turnItemId) to "threadHandoff.cancel" }
     override suspend fun adoptHandoff(environmentId: String, threadId: String) {
-        refusableMutation(environmentId, "take-over", "threadHandoff.adopt", threadHandoffAdoptPayload(threadId), "T3 did not let this thread be taken over.", ::ThreadHandoffRefused)
+        refusableMutation(environmentId, "take-over", "threadHandoff.adopt", threadHandoffAdoptPayload(threadId), HANDOFF_ADOPT_ERROR_TAGS,
+            "T3 did not let this thread be taken over.", ::ThreadHandoffRefused)
     }
     /* `threads.moveWorkspace` and the workspace check adapted from T3 Code mobile `useThreadWorkspace` (MIT).
      * Copyright (c) 2026 T3 Tools Inc. See licenses/T3-Code-MIT.txt.
      */
     override suspend fun moveThreadWorkspace(environmentId: String, threadId: String, target: ThreadWorkspaceTarget): ThreadWorkspaceMove? {
         val reply = refusableMutation(environmentId, "project change", "threads.moveWorkspace", threadMoveWorkspacePayload(threadId, target),
-            "T3 could not change this thread's project.", ::ThreadWorkspaceRefused) {
+            WORKSPACE_MOVE_ERROR_TAGS, "T3 could not change this thread's project.", { reason ->
+                if (isPartialWorkspaceMove(reason)) ThreadWorkspacePartiallyMoved(reason) else ThreadWorkspaceRefused(reason)
+            }) {
             if (!state.value.threadWorkspaceMovesSupported) throw ThreadWorkspaceRefused("This server cannot change a thread's project")
         }
         return threadWorkspaceMove(reply)
@@ -2341,10 +2344,11 @@ class T3Client(
     }
     /**
      * A thread mutation on the connected [environmentId], sent once while writable and never replayed. [precheck] runs under
-     * [lifecycleLock] before anything is sent. A definite rejection throws [refused] with the server's own `message` (else
-     * [fallback]); an uncertain outcome fails the session and throws [UncertainOutcomeException].
+     * [lifecycleLock] before anything is sent. Only a typed failure whose `_tag` is in [definiteTags] is a definite rejection:
+     * it throws [refused] with the server's own `message` (else [fallback]). A defect, an untyped or unknown failure, or no
+     * reply may follow a persisted change, so it fails the session and throws [UncertainOutcomeException].
      */
-    private suspend fun refusableMutation(environmentId: String, subject: String, tag: String, payload: JsonObject, fallback: String,
+    private suspend fun refusableMutation(environmentId: String, subject: String, tag: String, payload: JsonObject, definiteTags: Set<String>, fallback: String,
         refused: (String) -> IllegalStateException, precheck: () -> Unit = {}): JsonElement = mutating {
         val epoch = synchronized(lifecycleLock) {
             check(state.value.environment?.id == environmentId) { "Switch to that machine first" }
@@ -2352,8 +2356,16 @@ class T3Client(
             if (!threadWritable() || !state.value.canWriteThreads) throw CommandNotSent()
             generation
         }
-        try { mutation(epoch, subject) { rpc(tag, payload, epoch, guard = ::threadWritable) } }
-        catch (error: IllegalStateException) {
+        try {
+            mutation(epoch, subject) {
+                try { rpc(tag, payload, epoch, guard = ::threadWritable) }
+                catch (error: ServerRejected) {
+                    // Rethrown as a plain failure, [mutation] treats it as uncertain.
+                    if (error.error?.string("_tag") !in definiteTags) throw IllegalStateException("Unrecognized failure", error)
+                    throw error
+                }
+            }
+        } catch (error: IllegalStateException) {
             val rejected = error.cause as? ServerRejected ?: throw error
             throw refused(rejected.error?.string("message")?.trim()?.takeIf { it.isNotEmpty() }?.take(300) ?: fallback)
         }

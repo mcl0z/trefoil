@@ -28,6 +28,12 @@ data class ThreadWorkspaceMove(val projectId: String, val cwd: String)
 /** The server definitely refused a workspace move; [message] is its reason, safe to show. */
 class ThreadWorkspaceRefused(message: String) : IllegalStateException(message)
 
+/**
+ * The thread moved, but the server failed a follow-up step (T3: updating its scheduled tasks). [message] is the server's
+ * explanation. Not a refusal: reconcile from the shell (which shows the new workspace) before offering a retry.
+ */
+class ThreadWorkspacePartiallyMoved(message: String) : IllegalStateException(message)
+
 private const val MISSING_WORKSPACE_MESSAGE_PREFIX = "This thread's workspace folder no longer exists or is not a directory: "
 private const val LEGACY_MISSING_WORKSPACE_MESSAGE_SUFFIX = ". Restore the folder at this path before retrying."
 
