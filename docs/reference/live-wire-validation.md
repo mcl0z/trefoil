@@ -48,8 +48,15 @@ Verified against T3 commit `46449b5379a0089f4ef3ce85bce10a1d28beb4cb` on
   returned 11 providers and 22 models; counts are informational and not pinned.
 - `subscribeServerConfig` with Trefoil's slim opt-ins starts with a snapshot whose
   environment, capabilities, `settings.defaultRuntimeMode`, `directEndpoints` and
-  providers (models with `slug`/`name`, runtime modes, usage limits; no
-  `workspaceSnapshots`) match `server.getConfig`. On the 2026-11-26 upstream head,
+  providers (models with `slug`/`name`, runtime modes; no `workspaceSnapshots`)
+  match `server.getConfig`. Usage limits arrive when a provider probe finishes,
+  which can fall between `getConfig` and the subscription (seen on T3
+  `59b69dff53`: Codex moved from `warning` to `error` and gained
+  `usageLimits.unavailable`). So the check requires the slim snapshot to keep the
+  limits `getConfig` already reported, and checks the shape of any limits
+  (`checkedAt`, `windows`). It does not require presence to match.
+  `providerStatusDeltas` entries carry `usageLimits` on each provider, so later
+  limits reach Trefoil. On the 2026-11-26 upstream head,
   getConfig plus a legacy subscription sent 42,624 + 141,343 bytes in the first
   3 s; the slim subscription alone sent 64,347 (first snapshot 42,663). Credentialed
   providers with slash commands and skills widen the gap.

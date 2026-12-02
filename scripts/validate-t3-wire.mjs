@@ -153,11 +153,20 @@ try {
   assert.ok(Array.isArray(slim.directEndpoints), 'slim snapshot directEndpoints');
   // Provider probes may finish between requests, so compare identity and shape, not live status.
   assert.deepEqual(slim.providers.map(p => p.instanceId), config.providers.map(p => p.instanceId), 'slim snapshot keeps every provider');
+  // Usage limits land when a provider probe finishes (e.g. Codex `warning` -> `error` with `unavailable`), which can
+  // fall between getConfig and the subscription: check their shape, and that the slim snapshot keeps limits the
+  // earlier getConfig already reported, never that presence matches exactly.
+  const usageLimitsShape = (limits, label) => assert.ok(limits && typeof limits === 'object' && typeof limits.checkedAt === 'string'
+    && Array.isArray(limits.windows), label);
   for (const provider of slim.providers) {
     const full = config.providers.find(candidate => candidate.instanceId === provider.instanceId);
     assert.ok(Array.isArray(provider.models) && provider.models.every(m => typeof m.slug === 'string' && typeof m.name === 'string'), 'slim snapshot models');
     assert.equal(Array.isArray(provider.supportedRuntimeModes), Array.isArray(full.supportedRuntimeModes), 'slim snapshot runtime modes');
-    assert.equal(Object.hasOwn(provider, 'usageLimits'), Object.hasOwn(full, 'usageLimits'), 'slim snapshot usage limits');
+    if (Object.hasOwn(full, 'usageLimits')) {
+      usageLimitsShape(full.usageLimits, 'getConfig usage limits shape');
+      assert.ok(Object.hasOwn(provider, 'usageLimits'), 'slim snapshot keeps usage limits getConfig reported');
+    }
+    if (Object.hasOwn(provider, 'usageLimits')) usageLimitsShape(provider.usageLimits, 'slim snapshot usage limits shape');
     assert.equal(provider.workspaceSnapshots, undefined, 'workspace snapshots stay on demand');
   }
   // Exact envelopes emitted by core/protocol/EffectRpc.kt.
