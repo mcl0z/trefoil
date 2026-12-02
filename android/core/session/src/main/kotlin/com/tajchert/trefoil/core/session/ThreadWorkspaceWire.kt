@@ -1,0 +1,75 @@
+package com.tajchert.trefoil.core.session
+
+import com.tajchert.trefoil.core.model.ThreadDelegatedFrom
+import com.tajchert.trefoil.core.model.ThreadLinkOrigin
+import com.tajchert.trefoil.core.model.ThreadWorkspaceMove
+import com.tajchert.trefoil.core.model.ThreadWorkspaceTarget
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+
+/* Wire shapes from T3 Code `packages/contracts` (`rpc.ts`, `filesystem.ts`, `orchestrationV2.ts`, `environment.ts`) (MIT).
+ * Copyright (c) 2026 T3 Tools Inc. See licenses/T3-Code-MIT.txt.
+ */
+
+private fun JsonObject.text(key: String): String? = (get(key) as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() }
+private fun JsonObject.literalTrue(key: String): Boolean = (get(key) as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull == true
+
+/** `environment.capabilities.threadWorkspaceMoves`: JSON `true` only; absent, quoted or any other value reads as unsupported. */
+internal fun threadWorkspaceMovesSupported(config: JsonObject): Boolean =
+    ((config["environment"] as? JsonObject)?.get("capabilities") as? JsonObject)?.literalTrue("threadWorkspaceMoves") == true
+
+/** T3 `linkOrigin`; null when absent, null, or without a session id (malformed). */
+internal fun threadLinkOrigin(value: JsonElement?): ThreadLinkOrigin? {
+    val origin = value as? JsonObject ?: return null
+    origin.text("sessionId") ?: return null
+    return ThreadLinkOrigin(label = origin.text("label").orEmpty(), access = origin.text("access"), adopted = origin.literalTrue("adopted"))
+}
+
+/** T3 `delegatedFrom`; null when absent or null (MCP-launched threads store `null`). A row missing its ids still counts as delegated. */
+internal fun threadDelegatedFrom(value: JsonElement?): ThreadDelegatedFrom? {
+    val from = value as? JsonObject ?: return null
+    return ThreadDelegatedFrom(environmentId = from.text("environmentId").orEmpty(), threadId = from.text("threadId").orEmpty(), title = from.text("title").orEmpty())
+}
+
+/** `threads.moveWorkspace` payload `{threadId, target}`. */
+internal fun threadMoveWorkspacePayload(threadId: String, target: ThreadWorkspaceTarget): JsonObject = buildJsonObject {
+    put("threadId", threadId)
+    put("target", buildJsonObject {
+        when (target) {
+            is ThreadWorkspaceTarget.Project -> { put("type", "project"); put("projectId", target.projectId) }
+            ThreadWorkspaceTarget.Scratch -> put("type", "scratch")
+            is ThreadWorkspaceTarget.Directory -> { put("type", "directory"); put("path", target.path.trim()) }
+            is ThreadWorkspaceTarget.ProjectDirectory -> { put("type", "project-directory"); put("path", target.path.trim()) }
+        }
+    })
+}
+
+/** `threads.moveWorkspace` success `{projectId, cwd}`; null when either is missing. */
+internal fun threadWorkspaceMove(value: JsonElement): ThreadWorkspaceMove? {
+    val reply = value as? JsonObject ?: return null
+    return ThreadWorkspaceMove(reply.text("projectId") ?: return null, reply.text("cwd") ?: return null)
+}
+
+/** `threadHandoff.adopt` payload. */
+internal fun threadHandoffAdoptPayload(threadId: String): JsonObject = buildJsonObject { put("threadId", threadId) }
+
+/** `filesystem.getMetadata` payload for one absolute path. */
+internal fun filesystemMetadataPayload(path: String): JsonObject = buildJsonObject {
+    put("paths", buildJsonArray { add(JsonPrimitive(path.trim())) })
+}
+
+/**
+ * `filesystem.getMetadata` success for a single-path request: true when the entry is a directory, false when it is null
+ * (missing, unreadable, unsupported) or another kind. A reply without exactly one entry is malformed and throws.
+ */
+internal fun filesystemPathIsDirectory(value: JsonElement): Boolean {
+    val entries = (value as? JsonObject)?.get("entries") as? JsonArray ?: error("Could not check the folder.")
+    check(entries.size == 1) { "Could not check the folder." }
+    return (entries.single() as? JsonObject)?.text("kind") == "directory"
+}

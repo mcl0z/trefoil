@@ -154,6 +154,11 @@ internal fun threadSummary(value: JsonObject, archived: Boolean = false) = Threa
     workflowStep = value.obj("lineage").literalTrue("workflowStep"),
     monitorHoldsWakeCompletion = value.literalTrue("latestRunBackgroundWake") &&
         value.objects("pendingBackgroundTasks").any { pendingMonitorHoldsWake(it) },    issues = threadIssueLinks(value["issues"]),
+    worktreePath = value.optionalText("worktreePath")?.takeIf(String::isNotBlank),
+    lastError = (value["lastError"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+        ?: (value.obj("runtime")["lastError"] as? JsonPrimitive)?.takeIf { it.isString }?.content,
+    linkOrigin = threadLinkOrigin(value["linkOrigin"]),
+    delegatedFrom = threadDelegatedFrom(value["delegatedFrom"]),
 )
 
 /** Only a JSON `true` literal; a quoted "true" or any other type reads as absent. */
@@ -410,6 +415,7 @@ internal fun toolActivities(projection: JsonObject, items: List<JsonObject> = pr
             subagentId = if (kind == "subagent") item.optionalText("subagentId") else null,
             updatedAt = item.optionalText("updatedAt"),
             noticeLevel = if (kind == "system_notice") item.optionalText("level") else null,
+            detailTruncated = kind == "notification" && item.literalTrue("detailTruncated"),
             handoffRequest = if (kind == "handoff_request") handoffRequest(item, projection.obj("thread").string("id"), item.optionalText("_trefoilVisibility")) else null,
         )
     }

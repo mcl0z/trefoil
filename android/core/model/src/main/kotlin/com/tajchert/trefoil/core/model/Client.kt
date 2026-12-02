@@ -67,6 +67,14 @@ data class ThreadSummary(
     val issues: List<ThreadIssueLink> = emptyList(),
     /** T3 shell `handoff`: the thread is moving, or moved, to a linked environment. Newer than the pin, optional. */
     val handoff: ThreadHandoff? = null,
+    /** T3 shell `worktreePath`: the thread's own worktree; null runs in the project root. */
+    val worktreePath: String? = null,
+    /** T3 shell `lastError` (the provider runtime's last error). May carry a missing-workspace message; see [missingWorkspacePath]. */
+    val lastError: String? = null,
+    /** T3 `linkOrigin`: the linked environment whose agent started this work here. Null for ordinary threads. */
+    val linkOrigin: ThreadLinkOrigin? = null,
+    /** T3 `delegatedFrom`: a linked environment's thread delegated this one, so its outcome reaches the user through that parent. */
+    val delegatedFrom: ThreadDelegatedFrom? = null,
     /** Derived from child shells for presentation; never supplied by a shell row, so never cached. */
     @Transient val pendingChildRequestKind: String? = null,
 )
@@ -108,6 +116,8 @@ data class ToolActivity(
     val noticeLevel: String? = null,
     /** `handoff_request` items only. */
     val handoffRequest: HandoffRequest? = null,
+    /** `notification` items only: T3 `detailTruncated`, the full text is read with `orchestration.getTurnItem`. */
+    val detailTruncated: Boolean = false,
 )
 /** How a message sent while the thread works is delivered (T3 `ActiveTurnComposerAction` `queue` / `steer`). */
 enum class FollowUpMode { Queue, Steer }
@@ -327,6 +337,8 @@ data class ClientState(
     val inspector: InspectorThread? = null,
     /** Server `environment.capabilities.sideChats`; false when not reported. Gates starting side chats, not opening them. */
     val sideChatsSupported: Boolean = false,
+    /** Server `environment.capabilities.threadWorkspaceMoves` (JSON `true` only); gates [TrefoilClient.moveThreadWorkspace]. */
+    val threadWorkspaceMovesSupported: Boolean = false,
     /** Selected thread's projection `checkpoints` with a non-null `appRunOrdinal`, in turn order; see [TrefoilClient.loadTurnDiff]. */
     val checkpoints: List<ThreadCheckpoint> = emptyList(),
     /** Selected thread's projection `pullRequests` links (without `stack-dismissed` ones), in wire order. */
@@ -534,6 +546,27 @@ interface TrefoilClient {
     suspend fun startHandoff(threadId: String, environmentId: String, projectId: String?, turnItemId: String?) { error("Moving threads is unavailable") }
     /** Keeps a pending move of [threadId] here, or declines its request [turnItemId] (`threadHandoff.cancel`). Sent once. */
     suspend fun cancelHandoff(threadId: String, turnItemId: String?) { error("Moving threads is unavailable") }
+    /**
+     * Makes [threadId], moved here over a limited link, an ordinary thread of this environment (`threadHandoff.adopt`).
+     * Only on the connected [environmentId]. Sent once, never replayed; a rejection throws [ThreadHandoffRefused] with the
+     * server's reason, an unknown outcome reconciles from the shell's [ThreadSummary.linkOrigin].
+     */
+    suspend fun adoptHandoff(environmentId: String, threadId: String) { error("Taking over threads is unavailable") }
+    /**
+     * Moves [threadId] to another workspace (`threads.moveWorkspace`), only on the connected [environmentId] and when
+     * [ClientState.threadWorkspaceMovesSupported]. Sent once, never replayed: a rejection throws [ThreadWorkspaceRefused]
+     * with the server's reason (unfinished work, pending handoff, archived, subagent); an unknown outcome throws
+     * [UncertainOutcomeException] and reconciles from the next shell snapshot. Null when the server accepted the move but
+     * its reply lacked `projectId`/`cwd`; the shell still shows the result.
+     */
+    suspend fun moveThreadWorkspace(environmentId: String, threadId: String, target: ThreadWorkspaceTarget): ThreadWorkspaceMove? {
+        throw ThreadWorkspaceRefused("Changing the project is unavailable")
+    }
+    /**
+     * Whether [path] is an existing directory on the connected [environmentId]'s host (`filesystem.getMetadata`). Read-only;
+     * throws when the check cannot run, which callers must never treat as "missing" (a failing check never blocks sending).
+     */
+    suspend fun checkWorkspacePath(environmentId: String, path: String): Boolean { error("Checking the folder is unavailable") }
     /**
      * Reads and parses (off the main thread) the selected thread's diff for one turn of [ClientState.checkpoints]:
      * `getFullThreadDiff` for turn 1, `getTurnDiff {n-1, n}` otherwise. Read-only; cached in memory per environment.
