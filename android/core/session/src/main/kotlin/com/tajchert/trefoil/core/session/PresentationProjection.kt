@@ -198,6 +198,26 @@ internal fun presentationItems(projection: JsonObject): List<JsonObject> {
 
 private fun JsonObject.detailsLoaded() = (this["_trefoilDetailsLoaded"] as? JsonPrimitive)?.booleanOrNull == true
 
+/**
+ * T3 `turnItemNeedsDetailFetch` for `notification` items (client-runtime `work-log/itemDetail.ts`): the snapshot cut a
+ * command notification's detail (`detailTruncated: true`, JSON true only), or left it blank on a run's single-command
+ * summary whose command is shortened (`Command "…" finished`). A body already read with `orchestration.getTurnItem` is final.
+ */
+internal fun notificationDetailTruncated(item: JsonObject): Boolean = item.string("type") == "notification" && !item.detailsLoaded() &&
+    (item.literalTrue("detailTruncated") ||
+        (item.optionalText("detail") == null && item.optionalText("runId") != null && truncatedCommandNotificationPrefix(item) != null))
+
+/** T3 shared `truncatedCommandNotificationPrefix`: the shortened command of a single-command background notification. */
+internal fun truncatedCommandNotificationPrefix(item: JsonObject): String? {
+    if ((item["source"] as? JsonObject)?.string("kind") != "command") return null
+    return truncatedCommandSummary.matchEntire(item.string("summary"))?.groupValues?.get(1)
+}
+private val truncatedCommandSummary = Regex("""^Command "(.+)…" (?:finished|failed|was stopped|updated)(?: \(exit -?\d+\))?$""")
+
+/** A detail read is needed: omitted command/tool output, stripped file bodies, or a truncated notification. */
+internal fun activityDetailsOmitted(item: JsonObject): Boolean =
+    (item["outputOmitted"] as? JsonPrimitive)?.booleanOrNull == true || fileDetailsOmitted(item) || notificationDetailTruncated(item)
+
 /** Replace only the fetched body; position, execution identity and current lifecycle remain authoritative. */
 internal fun hydrateActivityProjection(projection: JsonObject, itemId: String, fullItem: JsonObject): JsonObject {
     val metadata = setOf("id", "threadId", "runId", "nodeId", "providerThreadId", "providerTurnId", "nativeItemRef",
@@ -205,7 +225,8 @@ internal fun hydrateActivityProjection(projection: JsonObject, itemId: String, f
     fun hydrate(item: JsonObject): JsonObject {
         // Detail reads expand summarized input; retain its wire identity, including absent vs null.
         val compactInput = item["_trefoilCompactInput"] as? JsonObject ?: JsonObject(item.filterKeys { it == "input" })
-        return JsonObject(item + fullItem.filterKeys { it !in metadata } + mapOf(
+        // The full read is untruncated; drop the snapshot's flag unless the reply repeats it.
+        return JsonObject(item.filterKeys { it != "detailTruncated" } + fullItem.filterKeys { it !in metadata } + mapOf(
             "outputOmitted" to JsonPrimitive(false), "_trefoilDetailsLoaded" to JsonPrimitive(true),
             "_trefoilCompactInput" to compactInput,
         ))
@@ -246,7 +267,7 @@ internal fun retainHydratedActivities(incoming: JsonObject, previous: JsonObject
         val current = incomingItems[old.string("id")]
         val compactInput = old["_trefoilCompactInput"] as? JsonObject ?: old
         if (current != null && identity.all { (if (it == "input") compactInput else old)[it] == current[it] } &&
-            ((current["outputOmitted"] as? JsonPrimitive)?.booleanOrNull == true || fileDetailsOmitted(current))) {
+            activityDetailsOmitted(current)) {
             next = hydrateActivityProjection(next, current.string("id"), old)
         }
     }
@@ -376,7 +397,9 @@ internal fun toolActivities(projection: JsonObject, items: List<JsonObject> = pr
         val kind = item.string("type")
         // A rendered page is shown by its own card; its input (the HTML) and output envelope never become text.
         val htmlRender = htmlRenderFromToolItem(kind, item.string("status"), item.optionalText("toolName"), item["output"])
-        val primary = if (htmlRender != null) "" else listOf("input", "text", "markdown", "fileName", "pattern", "patterns", "message", "reason")
+        // T3 notifications carry their body as `detail` (the label is `summary`).
+        val primary = if (htmlRender != null) "" else (listOf("input", "text", "markdown", "fileName", "pattern", "patterns", "message", "reason") +
+            if (kind == "notification") listOf("detail") else emptyList())
             .firstNotNullOfOrNull { item.detailText(it) }.orEmpty()
         val output = if (htmlRender != null) null else item.detailText("output")
         val sourceThreadId = item.optionalText("sourceThreadId") ?: projection.obj("thread").optionalText("id")
@@ -395,7 +418,8 @@ internal fun toolActivities(projection: JsonObject, items: List<JsonObject> = pr
         val diff = item.detailText("diffStr") ?: listOfNotNull(item.detailText("oldStr"), item.detailText("newStr"))
             .joinToString("\n\n").takeIf { it.isNotBlank() }
         ToolActivity(
-            id = item.string("id"), title = item.optionalText("title") ?: item.optionalText("toolName") ?: kind.replace('_', ' '),
+            id = item.string("id"), title = item.optionalText("title") ?: item.optionalText("toolName")
+                ?: (if (kind == "notification") item.optionalText("summary") else null) ?: kind.replace('_', ' '),
             detail = listOfNotNull(primary.takeIf { it.isNotBlank() }, output, diff, item.detailText("changes"),
                 item.detailText("results"), failure).distinct().joinToString("\n\n"),
             kind = kind, status = item.string("status"), startedAt = item.optionalText("startedAt"),
@@ -415,7 +439,7 @@ internal fun toolActivities(projection: JsonObject, items: List<JsonObject> = pr
             subagentId = if (kind == "subagent") item.optionalText("subagentId") else null,
             updatedAt = item.optionalText("updatedAt"),
             noticeLevel = if (kind == "system_notice") item.optionalText("level") else null,
-            detailTruncated = kind == "notification" && item.literalTrue("detailTruncated"),
+            detailTruncated = notificationDetailTruncated(item),
             handoffRequest = if (kind == "handoff_request") handoffRequest(item, projection.obj("thread").string("id"), item.optionalText("_trefoilVisibility")) else null,
         )
     }

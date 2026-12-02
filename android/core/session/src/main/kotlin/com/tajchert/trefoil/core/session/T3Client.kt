@@ -1821,7 +1821,7 @@ class T3Client(
             check(state.value.connection == ConnectionStatus.Connected && threadReady) { "Wait for a fresh thread connection" }
             val threadId = state.value.selectedThreadId ?: error("Select a thread")
             val item = presentationItems(projection).firstOrNull { it.string("id") == itemId } ?: error("Activity is unavailable")
-            check((item["outputOmitted"] as? JsonPrimitive)?.booleanOrNull == true || fileDetailsOmitted(item)) { "Activity details are already loaded" }
+            check(activityDetailsOmitted(item)) { "Activity details are already loaded" }
             ActivityRead(generation, threadGeneration, projectionRevision, threadId, item)
         }
         val sourceThreadId = captured.item.string("sourceThreadId").ifBlank { captured.threadId }
@@ -1834,7 +1834,8 @@ class T3Client(
                 captured.revision == projectionRevision && state.value.selectedThreadId == captured.threadId &&
                 state.value.connection == ConnectionStatus.Connected && threadReady) { "Activity changed; load its details again" }
             check(full.string("id") == sourceItemId && full.string("type") == captured.item.string("type") &&
-                (full["outputOmitted"] as? JsonPrimitive)?.booleanOrNull != true) { "Activity details are unavailable" }
+                (full["outputOmitted"] as? JsonPrimitive)?.booleanOrNull != true &&
+                (full["detailTruncated"] as? JsonPrimitive)?.booleanOrNull != true) { "Activity details are unavailable" }
             check(listOf("status", "startedAt", "completedAt", "updatedAt").all { full[it] == captured.item[it] }) {
                 "Activity changed; refresh its details"
             }

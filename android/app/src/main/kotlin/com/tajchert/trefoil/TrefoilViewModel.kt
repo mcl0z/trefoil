@@ -888,6 +888,8 @@ class TrefoilViewModel internal constructor(
     private val _sideChat = MutableStateFlow(SideChatState())
     /** `/side`: whether a side chat is being started (one at a time) and how the last start came out, until its composer consumes it. */
     internal val sideChat: StateFlow<SideChatState> = _sideChat.asStateFlow()
+    /** The selected thread's missing workspace folder (`state`) and its "Check again" read (`checkAgain`); never a mutation. */
+    val workspaceRecovery = WorkspaceRecoveryController(viewModelScope, client)
     internal fun consumeSideChatResult() = _sideChat.update { it.copy(result = null) }
     /**
      * Starts a side chat of the selected thread with [question] and reports the outcome in [sideChat]. Never replayed: a second call while one

@@ -255,7 +255,7 @@ internal fun entryDescription(label: String, failed: Boolean, stale: Boolean, st
 internal fun ToolActivity.hasExpandableDetail(): Boolean =
     listOf(input, output, diffStr, oldStr, newStr, searchResults, failure).any { !it.isNullOrBlank() } ||
         (detail.isNotBlank() && !((kind == "checkpoint" || title.equals("checkpoint", true)) && detail.trim().equals("completed", true))) ||
-        outputOmitted || detailsOmitted || (exitCode != null && exitCode != 0)
+        outputOmitted || detailsOmitted || detailTruncated || (exitCode != null && exitCode != 0)
 
 @Composable
 private fun WorkEntryDetail(activity: ToolActivity, canLoadActivity: Boolean, onLoadActivity: (String) -> Unit) {
@@ -285,9 +285,15 @@ private fun WorkEntryDetail(activity: ToolActivity, canLoadActivity: Boolean, on
             }
             if (copyText.isNotBlank()) TfIconButton(Icons.Default.ContentCopy, "Copy activity", { clipboard.setText(AnnotatedString(copyText)) }, Modifier.size(32.dp), iconSize = 14.dp, tint = c.muted)
         }
-        if (activity.outputOmitted || activity.detailsOmitted) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(if (activity.detailsOmitted) "File details are not included in this snapshot." else "Output is not included in this snapshot.", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = c.muted)
-            TextButton(onClick = { onLoadActivity(activity.id) }, enabled = canLoadActivity) { Text(if (activity.detailsOmitted) "Load details" else "Load output") }
+        if (activity.outputOmitted || activity.detailsOmitted || activity.detailTruncated) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(when {
+                activity.detailsOmitted -> "File details are not included in this snapshot."
+                activity.detailTruncated -> "This notification is shortened in this snapshot."
+                else -> "Output is not included in this snapshot."
+            }, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = c.muted)
+            TextButton(onClick = { onLoadActivity(activity.id) }, enabled = canLoadActivity) {
+                Text(when { activity.detailsOmitted -> "Load details"; activity.detailTruncated -> "Show full text"; else -> "Load output" })
+            }
         }
     }
 }

@@ -230,6 +230,20 @@ fun WorkGroup_Expanded_Light() = WorkFrame { WorkGroup(fx.mixedActivities, initi
 @Composable
 fun WorkGroup_Expanded_Dark() = WorkFrame(dark = true) { WorkGroup(fx.mixedActivities, initiallyExpanded = true) }
 
+/** A command notification whose detail the snapshot cut (`detailTruncated`): expanded it offers the full-text read. */
+private val truncatedNotification = ToolActivity("n-trunc", "Command \"./gradlew test\" finished (exit 1)", detail = "> Task :core:model:test FAILED\n12 tests completed, 1 failed",
+    kind = "notification", status = "completed", runId = "r", detailTruncated = true)
+
+@PreviewTest
+@Preview(showBackground = true, widthDp = W, heightDp = 160)
+@Composable
+fun WorkGroup_TruncatedNotification_Light() = WorkFrame { WorkGroup(listOf(truncatedNotification), canLoadActivity = true, initiallyExpanded = true) }
+
+@PreviewTest
+@Preview(showBackground = true, widthDp = W, heightDp = 160, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+fun WorkGroup_TruncatedNotification_Dark() = WorkFrame(dark = true) { WorkGroup(listOf(truncatedNotification), canLoadActivity = true, initiallyExpanded = true) }
+
 @PreviewTest
 @Preview(showBackground = true, widthDp = W, heightDp = 220)
 @Composable

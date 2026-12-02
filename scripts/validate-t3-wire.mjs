@@ -317,6 +317,41 @@ try {
     assert.ok(error.message.length > 0, `${tag} error message is not empty`);
     diffErrors[tag] = error;
   }
+  // Workspace moves, the folder check and handoff adoption (protocol/SPEC.md "Thread workspace"). Shapes only: every write goes to
+  // a thread that does not exist, so nothing moves or is adopted; a malformed control proves the real payload decoded.
+  const workspaceCaps = config.environment.capabilities ?? {};
+  for (const key of ['threadWorkspaceMoves', 'threadImport', 'peerLinks']) {
+    assert.ok(workspaceCaps[key] === undefined || typeof workspaceCaps[key] === 'boolean', `capabilities.${key} is an optional Boolean`);
+  }
+  const metadata = await rpc('filesystem.getMetadata', { paths: [workspaceRoot, resolve(root, 'gone')] });
+  assert.equal(metadata._tag, 'Success', `filesystem.getMetadata: ${JSON.stringify(metadata.cause ?? null)}`);
+  assert.equal(metadata.value.entries.length, 2, 'getMetadata answers in request order');
+  assert.equal(metadata.value.entries[0]?.kind, 'directory', 'the project root is a directory');
+  assert.equal(metadata.value.entries[1], null, 'a missing folder is null');
+  const workspaceObserved = { threadWorkspaceMoves: workspaceCaps.threadWorkspaceMoves ?? 'absent', threadImport: workspaceCaps.threadImport ?? 'absent' };
+  const firstFailure = exit => exit.cause?.find(reason => reason._tag === 'Fail')?.error;
+  if (workspaceCaps.threadWorkspaceMoves === true) {
+    const moved = await rpc('threads.moveWorkspace', { threadId: 'wire-missing', target: { type: 'project', projectId: 'wire-project' } });
+    const control = await rpc('threads.moveWorkspace', { threadId: 'wire-missing', target: { type: 'nowhere' } });
+    assert.equal(moved._tag, 'Failure', 'moving a missing thread is refused');
+    assert.equal(control._tag, 'Failure', 'a malformed target is refused');
+    const refusal = firstFailure(moved);
+    assert.ok(['OrchestrationDispatchCommandError', 'EnvironmentAuthorizationError'].includes(refusal?._tag), `moveWorkspace refusal is typed: ${JSON.stringify(moved.cause)}`);
+    assert.equal(typeof refusal.message, 'string', 'the refusal carries a message to show');
+    assert.notEqual(JSON.stringify(moved.cause), JSON.stringify(control.cause), 'the {threadId, target} payload decodes');
+    workspaceObserved.moveWorkspace = refusal._tag;
+  }
+  if (workspaceCaps.threadImport === true) {
+    const adopted = await rpc('threadHandoff.adopt', { threadId: 'wire-missing' });
+    const control = await rpc('threadHandoff.adopt', {});
+    assert.equal(adopted._tag, 'Failure', 'adopting a missing thread is refused');
+    assert.equal(control._tag, 'Failure', 'adopt without a threadId is refused');
+    const refusal = firstFailure(adopted);
+    assert.ok(['ThreadHandoffError', 'EnvironmentAuthorizationError'].includes(refusal?._tag), `adopt refusal is typed: ${JSON.stringify(adopted.cause)}`);
+    assert.notEqual(JSON.stringify(adopted.cause), JSON.stringify(control.cause), 'the {threadId} payload decodes');
+    workspaceObserved.adopt = refusal._tag;
+  }
+  console.log(`workspace (observed): ${JSON.stringify(workspaceObserved)}`);
   const capabilities = config.environment.capabilities ?? {};
   const pullRequestCapabilities = Object.fromEntries(['pullRequests', 'pullRequestChecks', 'threadPullRequests']
     .map(key => [key, key in capabilities ? capabilities[key] : 'absent']));
@@ -471,7 +506,7 @@ try {
   assert.equal(linkBlankTitle._tag, 'Failure', 'link with a blank title is rejected');
   for (const id of shellStreams) socket.send(JSON.stringify({ _tag: 'Interrupt', requestId: id }));
   if (process.env.TREFOIL_WIRE_RECORD) console.log(`RECORD ${JSON.stringify({ t3Head: process.env.TREFOIL_WIRE_RECORD, ...record }, null, 2)}`);
-  console.log(`PASS: isolated actual T3 server; native pairing OAuth Bearer/session/ticket; /ws protocol 2; Ping/Pong; config (${config.providers.length} providers, ${modelCount} models, defaultRuntimeMode); empty shell + synchronized marker; Ack/Interrupt/Exit; launch with client ids, commandId replay, typed rejection; two concurrent subscribeThread streams on one socket (inspector interrupt leaves the selected stream live); bounded snapshot, /bounded and /history (${historySummary}); diff RPC typed failure on a no-checkpoint thread; pullRequests.detail PullRequestUnavailableError; PR capability keys; subscribeRefreshes open and interrupt; capabilities.sideChats=${sideChatsCapability} (${sideChatSummary}); issue capabilities, issues.list/detail/linkedThreads, thread.issue.link/unlink idempotency and shell propagation; config bytes ${JSON.stringify(configBytes)}.`);
+  console.log(`PASS: isolated actual T3 server; native pairing OAuth Bearer/session/ticket; /ws protocol 2; Ping/Pong; config (${config.providers.length} providers, ${modelCount} models, defaultRuntimeMode); empty shell + synchronized marker; Ack/Interrupt/Exit; launch with client ids, commandId replay, typed rejection; two concurrent subscribeThread streams on one socket (inspector interrupt leaves the selected stream live); bounded snapshot, /bounded and /history (${historySummary}); diff RPC typed failure on a no-checkpoint thread; pullRequests.detail PullRequestUnavailableError; PR capability keys; subscribeRefreshes open and interrupt; capabilities.sideChats=${sideChatsCapability} (${sideChatSummary}); filesystem.getMetadata; workspace move/adopt shapes when advertised; issue capabilities, issues.list/detail/linkedThreads, thread.issue.link/unlink idempotency and shell propagation; config bytes ${JSON.stringify(configBytes)}.`);
 } finally {
   socket?.close();
   child.kill('SIGTERM');

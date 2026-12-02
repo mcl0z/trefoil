@@ -429,6 +429,28 @@ class RetainedSessionTest {
         }
     }
 
+    @Test fun truncatedNotificationReadsTheFullDetailOnce() = runBlocking {
+        Fixture().use { f ->
+            f.shell(f.connect()); f.client.selectThread("working")
+            f.chunk(withTimeout(5000) { f.threads.receive() }, """{"kind":"snapshot","projection":{"messages":[],"runtimeRequests":[],"runs":[],"turnItems":[
+                {"id":"note","type":"notification","threadId":"working","ordinal":3,"status":"completed","updatedAt":"2026-11-06T10:00:00Z",
+                "source":{"kind":"command"},"outcome":"failed","summary":"Command \"make…\" failed","detail":"first part","detailTruncated":true}]}}, {"kind":"synchronized"}""")
+            assertTrue(f.client.state.value.activities.single().detailTruncated)
+            val load = async { f.client.loadActivity("note") }
+            val (socket, request) = withTimeout(5000) { f.itemReads.receive() }
+            assertEquals("note", request.obj("payload").string("itemId"))
+            socket.send("""{"_tag":"Exit","requestId":"${request.string("id")}","exit":{"_tag":"Success","value":{"item":{"id":"note","type":"notification",
+                "threadId":"working","status":"completed","updatedAt":"2026-11-06T10:00:00Z","source":{"kind":"command"},"outcome":"failed",
+                "summary":"Command \"make…\" failed","detail":"first part and the rest"}}}}""")
+            load.await()
+            val activity = f.client.state.value.activities.single()
+            assertFalse(activity.detailTruncated)
+            assertEquals("first part and the rest", activity.detail)
+            try { f.client.loadActivity("note"); fail("A loaded notification is not read again") } catch (_: IllegalStateException) { }
+            assertTrue(f.otherCalls.tryReceive().isFailure)
+        }
+    }
+
     @Test fun failedOutputReadCanRetryWithoutDisconnectingOrDispatchingAMutation() = runBlocking {
         Fixture().use { f ->
             f.shell(f.connect()); f.client.selectThread("working")
