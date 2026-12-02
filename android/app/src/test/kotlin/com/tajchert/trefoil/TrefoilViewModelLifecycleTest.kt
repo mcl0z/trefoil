@@ -39,7 +39,12 @@ class TrefoilViewModelLifecycleTest {
             selectedThreadId = "thread", canWrite = true)
         val socketType = Class.forName("okhttp3.WebSocket")
         val socket = Proxy.newProxyInstance(socketType.classLoader, arrayOf(socketType)) { _, method, args ->
-            if (method.name == "send" && args?.singleOrNull() is String) sent += args.single() as String
+            if (method.name == "send" && args?.singleOrNull() is String) {
+                val frame = args.single() as String
+                sent += frame
+                // As a live server does, a pong arrives later as an inbound frame.
+                if (answerPings && frame.contains("\"Ping\"")) android.os.Handler(Looper.getMainLooper()).post { deliver("""{"_tag":"Pong"}""") }
+            }
             when (method.returnType) { java.lang.Boolean.TYPE -> true; java.lang.Long.TYPE -> 0L; else -> null }
         }
         T3Client::class.java.getDeclaredField("socket").apply { isAccessible = true }.set(client, socket)
@@ -49,7 +54,20 @@ class TrefoilViewModelLifecycleTest {
     @After fun tearDown() { model.viewModelScope.cancel(); client.close() }
 
     private fun advance(ms: Long) = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms))
-    private fun setPongAge(age: Long) = T3Client::class.java.getDeclaredField("pongAt").apply { isAccessible = true }.setLong(client, System.currentTimeMillis() - age)
+    /** When set, the fake socket answers every ping with a pong, as a healthy server does. Off by default for link-check tests. */
+    private var answerPings = false
+    /** Delivers [frame] as the live socket's listener does: counts it as an inbound frame, then decodes it. */
+    private fun deliver(frame: String) {
+        fun field(name: String) = T3Client::class.java.getDeclaredField(name).apply { isAccessible = true }
+        synchronized(field("lifecycleLock").get(client)!!) {
+            field("frameAt").setLong(client, System.currentTimeMillis())
+            field("awaitingReply").setBoolean(client, false)
+            @Suppress("UNCHECKED_CAST")
+            (field("inboundFrames").get(client) as MutableStateFlow<Long>).value += 1
+            receive(frame)
+        }
+    }
+    private fun setPongAge(age: Long) =T3Client::class.java.getDeclaredField("pongAt").apply { isAccessible = true }.setLong(client, System.currentTimeMillis() - age)
 
     @Test fun aSecondQueueTapDuringAnInFlightOperationSendsNothing() {
         T3Client::class.java.getDeclaredField("authorized").apply { isAccessible = true }.setBoolean(client, true)
@@ -317,6 +335,8 @@ class TrefoilViewModelLifecycleTest {
     }
 
     @Test fun resumeOnARetainedSessionSilentlyRereadsTheShell() {
+        // The re-read stays unanswered here, so the stalled-socket probe pings the healthy socket while it waits.
+        answerPings = true
         seedShellStream()
         // A quick app switch keeps the live stream as is.
         model.pause(); advance(5_000)
@@ -331,7 +351,8 @@ class TrefoilViewModelLifecycleTest {
         model.pause(); advance(RESUME_SHELL_REFRESH_MIN_BACKGROUND_MS + 1_000)
         model.resume(); advance(0)
         assertEquals(1, shellSubscribes().size)
-        assertEquals(ConnectionAttempt(), model.connectionAttempt.value)
+        assertTrue("The unanswered re-read probed the socket", pings() > 0)
+        assertEquals("A probe the socket answers keeps the session", ConnectionAttempt(), model.connectionAttempt.value)
     }
 
     /** Records which shell read each path asks for; each read waits for its gate, as a slow snapshot would. */
