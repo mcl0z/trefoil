@@ -7,7 +7,6 @@ import com.tajchert.trefoil.core.model.*
 import com.tajchert.trefoil.ui.HandoffOptionsLoad
 import com.tajchert.trefoil.ui.HandoffUi
 import com.tajchert.trefoil.ui.ThreadAdoption
-import com.tajchert.trefoil.ui.adoptBusyKey
 import com.tajchert.trefoil.ui.handoffBusyKey
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -25,9 +24,10 @@ data class HandoffSheet(val environmentId: String, val threadId: String, val err
 /**
  * Thread moves for one connection (memory only). [options] are `threadHandoff.options` reads of [environmentId] by thread id, dropped
  * when the connection changes. [busy] holds the [handoffBusyKey]s of moves and answers in flight; a key that is busy takes no second tap.
- * [adoptErrors] are the last refused take-overs by thread id and [adopted] the threads taken over on this connection, until its shell
- * shows it. Across connections: [moves] are threads this controller moved whose landing is not known yet, and [follows] are where
- * they landed, taken over once (`threadHandoff.adopt`) when this client connects there (T3 `threadHandoff.start` `onSuccess`).
+ * [adoptErrors] are the last refused take-overs of this connection by thread id. Kept across connections, in memory only (a process
+ * death forgets them): [claims] are take-overs (`threadHandoff.adopt`) by environment and thread, one at a time, shared by the card and
+ * the automatic one; [moves] are threads this controller moved whose landing is not known yet, and [follows] are where they landed,
+ * taken over once when this client is connected there (T3 `threadHandoff.start` `onSuccess`).
  */
 data class HandoffControllerState(
     val environmentId: String? = null,
@@ -35,28 +35,41 @@ data class HandoffControllerState(
     val busy: Set<String> = emptySet(),
     val sheet: HandoffSheet? = null,
     val adoptErrors: Map<String, String> = emptyMap(),
-    val adopted: Set<String> = emptySet(),
+    val claims: Map<ThreadTarget, AdoptClaim> = emptyMap(),
     val moves: Set<FollowedMove> = emptySet(),
     val follows: Set<ThreadTarget> = emptySet(),
 )
 
-/** A move of [threadId] on [environmentId] being followed; [staleFailure] is the earlier failed move it retries, which does not end it. */
+/**
+ * A move of [threadId] on [environmentId] being followed, recorded before its start is sent so an uncertain reply still finds where it
+ * landed. [staleFailure] is the earlier failed move it retries: only a later failure ends the follow.
+ */
 data class FollowedMove(val environmentId: String, val threadId: String, val staleFailure: String? = null)
+
+enum class AdoptPhase { InFlight, Taken, Uncertain }
+
+/**
+ * One take-over attempt, recorded before it is sent. [sawStale]: the environment's shell was not live at some point since then, so its
+ * next live shell is a fresh snapshot. An [AdoptPhase.Uncertain] one blocks every take-over until that snapshot: then it becomes
+ * [AdoptPhase.Taken] if the thread no longer awaits it, or is dropped so the card offers it again (never sent again by itself).
+ */
+data class AdoptClaim(val phase: AdoptPhase, val sawStale: Boolean = false)
 
 /** Whether moves can be started or answered now: the server moves threads and thread writes are allowed on a live connection. */
 internal fun canAnswerThreadHandoff(state: ClientState): Boolean =
     state.threadHandoffSupported && state.connection == ConnectionStatus.Connected && state.canWriteThreads
 
 /**
- * Whether a moved thread can be taken over now: thread writes on a live, fresh connection. Adopting is local to this machine,
- * so unlike a move it does not need linked environments (T3 `ThreadHandoffCard`).
+ * Whether a moved thread can be taken over now: thread writes on a live connection whose shell follows the server. Adopting is local
+ * to this machine, so unlike a move it does not need linked environments (T3 `ThreadHandoffCard`).
  */
-internal fun canAdoptThread(state: ClientState): Boolean = state.connection == ConnectionStatus.Connected && state.canWriteThreads
+internal fun canAdoptThread(state: ClientState): Boolean = state.connection == ConnectionStatus.Connected && state.canWriteThreads && state.shellLive
 
-/** Why a moved thread cannot be taken over now: a reconnect hint, or T3's wording when this session may not operate. */
+/** Why a moved thread cannot be taken over now: a reconnect hint, T3's wording when this session may not operate, or a catch-up. */
 internal fun adoptBlockedReason(state: ClientState): String? = when {
     state.connection != ConnectionStatus.Connected -> "Reconnect to take it over."
     !state.canWriteThreads -> "Only someone who can run agents on this machine can take it over."
+    !state.shellLive -> "Catching up with this machine…"
     else -> null
 }
 
@@ -64,12 +77,44 @@ internal fun adoptBlockedReason(state: ClientState): String? = when {
 private fun handoffOf(state: ClientState, threadId: String): ThreadHandoff? =
     (if (state.selectedThreadId == threadId) state.selectedThreadHandoff else null) ?: state.threads.firstOrNull { it.id == threadId }?.handoff
 
-/** The selected thread when it was moved here over a limited link and nobody has taken it over ([isAwaitingAdoption]). */
+/** [client]'s shell row of [target] when it awaits a take-over ([isAwaitingAdoption]). */
+private fun awaitingAdoption(client: ClientState, target: ThreadTarget): ThreadSummary? =
+    client.threads.takeIf { client.environment?.id == target.environmentId }?.firstOrNull { it.id == target.threadId }?.takeIf { it.isAwaitingAdoption }
+
+/**
+ * The selected thread when it was moved here over a limited link and nobody has taken it over, read from [client]'s current selection
+ * and shell row every time. Hidden once a take-over of it went through; shown busy or uncertain while its [AdoptClaim] says so.
+ */
 internal fun threadAdoption(state: HandoffControllerState, client: ClientState): ThreadAdoption? {
+    val environmentId = client.environment?.id ?: return null
     val threadId = client.selectedThreadId ?: return null
-    if (threadId in state.adopted || client.selectedHandoff != null) return null
-    val thread = client.threads.firstOrNull { it.id == threadId }?.takeIf { it.isAwaitingAdoption } ?: return null
-    return ThreadAdoption(threadId, thread.linkOrigin?.label.orEmpty(), state.adoptErrors[threadId])
+    if (client.selectedHandoff != null) return null
+    val target = ThreadTarget(environmentId, threadId)
+    val thread = awaitingAdoption(client, target) ?: return null
+    val claim = state.claims[target]
+    if (claim?.phase == AdoptPhase.Taken) return null
+    return ThreadAdoption(environmentId, threadId, thread.linkOrigin?.label.orEmpty(), state.adoptErrors[threadId],
+        inFlight = claim?.phase == AdoptPhase.InFlight, uncertain = claim?.phase == AdoptPhase.Uncertain)
+}
+
+/**
+ * [claims] after [client]: each notes a shell that is not live (another machine, not connected, catching up); an uncertain one meets
+ * its fresh snapshot on a live shell of its machine and settles there.
+ */
+internal fun settleAdoptClaims(claims: Map<ThreadTarget, AdoptClaim>, client: ClientState): Map<ThreadTarget, AdoptClaim> {
+    val environmentId = client.environment?.id
+    val live = environmentId != null && client.connection == ConnectionStatus.Connected && client.shellLive
+    return claims.mapNotNull { (target, claim) ->
+        when {
+            claim.phase == AdoptPhase.Taken -> target to claim
+            !live || target.environmentId != environmentId -> target to if (claim.sawStale) claim else claim.copy(sawStale = true)
+            claim.phase == AdoptPhase.Uncertain && claim.sawStale -> {
+                val row = client.threads.firstOrNull { it.id == target.threadId }
+                if (row == null || row.isAwaitingAdoption) null else target to AdoptClaim(AdoptPhase.Taken)
+            }
+            else -> target to claim
+        }
+    }.toMap()
 }
 
 /** Whether the selected thread can be moved from here now: [canAnswerThreadHandoff] and no move is under way. */
@@ -112,20 +157,21 @@ class HandoffController(
         scope.launch {
             client.state.map { it.environment?.id to (it.connection == ConnectionStatus.Connected) }.distinctUntilChanged().collect { (environmentId, _) ->
                 // A new or dropped connection may reach other machines: earlier options and the open sheet no longer apply.
-                _state.update { HandoffControllerState(environmentId = environmentId, busy = it.busy, moves = it.moves, follows = it.follows) }
+                _state.update { HandoffControllerState(environmentId = environmentId, busy = it.busy, claims = it.claims, moves = it.moves, follows = it.follows) }
             }
         }
-        scope.launch { client.state.collect(::followMoves) }
+        scope.launch { client.state.collect(::observe) }
     }
 
     /**
-     * A move this controller started is followed to where it lands; once this client is connected there with thread writes and
-     * the landed thread is listed, it is taken over once if it still awaits that. A failed move stops being followed.
+     * Settles take-over claims against [client], then follows each move this controller started to where it lands; once this client
+     * is connected there with a live shell listing the landed thread, it is taken over once if it still awaits that. A failed move
+     * stops being followed; a landed thread that needs no take-over is dropped.
      */
-    private fun followMoves(client: ClientState) {
+    private fun observe(client: ClientState) {
+        _state.update { s -> settleAdoptClaims(s.claims, client).let { if (it == s.claims) s else s.copy(claims = it) } }
         val environmentId = client.environment?.id ?: return
-        val held = _state.value
-        val landed = held.moves.filter { it.environmentId == environmentId }.mapNotNull { move ->
+        val landed = _state.value.moves.filter { it.environmentId == environmentId }.mapNotNull { move ->
             val handoff = handoffOf(client, move.threadId) ?: return@mapNotNull null
             when {
                 handoff.state == HandoffState.Failed && handoff.handoffId != move.staleFailure -> move to null
@@ -137,48 +183,55 @@ class HandoffController(
         if (!canAdoptThread(client)) return
         for (target in _state.value.follows) {
             if (target.environmentId != environmentId) continue
-            val thread = client.threads.firstOrNull { it.id == target.threadId } ?: continue
-            // Each landing is followed once: removed before anything is sent, so no later state sends it again.
-            var claimed = false
-            _state.update { s -> claimed = target in s.follows; s.copy(follows = s.follows - target) }
-            if (claimed && thread.isAwaitingAdoption) adoptOnce(environmentId, target.threadId, quiet = true)
+            val row = client.threads.firstOrNull { it.id == target.threadId } ?: continue
+            if (row.isAwaitingAdoption) adoptOnce(target, automatic = true) else _state.update { it.copy(follows = it.follows - target) }
         }
     }
 
-    /** "Take over" on the selected thread, moved here over a limited link. Sent once; a refusal shows the server's reason on its card. */
-    fun adopt(threadId: String) {
-        val current = client.state.value
-        val environmentId = current.environment?.id ?: return
-        if (!canAdoptThread(current) || _state.value.environmentId != environmentId) return
-        adoptOnce(environmentId, threadId, quiet = false)
-    }
+    /** "Take over" on a card bound to [environmentId]'s [threadId]. Sent once; a refusal shows the server's reason on the card. */
+    fun adopt(environmentId: String, threadId: String) = adoptOnce(ThreadTarget(environmentId, threadId), automatic = false)
 
     /**
-     * One `threadHandoff.adopt` through [track], never replayed. [quiet] (the automatic one after a move) reports nothing: the
-     * thread's own card still offers it. An uncertain outcome reconciles from the shell after the reconnect, never by a retry.
+     * One `threadHandoff.adopt` of [target] through [track], never replayed. Under the send guard, the connection must be [target]'s
+     * and able to take it over, its fresh shell row must still await that, and no [AdoptClaim] may hold it; the claim (and, for the
+     * [automatic] one, consuming its follow) is recorded before sending. A failure before sending releases the claim and keeps the
+     * follow; a refusal is shown on the card unless [automatic], which the card still offers; an uncertain outcome is reported and
+     * reconciled from the next fresh snapshot ([settleAdoptClaims]).
      */
-    private fun adoptOnce(environmentId: String, threadId: String, quiet: Boolean) {
-        val key = adoptBusyKey(threadId)
-        val before = _state.value
-        if (key in before.busy || threadId in before.adopted ||
-            !_state.compareAndSet(before, before.copy(busy = before.busy + key, adoptErrors = before.adoptErrors - threadId))) return
+    private fun adoptOnce(target: ThreadTarget, automatic: Boolean) {
+        while (true) {
+            val before = _state.value
+            if (target in before.claims) {
+                // An attempt already answers this landing.
+                if (automatic && target in before.follows && !_state.compareAndSet(before, before.copy(follows = before.follows - target))) continue
+                return
+            }
+            val current = client.state.value
+            if (!canAdoptThread(current) || awaitingAdoption(current, target) == null) return
+            val claimed = before.copy(claims = before.claims + (target to AdoptClaim(AdoptPhase.InFlight)), adoptErrors = before.adoptErrors - target.threadId,
+                follows = if (automatic) before.follows - target else before.follows)
+            if (_state.compareAndSet(before, claimed)) break
+        }
         scope.launch {
-            var uncertain = false
-            val message = try { track { client.adoptHandoff(environmentId, threadId) }; null }
+            val outcome = try { track { client.adoptHandoff(target.environmentId, target.threadId) }; null }
             catch (e: CancellationException) { throw e }
-            catch (_: UncertainOutcomeException) { uncertain = true; "The take-over outcome is uncertain. Reconnect and check the thread before trying again." }
+            catch (_: UncertainOutcomeException) { AdoptPhase.Uncertain }
             catch (e: ThreadHandoffRefused) { e.message ?: ADOPT_FAILED }
-            catch (_: Exception) { ADOPT_FAILED }
+            catch (_: Exception) { ADOPT_NOT_SENT }
             _state.update { s ->
-                val here = s.environmentId == environmentId
-                when {
-                    !here -> s.copy(busy = s.busy - key)
-                    message == null -> s.copy(busy = s.busy - key, adopted = s.adopted + threadId)
-                    quiet || uncertain -> s.copy(busy = s.busy - key)
-                    else -> s.copy(busy = s.busy - key, adoptErrors = s.adoptErrors + (threadId to message))
+                val here = s.environmentId == target.environmentId
+                when (outcome) {
+                    null -> s.copy(claims = s.claims + (target to AdoptClaim(AdoptPhase.Taken)))
+                    AdoptPhase.Uncertain -> {
+                        val sawStale = s.claims[target]?.sawStale == true || settleAdoptClaims(mapOf(target to AdoptClaim(AdoptPhase.InFlight)), client.state.value)[target]?.sawStale == true
+                        s.copy(claims = s.claims + (target to AdoptClaim(AdoptPhase.Uncertain, sawStale)))
+                    }
+                    ADOPT_NOT_SENT -> s.copy(claims = s.claims - target, follows = if (automatic) s.follows + target else s.follows,
+                        adoptErrors = if (!automatic && here) s.adoptErrors + (target.threadId to ADOPT_FAILED) else s.adoptErrors)
+                    else -> s.copy(claims = s.claims - target, adoptErrors = if (!automatic && here) s.adoptErrors + (target.threadId to outcome.toString()) else s.adoptErrors)
                 }
             }
-            if (uncertain && !quiet) notify(message!!)
+            if (outcome == AdoptPhase.Uncertain) notify(ADOPT_UNCERTAIN)
         }
     }
 
@@ -210,12 +263,17 @@ class HandoffController(
 
     fun closeSheet() = _state.update { it.copy(sheet = null) }
 
-    /** A start without [turnItemId] is the sheet's own: only it closes the sheet or shows its failure there. */
-    /** A move that starts is followed to where it lands ([HandoffControllerState.moves]). */
+    /**
+     * A start without [turnItemId] is the sheet's own: only it closes the sheet or shows its failure there. The move is followed to
+     * where it lands ([HandoffControllerState.moves]) from before it is sent, so an uncertain reply still follows a move that departs;
+     * a refusal or a failure before sending stops following it.
+     */
     fun start(threadId: String, environmentId: String, projectId: String?, turnItemId: String?) {
         val retried = handoffOf(client.state.value, threadId)?.takeIf { it.state == HandoffState.Failed }?.handoffId
+        var move: FollowedMove? = null
         send(threadId, turnItemId, "Could not move the thread.", fromSheet = turnItemId == null,
-            onSent = { s, here -> s.copy(moves = s.moves.filterNot { it.environmentId == here && it.threadId == threadId }.toSet() + FollowedMove(here, threadId, retried)) }) {
+            prepare = { s, here -> FollowedMove(here, threadId, retried).also { move = it }.let { m -> s.copy(moves = s.moves.filterNot { it.environmentId == here && it.threadId == threadId }.toSet() + m) } },
+            settle = { s, _, outcome -> if (outcome == SendOutcome.Failed) s.copy(moves = s.moves - setOfNotNull(move)) else s }) {
             client.startHandoff(threadId, environmentId, projectId, turnItemId)
         }
     }
@@ -223,24 +281,35 @@ class HandoffController(
     /** Keeping a pending move here stops following it. */
     fun cancel(threadId: String, turnItemId: String?) =
         send(threadId, turnItemId, if (turnItemId == null) "Could not keep the thread here." else "Could not decline the move.", fromSheet = false,
-            onSent = { s, here -> if (turnItemId == null) s.copy(moves = s.moves.filterNot { it.environmentId == here && it.threadId == threadId }.toSet()) else s }) { client.cancelHandoff(threadId, turnItemId) }
+            settle = { s, here, outcome -> if (outcome == SendOutcome.Sent && turnItemId == null) s.copy(moves = s.moves.filterNot { it.environmentId == here && it.threadId == threadId }.toSet()) else s }) {
+            client.cancelHandoff(threadId, turnItemId)
+        }
 
+    private enum class SendOutcome { Sent, Uncertain, Failed }
+
+    /** Sends [block] once; [prepare] is applied with taking the busy slot, [settle] with its outcome. */
     private fun send(threadId: String, turnItemId: String?, failure: String, fromSheet: Boolean,
-        onSent: (HandoffControllerState, environmentId: String) -> HandoffControllerState, block: suspend () -> Unit) {
+        prepare: (HandoffControllerState, environmentId: String) -> HandoffControllerState = { s, _ -> s },
+        settle: (HandoffControllerState, environmentId: String, SendOutcome) -> HandoffControllerState, block: suspend () -> Unit) {
         val key = handoffBusyKey(threadId, turnItemId)
         val environmentId = client.state.value.environment?.id ?: return
-        val before = _state.value
-        val cleared = if (fromSheet && before.sheet?.threadId == threadId) before.sheet.copy(error = null) else before.sheet
-        if (key in before.busy || !_state.compareAndSet(before, before.copy(busy = before.busy + key, sheet = cleared))) return
+        while (true) {
+            // Retried when another update (options loading) lands in between; a busy key takes no second tap.
+            val before = _state.value
+            if (key in before.busy) return
+            val cleared = if (fromSheet && before.sheet?.threadId == threadId) before.sheet.copy(error = null) else before.sheet
+            if (_state.compareAndSet(before, prepare(before.copy(busy = before.busy + key, sheet = cleared), environmentId))) break
+        }
         scope.launch {
-            val message = try { track(block); null }
+            var outcome = SendOutcome.Failed
+            val message = try { track(block); outcome = SendOutcome.Sent; null }
             catch (e: CancellationException) { throw e }
-            catch (_: UncertainOutcomeException) { "The move outcome is uncertain. Reconnect and check the thread before trying again." }
+            catch (_: UncertainOutcomeException) { outcome = SendOutcome.Uncertain; "The move outcome is uncertain. Reconnect and check the thread before trying again." }
             catch (e: ThreadHandoffRefused) { e.message ?: failure }
             catch (_: Exception) { failure }
             var shownInSheet = false
             _state.update { held ->
-                val s = if (message == null) onSent(held, environmentId) else held
+                val s = settle(held, environmentId, outcome)
                 val sheet = s.sheet?.takeIf { fromSheet && it.threadId == threadId }
                 shownInSheet = sheet != null && message != null
                 when {
@@ -251,9 +320,12 @@ class HandoffController(
             }
             if (message != null && !shownInSheet) notify(message)
             // The stream may have shown where the move landed before its reply came back.
-            else if (message == null) followMoves(client.state.value)
+            if (outcome != SendOutcome.Failed) observe(client.state.value)
         }
     }
 }
 
 private const val ADOPT_FAILED = "Could not take over the thread."
+private const val ADOPT_UNCERTAIN = "The take-over outcome is uncertain. Reconnect and check the thread before trying again."
+/** A take-over that failed before it was sent (the connection changed or went stale); never shown as such. */
+private const val ADOPT_NOT_SENT = "not sent"

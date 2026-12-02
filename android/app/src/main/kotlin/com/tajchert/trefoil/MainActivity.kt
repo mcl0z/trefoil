@@ -255,7 +255,9 @@ class MainActivity : ComponentActivity() {
             val sideChatState by model.sideChat.collectAsStateWithLifecycle()
             val sideChatUi = remember(sideChatState) { SideChatUi(sideChatState.inFlight, sideChatState.result, model::startSideChat, model::consumeSideChatResult, model::deleteSideChat) }
             val handoffState by model.handoff.state.collectAsStateWithLifecycle()
-            val handoffUi = remember(handoffState, environments, state.threadHandoffSupported, state.canWriteThreads, state.connection) {
+            // The take-over card follows the current selection and its shell row on every recomposition.
+            val adoption = threadAdoption(handoffState, state)
+            val handoffUi = remember(handoffState, environments, state.threadHandoffSupported, state.canWriteThreads, state.connection, state.shellLive, adoption) {
                 handoffUi(handoffState, environments, state, model.handoff, model::openHandoffThread)
             }
             val workspaceMissing by model.workspaceRecovery.state.collectAsStateWithLifecycle()

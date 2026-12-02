@@ -88,18 +88,20 @@ class HandoffUi(
     val adoption: ThreadAdoption? = null,
     val canAdopt: Boolean = false,
     val adoptBlockedReason: String? = null,
-    val onAdopt: (threadId: String) -> Unit = {},
+    val onAdopt: (environmentId: String, threadId: String) -> Unit = { _, _ -> },
 )
 
-/** A thread moved here over a link below full access: [origin] is the machine it came from, [error] the last refused take-over. */
+/**
+ * A thread on [environmentId] moved here over a link below full access: [origin] is the machine it came from, [error] the last
+ * refused take-over. [inFlight]: a take-over is being sent; [uncertain]: one may have gone through, checked against the next fresh
+ * list of threads before another can be sent.
+ */
 @Immutable
-data class ThreadAdoption(val threadId: String, val origin: String, val error: String? = null)
+data class ThreadAdoption(val environmentId: String, val threadId: String, val origin: String, val error: String? = null,
+    val inFlight: Boolean = false, val uncertain: Boolean = false)
 
 /** The [HandoffUi.busy] key of a thread's move (start or keep here) or of an answer to its request [turnItemId]. */
 internal fun handoffBusyKey(threadId: String, turnItemId: String? = null): String = if (turnItemId == null) "thread:$threadId" else "request:$threadId:$turnItemId"
-
-/** The [HandoffUi.busy] key of a take-over of [threadId] (`threadHandoff.adopt`). */
-internal fun adoptBusyKey(threadId: String): String = "adopt:$threadId"
 
 /**
  * The selected thread's move, above the composer (`Pending`, `Failed`) or in its place (`Departing`, `Departed`, which take no
@@ -173,7 +175,7 @@ internal fun AdoptThreadBar(adoption: ThreadAdoption, ui: HandoffUi) {
 @Composable
 internal fun AdoptThreadCard(adoption: ThreadAdoption, ui: HandoffUi, modifier: Modifier = Modifier) {
     val c = Tf.colors
-    val busy = adoptBusyKey(adoption.threadId) in ui.busy
+    val busy = adoption.inFlight
     val origin = adoption.origin.ifBlank { "the machine it came from" }
     Surface(modifier.fillMaxWidth().testTag("thread-adopt"), shape = RoundedCornerShape(16.dp), color = c.s1, contentColor = c.text, border = BorderStroke(1.dp, c.line)) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -181,9 +183,11 @@ internal fun AdoptThreadCard(adoption: ThreadAdoption, ui: HandoffUi, modifier: 
             Text("Its agent can change only what $origin started here and cannot use this machine's links, until you take it over.",
                 style = MaterialTheme.typography.bodySmall, color = c.muted)
             adoption.error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = c.red) }
-            if (!ui.canAdopt) ui.adoptBlockedReason?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = c.muted) }
+            if (adoption.uncertain) Text("Checking whether it was taken over…", style = MaterialTheme.typography.bodySmall, color = c.muted)
+            else if (!ui.canAdopt) ui.adoptBlockedReason?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = c.muted) }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                HandoffButton(if (busy) "Taking over…" else "Take over", { ui.onAdopt(adoption.threadId) }, enabled = ui.canAdopt && !busy, primary = true)
+                HandoffButton(if (busy) "Taking over…" else "Take over", { ui.onAdopt(adoption.environmentId, adoption.threadId) },
+                    enabled = ui.canAdopt && !busy && !adoption.uncertain, primary = true)
                 if (busy) WorkingSpinner(size = 14.dp)
             }
         }
