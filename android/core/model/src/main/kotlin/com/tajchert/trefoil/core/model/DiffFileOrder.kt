@@ -1,4 +1,4 @@
-// Adapted from T3 Code (MIT), packages/client-runtime/src/diffFileOrder.ts @ 7deb51b550
+// Adapted from T3 Code (MIT), packages/client-runtime/src/diffFileOrder.ts @ 59b69dff53
 package com.tajchert.trefoil.core.model
 
 /*
@@ -15,7 +15,9 @@ package com.tajchert.trefoil.core.model
 private enum class DiffFileTier { Source, Test, Generated }
 
 private val GENERATED_FILE_NAMES = setOf(
-    "pnpm-lock.yaml", "yarn.lock", "package-lock.json", "bun.lockb", "Cargo.lock", "go.sum", "composer.lock", "Gemfile.lock",
+    "pnpm-lock.yaml", "yarn.lock", "package-lock.json", "npm-shrinkwrap.json", "bun.lock", "bun.lockb", "deno.lock",
+    "Cargo.lock", "go.sum", "gradle.lockfile", "composer.lock", "Gemfile.lock", "packages.lock.json", "Pipfile.lock",
+    "poetry.lock", "uv.lock", "flake.lock", "Podfile.lock", "pubspec.lock", "mix.lock",
 )
 private val GENERATED_DIRECTORIES = setOf("__snapshots__", "__generated__", "dist", "build", "vendor")
 private val TEST_DIRECTORIES = setOf("__tests__", "tests", "test")
@@ -70,14 +72,22 @@ private val pathCollator = Comparator<String> { left, right ->
 }
 
 // `a.logic.test.ts` covers `a.logic.ts` while `a.browser.test.ts` covers `a.ts`, so the longest dotted prefix that names a
-// source file wins.
-private fun testedSourcePosition(path: String, sourcePositions: Map<String, Int>): Int {
-    var name = path.substringAfterLast('/').replace(TEST_SUFFIX, "")
+// source file wins, and a source beside the test wins over a same-named one in another folder.
+private fun testedSourcePosition(path: String, sourcePositions: Map<String, Int>, pathPositions: Map<String, Int>): Int {
+    val directory = path.substring(0, path.lastIndexOf('/') + 1)
+    val name = path.substringAfterLast('/').replace(TEST_SUFFIX, "")
+    return longestPrefixPosition(name) { pathPositions[directory + it] }
+        ?: longestPrefixPosition(name) { sourcePositions[it] }
+        ?: Int.MAX_VALUE
+}
+
+private inline fun longestPrefixPosition(name: String, positionOf: (String) -> Int?): Int? {
+    var prefix = name
     while (true) {
-        sourcePositions[name]?.let { return it }
-        val dot = name.lastIndexOf('.')
-        if (dot <= 0) return Int.MAX_VALUE
-        name = name.substring(0, dot)
+        positionOf(prefix)?.let { return it }
+        val dot = prefix.lastIndexOf('.')
+        if (dot <= 0) return null
+        prefix = prefix.substring(0, dot)
     }
 }
 
@@ -85,9 +95,13 @@ private fun orderByTier(paths: Collection<String>): List<String> {
     val tiers = paths.associateWith { diffFileTier(it) }
     val orderedSource = paths.filter { tiers[it] == DiffFileTier.Source }.sortedWith(pathCollator)
     val sourcePositions = HashMap<String, Int>()
-    orderedSource.forEachIndexed { index, path -> sourcePositions.putIfAbsent(baseName(path), index) }
+    val pathPositions = HashMap<String, Int>()
+    orderedSource.forEachIndexed { index, path ->
+        sourcePositions.putIfAbsent(baseName(path), index)
+        pathPositions[stripExtension(path)] = index
+    }
     val orderedTests = paths.filter { tiers[it] == DiffFileTier.Test }.sortedWith(
-        compareBy<String> { testedSourcePosition(it, sourcePositions) }.thenComparator { a, b -> pathCollator.compare(a, b) },
+        compareBy<String> { testedSourcePosition(it, sourcePositions, pathPositions) }.thenComparator { a, b -> pathCollator.compare(a, b) },
     )
     val orderedGenerated = paths.filter { tiers[it] == DiffFileTier.Generated }.sortedWith(pathCollator)
     return orderedSource + orderedTests + orderedGenerated

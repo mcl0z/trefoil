@@ -1,4 +1,4 @@
-// Adapted from T3 Code (MIT), packages/client-runtime/src/diffFileOrder.test.ts @ 7deb51b550
+// Adapted from T3 Code (MIT), packages/client-runtime/src/diffFileOrder.test.ts @ 59b69dff53
 package com.tajchert.trefoil.core.model
 
 import org.junit.Assert.*
@@ -62,6 +62,30 @@ class DiffFileOrderTest {
             orderDiffFilesForReview(
                 listOf("src/c.browser.test.tsx", "src/b.test.ts", "src/a.logic.test.ts", "src/c.tsx", "src/b.ts", "src/a.logic.ts"),
             ),
+        )
+    }
+
+    @Test fun `places every known lockfile after source like other lockfiles`() {
+        for (lockfile in listOf("bun.lock", "deno.lock", "npm-shrinkwrap.json", "poetry.lock", "Pipfile.lock", "flake.lock")) {
+            assertEquals(
+                listOf("package.json", "src/index.ts", lockfile),
+                orderDiffFilesForReview(listOf(lockfile, "package.json", "src/index.ts")),
+            )
+        }
+    }
+
+    @Test fun `orders tests by the source beside them when another folder has the same name`() {
+        // By base name alone x/b.ts would claim y/b.test.ts and pull it ahead of y/a.test.ts.
+        assertEquals(
+            listOf("x/b.ts", "y/a.ts", "y/b.ts", "y/a.test.ts", "y/b.test.ts"),
+            orderDiffFilesForReview(listOf("y/b.test.ts", "y/a.test.ts", "x/b.ts", "y/a.ts", "y/b.ts")),
+        )
+    }
+
+    @Test fun `prefers the source beside a dotted test over a longer same-named one elsewhere`() {
+        assertEquals(
+            listOf("y/c.logic.ts", "z/a.ts", "z/c.ts", "z/a.test.ts", "z/c.logic.test.ts"),
+            orderDiffFilesForReview(listOf("z/c.logic.test.ts", "z/a.test.ts", "y/c.logic.ts", "z/a.ts", "z/c.ts")),
         )
     }
 
