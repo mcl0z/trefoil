@@ -36,9 +36,12 @@ data class HandoffControllerState(
     val sheet: HandoffSheet? = null,
     val adoptErrors: Map<String, String> = emptyMap(),
     val adopted: Set<String> = emptySet(),
-    val moves: Set<ThreadTarget> = emptySet(),
+    val moves: Set<FollowedMove> = emptySet(),
     val follows: Set<ThreadTarget> = emptySet(),
 )
+
+/** A move of [threadId] on [environmentId] being followed; [staleFailure] is the earlier failed move it retries, which does not end it. */
+data class FollowedMove(val environmentId: String, val threadId: String, val staleFailure: String? = null)
 
 /** Whether moves can be started or answered now: the server moves threads and thread writes are allowed on a live connection. */
 internal fun canAnswerThreadHandoff(state: ClientState): Boolean =
@@ -125,7 +128,7 @@ class HandoffController(
         val landed = held.moves.filter { it.environmentId == environmentId }.mapNotNull { move ->
             val handoff = handoffOf(client, move.threadId) ?: return@mapNotNull null
             when {
-                handoff.state == HandoffState.Failed -> move to null
+                handoff.state == HandoffState.Failed && handoff.handoffId != move.staleFailure -> move to null
                 handoff.state == HandoffState.Departed && handoff.threadId != null -> move to ThreadTarget(handoff.environmentId, handoff.threadId!!)
                 else -> null
             }
@@ -209,15 +212,18 @@ class HandoffController(
 
     /** A start without [turnItemId] is the sheet's own: only it closes the sheet or shows its failure there. */
     /** A move that starts is followed to where it lands ([HandoffControllerState.moves]). */
-    fun start(threadId: String, environmentId: String, projectId: String?, turnItemId: String?) =
-        send(threadId, turnItemId, "Could not move the thread.", fromSheet = turnItemId == null, onSent = { s, here -> s.copy(moves = s.moves + ThreadTarget(here, threadId)) }) {
+    fun start(threadId: String, environmentId: String, projectId: String?, turnItemId: String?) {
+        val retried = handoffOf(client.state.value, threadId)?.takeIf { it.state == HandoffState.Failed }?.handoffId
+        send(threadId, turnItemId, "Could not move the thread.", fromSheet = turnItemId == null,
+            onSent = { s, here -> s.copy(moves = s.moves.filterNot { it.environmentId == here && it.threadId == threadId }.toSet() + FollowedMove(here, threadId, retried)) }) {
             client.startHandoff(threadId, environmentId, projectId, turnItemId)
         }
+    }
 
     /** Keeping a pending move here stops following it. */
     fun cancel(threadId: String, turnItemId: String?) =
         send(threadId, turnItemId, if (turnItemId == null) "Could not keep the thread here." else "Could not decline the move.", fromSheet = false,
-            onSent = { s, here -> if (turnItemId == null) s.copy(moves = s.moves - ThreadTarget(here, threadId)) else s }) { client.cancelHandoff(threadId, turnItemId) }
+            onSent = { s, here -> if (turnItemId == null) s.copy(moves = s.moves.filterNot { it.environmentId == here && it.threadId == threadId }.toSet()) else s }) { client.cancelHandoff(threadId, turnItemId) }
 
     private fun send(threadId: String, turnItemId: String?, failure: String, fromSheet: Boolean,
         onSent: (HandoffControllerState, environmentId: String) -> HandoffControllerState, block: suspend () -> Unit) {

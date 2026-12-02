@@ -42,8 +42,8 @@ class HandoffControllerTest {
         val notices = mutableListOf<String>()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val controller = HandoffController(scope, fake, notify = { notices += it })
-        controller.state.first { it.environmentId == "env" }
-        try { block(fake, controller, notices) } finally { scope.cancel() }
+        // A wait that never comes true fails the test instead of hanging the run.
+        try { withTimeout(10_000) { controller.state.first { it.environmentId == "env" }; block(fake, controller, notices) } } finally { scope.cancel() }
     }
 
     @Test fun theSheetOpensOnlyForAMovableThreadAndReadsOptions() = run { fake, controller, _ ->
@@ -197,7 +197,7 @@ class HandoffControllerTest {
 
     @Test fun aMoveThatLandsIsTakenOverOnceWhenThisClientConnectsThere() = run { fake, controller, _ ->
         controller.start("t", "env-b", null, null)
-        controller.state.first { ThreadTarget("env", "t") in it.moves }
+        controller.state.first { FollowedMove("env", "t") in it.moves }
         fake.state.value = fake.state.value.copy(threads = listOf(ThreadSummary("t", "p", "T", handoff = ThreadHandoff(HandoffState.Departed, "h", "env-b", "B", threadId = "thread:import:a"))))
         controller.state.first { ThreadTarget("env-b", "thread:import:a") in it.follows }
         // "Open on B": the connection switches there; the landed thread is listed, still behind its limited link.
