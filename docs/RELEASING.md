@@ -1,5 +1,18 @@
 # Android releases
 
+Release `0.28.0` (`versionCode = 47`) catches up with T3 Code `59b69dff53`. On servers that support it, the
+thread menu's **Change project…** moves a thread to another project or to scratch, and a thread whose
+workspace folder is gone shows a card (Check again, Change project, Continue without project) that pauses
+sending; a check that cannot run never blocks it. Threads moved over a limited link are taken over
+automatically on the next connection to their machine, or with a **Take over** card; each take-over is sent
+once, and an unknown outcome waits for a fresh snapshot. An MCP server's sign-in notice opens a sheet that
+starts the sign-in in the browser and completes it with the pasted callback address. While in the foreground
+the app reports client activity. A stalled socket is replaced within seconds and route failures are ranked
+like T3. Delegated threads no longer alert, truncated notification text loads with **Show full text**, the
+Changes list puts lockfiles last and pairs tests with their files, and non-thread context links render as
+labels. Check a project change, workspace recovery, a take-over and an MCP sign-in against real environments
+on a device; none were exercised on a device against a live T3 server.
+
 Release `0.27.0` (`versionCode = 46`) opens long threads on the server's bounded window and pages older
 messages from the server. The selected thread subscribes with bounded snapshots and refetches through the
 `/bounded` route (falling back to the `getThreadProjection` RPC on older servers); once the 10-turn client
