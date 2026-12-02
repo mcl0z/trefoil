@@ -1,5 +1,15 @@
 # Android releases
 
+Release `0.27.0` (`versionCode = 46`) opens long threads on the server's bounded window and pages older
+messages from the server. The selected thread subscribes with bounded snapshots and refetches through the
+`/bounded` route (falling back to the `getThreadProjection` RPC on older servers); once the 10-turn client
+window is exhausted, scrolling near the top loads earlier pages from `/history`, merged by T3's history rules,
+with a loading row, an error row with Retry, and the reader's position kept after the prepend. Loading is a
+read: it fails at once while disconnected, is never queued or replayed, and a page is dropped if the
+connection, selection or cursor changed. Refetches keep loaded pages, and thread routes count as missing only
+after two untyped 404s. Check scrolling to the top of a long thread on a newer and an older server against a
+real environment on a device; neither was exercised on a device against a live T3 server.
+
 Release `0.26.0` (`versionCode = 45`) catches up with T3 Code. When the server supports thread import, the
 thread menu's **Continue on another machine…** moves a thread to another linked machine and project; moved
 threads show a "Moving to"/"Moved to" banner instead of the composer, and an agent's move request is a card
