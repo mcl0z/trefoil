@@ -198,4 +198,30 @@ class HandoffUiTest {
         compose.runOnIdle { assertEquals(1, opened); offered = false }
         compose.onAllNodesWithText("Continue on another machine…").assertCountEquals(0)
     }
+
+    @Test fun aThreadAwaitingATakeOverOffersItAboveTheComposer() {
+        var adopted: String? = null
+        val adoption = ThreadAdoption("t", "Laptop")
+        compose.setContent { MaterialTheme { Conversation(state(null), {}, {}, { _, _, _ -> }, handoff = HandoffUi(adoption = adoption, canAdopt = true, onAdopt = { adopted = it })) } }
+        compose.onNodeWithText("This thread was moved here over a limited link").assertExists()
+        compose.onNodeWithText("Its agent can change only what Laptop started here and cannot use this machine's links, until you take it over.").assertExists()
+        compose.onNodeWithText("Reply…").assertExists()
+        compose.onNodeWithText("Take over").performClick()
+        compose.runOnIdle { assertEquals("t", adopted) }
+    }
+
+    @Test fun takeOverIsDisabledWhileDisconnectedAndShowsARefusal() {
+        val adoption = ThreadAdoption("t", "Laptop", error = "Only the owner can take this thread over.")
+        compose.setContent { MaterialTheme { AdoptThreadCard(adoption, HandoffUi(adoption = adoption, canAdopt = false, adoptBlockedReason = "Reconnect to take it over.")) } }
+        compose.onNodeWithText("Take over").assertIsNotEnabled()
+        compose.onNodeWithText("Reconnect to take it over.").assertExists()
+        compose.onNodeWithText("Only the owner can take this thread over.").assertExists()
+    }
+
+    @Test fun takeOverWaitsWhileOneIsInFlight() {
+        val adoption = ThreadAdoption("t", "")
+        compose.setContent { MaterialTheme { AdoptThreadCard(adoption, HandoffUi(adoption = adoption, canAdopt = true, busy = setOf(adoptBusyKey("t")))) } }
+        compose.onNodeWithText("Taking over…").assertIsNotEnabled()
+        compose.onNodeWithText("Its agent can change only what the machine it came from started here and cannot use this machine's links, until you take it over.").assertExists()
+    }
 }

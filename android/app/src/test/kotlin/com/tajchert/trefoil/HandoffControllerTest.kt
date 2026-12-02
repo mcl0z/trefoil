@@ -2,6 +2,7 @@ package com.tajchert.trefoil
 
 import com.tajchert.trefoil.core.model.*
 import com.tajchert.trefoil.ui.HandoffOptionsLoad
+import com.tajchert.trefoil.ui.ThreadAdoption
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -22,6 +23,10 @@ class HandoffControllerTest {
             starts += listOf(threadId, environmentId, projectId, turnItemId); gate.await(); failure?.let { throw it }
         }
         override suspend fun cancelHandoff(threadId: String, turnItemId: String?) { cancels += threadId to turnItemId; gate.await(); failure?.let { throw it } }
+        val adopts = mutableListOf<Pair<String, String>>()
+        var adoptGate = CompletableDeferred<Unit>().apply { complete(Unit) }
+        var adoptFailure: Exception? = null
+        override suspend fun adoptHandoff(environmentId: String, threadId: String) { adopts += environmentId to threadId; adoptGate.await(); adoptFailure?.let { throw it } }
         override suspend fun pair(pairingUrl: String, name: String, allowInsecureHttp: Boolean): SavedEnvironment = error("unused")
         override suspend fun connect(environment: SavedEnvironment) {}
         override suspend fun disconnect() {}
@@ -122,5 +127,117 @@ class HandoffControllerTest {
         assertTrue("A failed move can be tried again", canStartThreadHandoff(ready.copy(selectedThreadHandoff = ThreadHandoff(HandoffState.Failed, "h", "b", "B"))))
         assertFalse(canStartThreadHandoff(ready.copy(selectedThreadHandoff = ThreadHandoff(HandoffState.Departed, "h", "b", "B"))))
         assertTrue(canAnswerThreadHandoff(ready.copy(selectedThreadHandoff = ThreadHandoff(HandoffState.Departed, "h", "b", "B"))))
+    }
+
+    private val limited = ThreadLinkOrigin("Laptop", access = "operate")
+    private val there = SavedEnvironment("env-b", "B", "https://b.example", "unused")
+
+    /** The selected thread arrived over a limited link: the card offers a take-over. */
+    private fun Fake.awaitAdoption(threadId: String = "thread:import:a") {
+        state.value = state.value.copy(selectedThreadId = threadId, threads = listOf(ThreadSummary(threadId, "p", "Moved", linkOrigin = limited)))
+    }
+
+    @Test fun takingOverIsOfferedOnlyForAThreadAwaitingItAndOnlyWhileLive() = run { fake, controller, _ ->
+        assertNull(threadAdoption(controller.state.value, fake.state.value))
+        fake.awaitAdoption()
+        assertEquals(ThreadAdoption("thread:import:a", "Laptop"), threadAdoption(controller.state.value, fake.state.value))
+        val full = fake.state.value.copy(threads = listOf(ThreadSummary("thread:import:a", "p", "Moved", linkOrigin = ThreadLinkOrigin("Laptop", "full-access"))))
+        assertNull("A full-access link needs no take-over", threadAdoption(controller.state.value, full))
+        val moving = fake.state.value.copy(selectedThreadHandoff = ThreadHandoff(HandoffState.Pending, "h", "b", "B"))
+        assertNull("A move under way shows its own card", threadAdoption(controller.state.value, moving))
+        val ready = fake.state.value
+        assertTrue(canAdoptThread(ready))
+        assertNull(adoptBlockedReason(ready))
+        assertTrue("Adopting does not need linked environments", canAdoptThread(ready.copy(threadHandoffSupported = false)))
+        assertFalse(canAdoptThread(ready.copy(connection = ConnectionStatus.Reconnecting)))
+        assertEquals("Reconnect to take it over.", adoptBlockedReason(ready.copy(connection = ConnectionStatus.Reconnecting)))
+        assertFalse("Stale or read-only sessions cannot take over", canAdoptThread(ready.copy(canWriteThreads = false)))
+        assertTrue(adoptBlockedReason(ready.copy(canWriteThreads = false))!!.startsWith("Only someone who can run agents"))
+    }
+
+    @Test fun takeOverIsSentOnceAndHidesTheCardUntilTheShellCatchesUp() = run { fake, controller, _ ->
+        fake.awaitAdoption()
+        fake.adoptGate = CompletableDeferred()
+        controller.adopt("thread:import:a")
+        controller.adopt("thread:import:a")
+        controller.state.first { it.busy.isNotEmpty() }
+        fake.adoptGate.complete(Unit)
+        val done = controller.state.first { it.busy.isEmpty() }
+        assertEquals(listOf("env" to "thread:import:a"), fake.adopts)
+        assertNull(threadAdoption(done, fake.state.value))
+        controller.adopt("thread:import:a")
+        delay(50)
+        assertEquals("A taken-over thread is not sent again", 1, fake.adopts.size)
+    }
+
+    @Test fun aRefusedTakeOverShowsTheServersReasonOnTheCard() = run { fake, controller, notices ->
+        fake.awaitAdoption()
+        fake.adoptFailure = ThreadHandoffRefused("Only the owner can take this thread over.")
+        controller.adopt("thread:import:a")
+        val refused = controller.state.first { it.adoptErrors.isNotEmpty() }
+        assertEquals("Only the owner can take this thread over.", threadAdoption(refused, fake.state.value)?.error)
+        assertTrue(notices.isEmpty())
+        fake.adoptFailure = UncertainOutcomeException("lost")
+        controller.adopt("thread:import:a")
+        withTimeout(2000) { while (notices.isEmpty()) delay(10) }
+        assertTrue(notices.single().contains("uncertain"))
+        assertTrue("An uncertain take-over is reconciled, not shown as refused", controller.state.value.adoptErrors.isEmpty())
+        assertEquals(2, fake.adopts.size)
+    }
+
+    @Test fun takeOverIsNotSentWhileDisconnected() = run { fake, controller, _ ->
+        fake.awaitAdoption()
+        fake.state.value = fake.state.value.copy(connection = ConnectionStatus.Reconnecting)
+        controller.adopt("thread:import:a")
+        fake.state.value = fake.state.value.copy(connection = ConnectionStatus.Connected, canWriteThreads = false)
+        controller.adopt("thread:import:a")
+        delay(50)
+        assertTrue(fake.adopts.isEmpty())
+    }
+
+    @Test fun aMoveThatLandsIsTakenOverOnceWhenThisClientConnectsThere() = run { fake, controller, _ ->
+        controller.start("t", "env-b", null, null)
+        controller.state.first { ThreadTarget("env", "t") in it.moves }
+        fake.state.value = fake.state.value.copy(threads = listOf(ThreadSummary("t", "p", "T", handoff = ThreadHandoff(HandoffState.Departed, "h", "env-b", "B", threadId = "thread:import:a"))))
+        controller.state.first { ThreadTarget("env-b", "thread:import:a") in it.follows }
+        // "Open on B": the connection switches there; the landed thread is listed, still behind its limited link.
+        val landed = ThreadSummary("thread:import:a", "p", "T", linkOrigin = limited)
+        fake.state.value = fake.state.value.copy(environment = there, connection = ConnectionStatus.Connecting, threads = emptyList(), selectedThreadId = null)
+        fake.state.value = fake.state.value.copy(connection = ConnectionStatus.Connected, threads = listOf(landed))
+        withTimeout(2000) { while (fake.adopts.isEmpty()) delay(10) }
+        controller.state.first { it.busy.isEmpty() && it.follows.isEmpty() }
+        fake.state.value = fake.state.value.copy(threads = listOf(landed, ThreadSummary("x", "p", "X")))
+        delay(50)
+        assertEquals(listOf("env-b" to "thread:import:a"), fake.adopts)
+    }
+
+    @Test fun aRefusedAutomaticTakeOverStaysQuietAndAFailedMoveIsNotFollowed() = run { fake, controller, notices ->
+        fake.adoptFailure = ThreadHandoffRefused("no")
+        controller.start("t", "env-b", null, null)
+        controller.state.first { it.moves.isNotEmpty() }
+        fake.state.value = fake.state.value.copy(threads = listOf(ThreadSummary("t", "p", "T", handoff = ThreadHandoff(HandoffState.Failed, "h", "env-b", "B", lastError = "x"))))
+        controller.state.first { it.moves.isEmpty() }
+        assertTrue(controller.state.value.follows.isEmpty())
+        controller.start("t", "env-b", null, null)
+        controller.state.first { it.moves.isNotEmpty() }
+        fake.state.value = fake.state.value.copy(threads = listOf(ThreadSummary("t", "p", "T", handoff = ThreadHandoff(HandoffState.Departed, "h2", "env-b", "B", threadId = "thread:import:b"))))
+        controller.state.first { it.follows.isNotEmpty() }
+        fake.state.value = fake.state.value.copy(environment = there, threads = listOf(ThreadSummary("thread:import:b", "p", "T", linkOrigin = limited)))
+        withTimeout(2000) { while (fake.adopts.isEmpty()) delay(10) }
+        controller.state.first { it.busy.isEmpty() }
+        delay(50)
+        assertTrue(notices.isEmpty())
+        assertTrue(controller.state.value.adoptErrors.isEmpty())
+    }
+
+    @Test fun aLandedThreadThatNeedsNoTakeOverIsDropped() = run { fake, controller, _ ->
+        controller.start("t", "env-b", null, null)
+        controller.state.first { it.moves.isNotEmpty() }
+        fake.state.value = fake.state.value.copy(threads = listOf(ThreadSummary("t", "p", "T", handoff = ThreadHandoff(HandoffState.Departed, "h", "env-b", "B", threadId = "thread:import:a"))))
+        controller.state.first { it.follows.isNotEmpty() }
+        fake.state.value = fake.state.value.copy(environment = there, threads = listOf(ThreadSummary("thread:import:a", "p", "T", linkOrigin = ThreadLinkOrigin("L", "full-access"))))
+        controller.state.first { it.follows.isEmpty() }
+        delay(50)
+        assertTrue(fake.adopts.isEmpty())
     }
 }

@@ -84,10 +84,22 @@ class HandoffUi(
     val sheetThreadId: String? = null,
     val sheetError: String? = null,
     val onCloseSheet: () -> Unit = {},
+    /** The selected thread when it was moved here over a limited link and awaits a take-over; [canAdopt] allows it now, else [adoptBlockedReason]. */
+    val adoption: ThreadAdoption? = null,
+    val canAdopt: Boolean = false,
+    val adoptBlockedReason: String? = null,
+    val onAdopt: (threadId: String) -> Unit = {},
 )
+
+/** A thread moved here over a link below full access: [origin] is the machine it came from, [error] the last refused take-over. */
+@Immutable
+data class ThreadAdoption(val threadId: String, val origin: String, val error: String? = null)
 
 /** The [HandoffUi.busy] key of a thread's move (start or keep here) or of an answer to its request [turnItemId]. */
 internal fun handoffBusyKey(threadId: String, turnItemId: String? = null): String = if (turnItemId == null) "thread:$threadId" else "request:$threadId:$turnItemId"
+
+/** The [HandoffUi.busy] key of a take-over of [threadId] (`threadHandoff.adopt`). */
+internal fun adoptBusyKey(threadId: String): String = "adopt:$threadId"
 
 /**
  * The selected thread's move, above the composer (`Pending`, `Failed`) or in its place (`Departing`, `Departed`, which take no
@@ -141,6 +153,38 @@ internal fun ThreadHandoffCard(handoff: ThreadHandoff, threadId: String, ui: Han
                     HandoffButton("Dismiss", onDismiss, enabled = true, primary = false)
                 }
                 HandoffState.Departing -> Unit
+            }
+        }
+    }
+}
+
+/**
+ * A thread moved here over a limited link (T3 `AdoptMovedThread`), above the composer: its agent stays limited to what that link
+ * started until someone who may run agents here takes it over. "Take over" is disabled while disconnected or stale, and the
+ * server's reason shows here when it refuses.
+ */
+@Composable
+internal fun AdoptThreadBar(adoption: ThreadAdoption, ui: HandoffUi) {
+    val layout = LocalConversationLayout.current
+    if (layout.wide) ReadingDock(top = 4.dp, bottom = 4.dp) { AdoptThreadCard(adoption, ui) }
+    else AdoptThreadCard(adoption, ui, Modifier.padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 4.dp))
+}
+
+@Composable
+internal fun AdoptThreadCard(adoption: ThreadAdoption, ui: HandoffUi, modifier: Modifier = Modifier) {
+    val c = Tf.colors
+    val busy = adoptBusyKey(adoption.threadId) in ui.busy
+    val origin = adoption.origin.ifBlank { "the machine it came from" }
+    Surface(modifier.fillMaxWidth().testTag("thread-adopt"), shape = RoundedCornerShape(16.dp), color = c.s1, contentColor = c.text, border = BorderStroke(1.dp, c.line)) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("This thread was moved here over a limited link", style = MaterialTheme.typography.titleSmall)
+            Text("Its agent can change only what $origin started here and cannot use this machine's links, until you take it over.",
+                style = MaterialTheme.typography.bodySmall, color = c.muted)
+            adoption.error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = c.red) }
+            if (!ui.canAdopt) ui.adoptBlockedReason?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = c.muted) }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                HandoffButton(if (busy) "Taking over…" else "Take over", { ui.onAdopt(adoption.threadId) }, enabled = ui.canAdopt && !busy, primary = true)
+                if (busy) WorkingSpinner(size = 14.dp)
             }
         }
     }

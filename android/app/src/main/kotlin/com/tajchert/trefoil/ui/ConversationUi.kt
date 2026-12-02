@@ -561,6 +561,7 @@ internal fun Conversation(
                     if (readOnlyNotice != null) { ReadOnlyInspectorBar(readOnlyNotice); return@Column }
                     handoff.sheetThreadId?.takeIf { !readOnly && draft == null && it == state.selectedThreadId }?.let { ContinueElsewhereSheet(it, handoff) }
                     if (selectedHandoff != null && state.selectedThreadId != null) { ThreadHandoffBar(selectedHandoff, state.selectedThreadId!!, handoff); if (selectedHandoff.closesComposer) return@Column }
+                    else if (draft == null) handoff.adoption?.takeIf { it.threadId == state.selectedThreadId }?.let { AdoptThreadBar(it, handoff) }
                     if (!readOnly && draft == null) {
                         workspace.sheet?.takeIf { it.environmentId == state.environment?.id && it.threadId == state.selectedThreadId }?.let { ThreadWorkspaceSheet(state, it, workspace) }
                         workspace.missing?.takeIf { it.environmentId == state.environment?.id && it.threadId == state.selectedThreadId }?.let { ReadingDock(phoneHorizontal = 12.dp, top = 4.dp) { MissingWorkspaceCard(it, workspace) } }

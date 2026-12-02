@@ -20,13 +20,16 @@ import com.tajchert.trefoil.core.model.HandoffRequestStatus
 import com.tajchert.trefoil.core.model.HandoffState
 import com.tajchert.trefoil.core.model.ThreadHandoff
 import com.tajchert.trefoil.core.model.ThreadHandoffOption
+import com.tajchert.trefoil.ui.AdoptThreadCard
 import com.tajchert.trefoil.ui.ContinueElsewhereContent
 import com.tajchert.trefoil.ui.Conversation
 import com.tajchert.trefoil.ui.HandoffOptionsLoad
 import com.tajchert.trefoil.ui.HandoffRequestCard
 import com.tajchert.trefoil.ui.HandoffUi
 import com.tajchert.trefoil.ui.LocalFixedClock
+import com.tajchert.trefoil.ui.ThreadAdoption
 import com.tajchert.trefoil.ui.ThreadHandoffBar
+import com.tajchert.trefoil.ui.adoptBusyKey
 import com.tajchert.trefoil.ui.ThreadMovedDivider
 
 private val fx = ConversationFixtures
@@ -132,3 +135,26 @@ fun Handoff_Sheet_Light() = Sheet(false)
 @Preview(showBackground = true, widthDp = 400, uiMode = Configuration.UI_MODE_NIGHT_YES)
 @Composable
 fun Handoff_Sheet_Dark() = Sheet(true)
+
+/** A thread moved here over a limited link: ready to take over, refused, offline, and in flight. */
+@Composable
+private fun Adopt(dark: Boolean) = Frame(dark) {
+    val adoption = ThreadAdoption("t", "Laptop")
+    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        AdoptThreadCard(adoption, HandoffUi(adoption = adoption, canAdopt = true))
+        val refused = adoption.copy(error = "Only someone who can run agents on this machine can take it over.")
+        AdoptThreadCard(refused, HandoffUi(adoption = refused, canAdopt = true))
+        AdoptThreadCard(adoption, HandoffUi(adoption = adoption, adoptBlockedReason = "Reconnect to take it over."))
+        AdoptThreadCard(adoption, HandoffUi(adoption = adoption, canAdopt = true, busy = setOf(adoptBusyKey("t"))))
+    }
+}
+
+@PreviewTest
+@Preview(showBackground = true, widthDp = 400)
+@Composable
+fun Handoff_Adopt_Light() = Adopt(false)
+
+@PreviewTest
+@Preview(showBackground = true, widthDp = 400, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+fun Handoff_Adopt_Dark() = Adopt(true)
