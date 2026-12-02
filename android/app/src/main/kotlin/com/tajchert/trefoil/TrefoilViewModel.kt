@@ -57,6 +57,16 @@ internal const val BACKGROUND_CONNECTION_GRACE_MS = 60_000L
 internal const val RETAINED_CONNECTION_FRESHNESS_MS = 20_000L
 /** A resume re-reads the thread list only after at least this long in the background (not rotation or a quick switch). */
 internal const val RESUME_SHELL_REFRESH_MIN_BACKGROUND_MS = 30_000L
+/**
+ * This install's `server.reportClientActivity` id, T3 mobile's `mobile-<device id>`: a random id made once and kept in
+ * plain preferences (it identifies no account and grants nothing).
+ */
+internal fun clientActivityId(application: Application): String {
+    val prefs = application.getSharedPreferences("trefoil.ui", android.content.Context.MODE_PRIVATE)
+    prefs.getString(CLIENT_ACTIVITY_ID_KEY, null)?.let { return it }
+    return "mobile-${UUID.randomUUID()}".also { prefs.edit().putString(CLIENT_ACTIVITY_ID_KEY, it).apply() }
+}
+private const val CLIENT_ACTIVITY_ID_KEY = "client_activity_id"
 /** Waits before each automatic reconnect attempt after an unexpected drop; one episode per drop. */
 internal val AUTO_RECONNECT_BACKOFF_MS = listOf(2_000L, 5_000L, 15_000L)
 /** After a default-network change, the live connection must answer a ping within this or it is dropped and reconnected. */
@@ -75,7 +85,7 @@ class TrefoilViewModel internal constructor(
     constructor(application: Application) : this(application, EnvironmentVault(application))
     /** One renewer for the client and the probe, so DPoP renewals of a machine are serialized and land in the vault. */
     private val tokens = EnvironmentTokenRenewer(DeviceDpopKey::loadOrCreate, http = http, storeRenewed = { renewed, replaces -> saveRenewedToken(renewed, replaces) })
-    private val client = T3Client(viewModelScope, tokens = tokens, http = http)
+    private val client = T3Client(viewModelScope, tokens = tokens, http = http, clientActivityId = clientActivityId(application))
     /** Shell re-reads (pull-to-refresh, resume catch-up) go through this; replaced only by tests. */
     internal var shellReads: TrefoilClient = client
     val usageController = UsageController(viewModelScope, { client }, onReport = {
@@ -240,7 +250,8 @@ class TrefoilViewModel internal constructor(
     /** Between [resume] and [pause]; a flow too, so a held notification tap can wait for it. */
     private var foreground: Boolean
         get() = foregroundState.value
-        set(value) { foregroundState.value = value }
+        set(value) { foregroundState.value = value; client.setAppForeground(value) }
+    init { client.setAppForeground(foreground) }
     /** The machine and message of the app-wide banner last posted for lost forwards, so clearing the notice clears it. */
     private var forwardBanner: Pair<String, String>? = null
     /** A connection failure took the banner from [forwardBanner] before the user acted on it; the next attempt restores it. */

@@ -449,6 +449,8 @@ interface TrefoilClient {
     }
     /** False while the app is in the background: the open thread is then not being looked at, so no visit is recorded. */
     fun setThreadViewing(viewing: Boolean) {}
+    /** Whether the app is in the foreground; a foreground app keeps its `server.reportClientActivity` lease alive (T3 mobile). */
+    fun setAppForeground(foreground: Boolean) {}
     /** The device's `html_render` theme (null: none). Sent to servers advertising `htmlPreviewTheme`, only while a conversation is on screen; see [htmlPreviewTheme]. */
     fun setHtmlPreviewTheme(theme: HtmlPreviewTheme?) {}
     /**

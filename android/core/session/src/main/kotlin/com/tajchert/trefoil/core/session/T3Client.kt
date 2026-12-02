@@ -108,7 +108,15 @@ class T3Client(
     private val heartbeatIntervalMillis: Long = 15_000,
     /** T3 `CONNECTION_PROBE_TIMEOUT`: how long [probeStalledSocket] waits for any frame when the host check cannot decide. */
     private val socketProbeTimeoutMillis: Long = 15_000,
+    /**
+     * This install's `server.reportClientActivity` client id (T3 mobile `mobile-<device id>`); null never reports, as for
+     * a widget's short-lived client. An invalid id is treated as null.
+     */
+    clientActivityId: String? = null,
+    /** How often a foreground app renews its activity lease; tests lower it. */
+    private val clientActivityIntervalMillis: Long = CLIENT_ACTIVITY_INTERVAL_MS,
 ) : TrefoilClient {
+    private val clientActivityId = clientActivityId?.takeIf(::clientActivityIdValid)
     private val authorizer = tokens.authorizer
     private var renewJob: Job? = null
     private val mutable = MutableStateFlow(ClientState())
@@ -201,6 +209,15 @@ class T3Client(
     private var awaitingReply = false
     /** Watches [awaitingReply] while requests are unanswered; ends once the socket is quiet with nothing awaited. Guarded by [lifecycleLock]. */
     private var replyWatch: Job? = null
+    /** Set by [setAppForeground]. Guarded by [lifecycleLock]. */
+    private var appForeground = false
+    /** Generation the activity reporter is armed for: set once a connection is published, reset with it. Guarded by [lifecycleLock]. */
+    private var activityEpoch = -1L
+    /** The armed connection's server rejected a report (older server, missing scope); nothing more is sent on it. Guarded by [lifecycleLock]. */
+    private var activityRejected = false
+    /** A foreground report went out on the armed connection, so backgrounding releases it with one report. Guarded by [lifecycleLock]. */
+    private var activityLeased = false
+    private var activityJob: Job? = null
     private val serial = AtomicLong()
     private val pending = ConcurrentHashMap<String, CompletableDeferred<JsonElement>>()
     private val streams = ConcurrentHashMap<String, (JsonObject) -> Unit>()
@@ -751,6 +768,8 @@ class T3Client(
                 pendingRouteHints = { startRouteHints(epoch, environment, base) }
                 syncPromptSuggestion()
                 syncHtmlPreviewTheme()
+                activityEpoch = epoch; activityRejected = false; activityLeased = false
+                scheduleActivityReports()
                 // Without a live config stream (rejected, or ended), nothing keeps the setting and policy current.
                 if (configSubscription == null) configStreamLost() else parseHostPressure(config["hostPressure"])?.let(::applyHostPressure)
                 // Stream events that followed the first snapshot apply on top of it, in order.
@@ -1221,7 +1240,9 @@ class T3Client(
         firstConfig?.completeExceptionally(IllegalStateException("Connection was cancelled")); firstConfig = null; configPublished = false; earlyConfigEvents.clear(); configProviders = emptyList(); scratchRoot = null; settingsProviderInstances = null; linkStateJob?.cancel(); linkStateJob = null; renewJob?.cancel(); renewJob = null
         // The socket is gone with its streams; the next connection reads the setting again.
         promptSuggestionsEnabled = false; stopPromptSuggestion()
-        htmlPreviewThemeSupported = false; stopHtmlPreviewTheme() }
+        htmlPreviewThemeSupported = false; stopHtmlPreviewTheme()
+        // The lease ends with the connection's session (its TTL); the next connection reports afresh.
+        activityJob?.cancel(); activityJob = null; activityEpoch = -1L; activityRejected = false; activityLeased = false }
     override suspend fun disconnect() = disconnectNow()
     /** [reason] replaces any stale error when the disconnect was not requested by the user. */
     private fun disconnectNow(reason: String? = null) = synchronized(lifecycleLock) {
@@ -1699,6 +1720,44 @@ class T3Client(
         Result.failure(IllegalStateException(message))
     }
     override fun setThreadViewing(viewing: Boolean) = synchronized(lifecycleLock) { threadViewing = viewing; noteThreadVisit(); syncHtmlPreviewTheme() }
+    override fun setAppForeground(foreground: Boolean) = synchronized(lifecycleLock) {
+        if (appForeground == foreground) return@synchronized
+        appForeground = foreground
+        scheduleActivityReports()
+    }
+
+    /**
+     * T3 mobile's activity reporter (`background-activity.ts`) for the armed connection: debounced, a report now, then a
+     * renewal every [clientActivityIntervalMillis] while the app is in the foreground; going to the background sends one
+     * `visible: false` report that releases a held lease, then stops. Reports are best effort: a timeout or a lost socket is
+     * ignored (the next renewal follows, the lease lapses on its TTL), and a rejection stops them for this connection
+     * without surfacing anything. Caller holds [lifecycleLock].
+     */
+    private fun scheduleActivityReports() {
+        activityJob?.cancel(); activityJob = null
+        val id = clientActivityId ?: return
+        if (activityEpoch != generation || activityRejected || (!appForeground && !activityLeased)) return
+        val epoch = generation
+        activityJob = scope.launch { reportActivity(epoch, id) }
+    }
+    private suspend fun reportActivity(epoch: Long, clientId: String) {
+        delay(CLIENT_ACTIVITY_DEBOUNCE_MS)
+        while (true) {
+            val (foreground, environmentId) = synchronized(lifecycleLock) {
+                if (epoch != generation || activityRejected || state.value.connection != ConnectionStatus.Connected) return
+                activityLeased = appForeground
+                appForeground to state.value.environment?.id
+            }
+            try {
+                rpc("server.reportClientActivity", clientActivityPayload(environmentId, clientId, foreground, Instant.now()), epoch,
+                    guard = { state.value.connection == ConnectionStatus.Connected }, timeoutMillis = CLIENT_ACTIVITY_TIMEOUT_MS)
+            } catch (error: CancellationException) { throw error }
+            catch (_: ServerRejected) { synchronized(lifecycleLock) { if (epoch == generation) activityRejected = true }; return }
+            catch (_: Exception) { /* Best effort; see scheduleActivityReports. */ }
+            if (!foreground) return
+            delay(clientActivityIntervalMillis)
+        }
+    }
     /** Records a visit (T3 `thread.visit`) once, fire-and-forget: a failure is dropped, never retried or surfaced. */
     private fun noteThreadVisit() {
         val current = state.value; val threadId = current.selectedThreadId
