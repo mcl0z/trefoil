@@ -67,6 +67,7 @@ import com.tajchert.trefoil.ui.shell.SidePanelToggle
 import com.tajchert.trefoil.ui.shell.headerBudget
 import com.tajchert.trefoil.ui.shell.issuesMenuLabel
 import com.tajchert.trefoil.issueLinkAction
+import com.tajchert.trefoil.WorkspaceMoveMode
 import com.tajchert.trefoil.canStartThreadFromIssue
 import com.tajchert.trefoil.canStartThreadHandoff
 import com.tajchert.trefoil.issueLinkFor
@@ -212,6 +213,7 @@ fun TrefoilApp(
     promptSuggestions: PromptSuggestionUi = PromptSuggestionUi(),
     sideChat: SideChatUi = SideChatUi(),
     handoff: HandoffUi = HandoffUi(),
+    workspace: ThreadWorkspaceUi = ThreadWorkspaceUi(),
     portBrowser: PortBrowserState? = null,
     onOpenPortInApp: (Int) -> Unit = {},
     onOpenPortExternal: (Int) -> Unit = {},
@@ -751,7 +753,7 @@ fun TrefoilApp(
                                     newThreadEnabled = navModel.entries.newThreadEnabled, onOpenThread = select, onNewThread = { creatingProject = null; creating = true },
                                     leading = if (listHidden) ({ ShowThreadListButton(otherNeedsYou, showList) }) else null,
                                 ) else Conversation(state, onSend, onStop, onRespond, submitMessage = onSubmitMessage, sendOutcomes = sendOutcomes, sendsInFlight = sendsInFlight, onConsumeSendOutcome = onConsumeSendOutcome, stopPendingKeys = stopPendingKeys, queueOperationKeys = queueOperationKeys, onCancelQueued = onCancelQueued, onSteerQueued = onSteerQueued, onResumeQueue = onResumeQueue, onLoadActivity = onLoadActivity, history = history, onLoadEarlierHistory = onLoadEarlierHistory, composerDrafts = composerDrafts, promptSuggestions = promptSuggestions, fileDownloadUi = fileDownloadUi,
-                                    sideChat = sideChat, handoff = handoff, threadReferenceInsert = referenceInsert, onThreadReferenceInserted = { referenceInsert = null },
+                                    sideChat = sideChat, handoff = handoff, workspace = workspace, threadReferenceInsert = referenceInsert, onThreadReferenceInserted = { referenceInsert = null },
                                     onOpenIssueLink = openIssueLink(canDock),
                                     draft = draft, onSetRuntimeMode = onSetRuntimeMode, onSetModel = onSetModel, onSetModelOption = onSetModelOption, onSetModelFavorite = onSetModelFavorite, sendFailed = sendFailed,
                                     onBack = if (backParent != null) ({ select(backParent.id) }) else if (twoPane) null else ({ cancelDraft(); showThread = false }),
@@ -785,7 +787,8 @@ fun TrefoilApp(
                                             state.threads.firstOrNull { it.id == state.selectedThreadId }?.let { ThreadActionsMenu(state, it, leadingItems = demoted,
                                                 onOpenAgents = if (roster != null && !budget.menuAgents) openAgents else null,
                                                 onOpenChanges = if (hasCheckpoints) ({ openChanges(null) }) else null,
-                                                onContinueElsewhere = if (canStartThreadHandoff(state)) handoff.onContinueElsewhere else null, onAction = { target, operation, value ->
+                                                onContinueElsewhere = if (canStartThreadHandoff(state)) handoff.onContinueElsewhere else null,
+                                                onChangeProject = if (workspace.canMove) ({ workspace.onOpenSheet(WorkspaceMoveMode.Project) }) else null, onAction = { target, operation, value ->
                                                 onThreadAction(target, operation, value)
                                                 if (settleLeavesConversation(operation, twoPane)) showThread = false
                                             }) }

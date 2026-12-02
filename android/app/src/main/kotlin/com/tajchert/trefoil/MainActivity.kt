@@ -38,6 +38,7 @@ import com.tajchert.trefoil.ui.pr.PullRequestUi
 import com.tajchert.trefoil.ui.ComposerDraftUi
 import com.tajchert.trefoil.ui.PromptSuggestionUi
 import com.tajchert.trefoil.ui.SideChatUi
+import com.tajchert.trefoil.ui.ThreadWorkspaceUi
 import com.tajchert.trefoil.ui.TrefoilApp
 import com.tajchert.trefoil.ui.issues.IssuesUi
 import com.tajchert.trefoil.notifications.AgentAlertNotifier
@@ -244,6 +245,13 @@ class MainActivity : ComponentActivity() {
             val handoffUi = remember(handoffState, environments, state.threadHandoffSupported, state.canWriteThreads, state.connection) {
                 handoffUi(handoffState, environments, state, model.handoff, model::openHandoffThread)
             }
+            val workspaceMissing by model.workspaceRecovery.state.collectAsStateWithLifecycle()
+            val workspaceMoves by model.workspaceMoves.state.collectAsStateWithLifecycle()
+            val canMoveWorkspace = canMoveThreadWorkspace(state)
+            val workspaceUi = remember(workspaceMissing, workspaceMoves, canMoveWorkspace) {
+                ThreadWorkspaceUi(workspaceMissing, canMoveWorkspace, workspaceMoves.sheet, workspaceMoves.busy, model.workspaceRecovery::checkAgain,
+                    model.workspaceMoves::openSheet, model.workspaceMoves::move, model.workspaceMoves::closeSheet)
+            }
             val promptSuggestionUi = remember(dismissedSuggestions) { PromptSuggestionUi(dismissedSuggestions, model::dismissPromptSuggestion) }
             ProvideWindowFold { TrefoilApp(
                 onThreadShown = model::setThreadShown,
@@ -285,6 +293,7 @@ class MainActivity : ComponentActivity() {
                 promptSuggestions = promptSuggestionUi,
                 sideChat = sideChatUi,
                 handoff = handoffUi,
+                workspace = workspaceUi,
                 onUndoSettlement = model::undoSettlement,
                 onLoadActivity = model::loadActivity,
                 history = state.threadHistory,

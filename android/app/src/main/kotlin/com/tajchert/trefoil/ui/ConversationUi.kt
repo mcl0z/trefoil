@@ -165,6 +165,8 @@ internal fun Conversation(
     onOpenIssueLink: ((String) -> Boolean)? = null,
     /** Thread moves: the selected thread's move bar, `handoff_request` cards and their actions; see [HandoffUi]. */
     handoff: HandoffUi = HandoffUi(),
+    /** The selected thread's missing-folder card, "Change project" sheet and send hold; see [ThreadWorkspaceUi]. */
+    workspace: ThreadWorkspaceUi = ThreadWorkspaceUi(),
 ) {
     val c = Tf.colors
     val readOnly = readOnlyNotice != null
@@ -216,6 +218,8 @@ internal fun Conversation(
     var sentText by rememberSaveable(state.environment?.id, composerKey) { mutableStateOf("") }
     val stopPending = stopKey(state.environment?.id, state.selectedThreadId) in stopPendingKeys
     val canSend = state.canWrite && !state.busy
+    // The thread's folder is gone: messages (and side chats) wait until it is back or the thread moves; answers to requests do not.
+    val workspaceHold = !readOnly && draft == null && workspaceBlocksSending(workspace, state.selectedThreadId)
     /** The send settled: the composer clears unless the text was edited since the submission. */
     fun settle(clear: Boolean) {
         if (clear && editRevision == revisionAtSend) text = ""
@@ -234,7 +238,7 @@ internal fun Conversation(
      * user chose (the button's label or the menu entry); it is revalidated against the live state, never downgraded to a plain send.
      */
     fun submit(value: String, requested: FollowUpMode? = null): Boolean {
-        if (value.isBlank() || submitted != null || !canSend) return false
+        if (value.isBlank() || submitted != null || !canSend || workspaceHold) return false
         val route = routeSend(state, draft != null, requested)
         if (route == SendRoute.Refused) return false
         edited = true // the accepted send clears the stored draft; a late-loading one must not refill the composer
@@ -270,7 +274,7 @@ internal fun Conversation(
         !readOnly && state.canWriteThreads && state.connection == ConnectionStatus.Connected && !state.busy
     }?.let { environmentId -> { chat -> sideChat.delete(ThreadTarget(environmentId, chat.id)) } }
     fun startSideChat(question: String) {
-        if (sideChat.inFlight || readOnly || draft != null) return
+        if (sideChat.inFlight || readOnly || draft != null || workspaceHold) return
         sideNotice = null
         sideSubmitted = true
         sideRevision = editRevision
@@ -551,13 +555,17 @@ internal fun Conversation(
                     if (readOnlyNotice != null) { ReadOnlyInspectorBar(readOnlyNotice); return@Column }
                     handoff.sheetThreadId?.takeIf { !readOnly && draft == null && it == state.selectedThreadId }?.let { ContinueElsewhereSheet(it, handoff) }
                     if (selectedHandoff != null && state.selectedThreadId != null) { ThreadHandoffBar(selectedHandoff, state.selectedThreadId!!, handoff); if (selectedHandoff.closesComposer) return@Column }
+                    if (!readOnly && draft == null) {
+                        workspace.sheet?.takeIf { it.threadId == state.selectedThreadId }?.let { ThreadWorkspaceSheet(state, it, workspace) }
+                        workspace.missing?.takeIf { it.threadId == state.selectedThreadId }?.let { ReadingDock(phoneHorizontal = 12.dp, top = 4.dp) { MissingWorkspaceCard(it, workspace) } }
+                    }
                     QuickReplies(state.requests, canSend, respond)
                     val providerSubagent = thread != null && thread.isProviderNativeSubagentThread()
                     if (!providerSubagent && onOpenThread != null && sideChats.isNotEmpty()) ReadingDock(phoneHorizontal = 12.dp, top = 4.dp) { SideChatsRow(sideChats, onOpenThread, onDelete = deleteSideChat) }
                     if (providerSubagent) ReadOnlySubagentBar(thread!!, clock, onOpenParent)
                     else ConversationComposer(state, draft, text, ::editText, submitted != null, stopPending, onSetRuntimeMode, onSetModel, onSetModelOption, onSetModelFavorite,
                         stop = interrupt, onSend = { mode -> submit(text, mode) }, canWriteNow = rawState.canWrite, queueBusy = stopKey(state.environment?.id, state.selectedThreadId) in queueOperationKeys, onCancelQueued = onCancelQueued, onSteerQueued = onSteerQueued, onResumeQueue = onResumeQueue, promptSuggestions = promptSuggestions,
-                        sideInFlight = sideChat.inFlight, sideNotice = sideNotice, onStartSideChat = ::startSideChat)
+                        sideInFlight = sideChat.inFlight, sideNotice = sideNotice, onStartSideChat = ::startSideChat, sendHeldNotice = WORKSPACE_MISSING_SEND_NOTICE.takeIf { workspaceHold })
                 }
             }
         }
@@ -660,6 +668,8 @@ internal fun ConversationComposer(
     promptSuggestions: PromptSuggestionUi = PromptSuggestionUi(),
     /** `/side`: a start is in flight; the last failure to show; and how to start one with the question the composer holds. */
     sideInFlight: Boolean = false, sideNotice: String? = null, onStartSideChat: (String) -> Unit = {},
+    /** Non-null holds every send (the primary button except Stop, steering and "Send now" of queued messages) and says why. */
+    sendHeldNotice: String? = null,
 ) {
     val c = Tf.colors
     val compactHeight = LocalCompactHeight.current
@@ -674,8 +684,9 @@ internal fun ConversationComposer(
     var openCitation by remember { mutableStateOf<AssistantCitation?>(null) }
     // `/side <question>` starts a side chat instead of sending a message: its own Send, never a steer or a queue.
     val sideQuestion = sideChatQuestion(fullText, state, draft != null)
-    val button = if (sideQuestion != null) ComposerButton(ComposerPrimary.Send, state.canWrite && sideQuestion.isNotBlank() && !sideInFlight && !waiting)
+    val resolved = if (sideQuestion != null) ComposerButton(ComposerPrimary.Send, state.canWrite && sideQuestion.isNotBlank() && !sideInFlight && !waiting)
         else resolveComposerButton(state, draft != null, fullText, waiting, stopPending)
+    val button = if (sendHeldNotice != null && resolved.action != ComposerPrimary.Stop) resolved.copy(enabled = false) else resolved
     val send: (FollowUpMode?) -> Unit = { mode -> if (sideQuestion != null) onStartSideChat(sideQuestion) else onSend(mode) }
     // The field edits a TextFieldValue (selection, IME composition) that follows the caller's text: a change made elsewhere
     // (a settled send clears it, a restored draft fills it) replaces the value and puts the cursor at the end.
@@ -774,9 +785,10 @@ internal fun ConversationComposer(
     ReadingDock(phoneHorizontal = 12.dp, top = if (compactHeight) 2.dp else 4.dp, bottom = if (compactHeight) 8.dp else 16.dp) {
         if (!state.canWrite) Text("Read only · reconnect to continue", Modifier.padding(start = 6.dp, bottom = 6.dp), style = noticeStyle)
         if (waiting) Text("Waiting for server confirmation…", Modifier.padding(start = 6.dp, bottom = 6.dp), style = noticeStyle)
+        if (sendHeldNotice != null && state.canWrite) Text(sendHeldNotice, Modifier.padding(start = 6.dp, bottom = 6.dp).testTag("send-held-notice"), style = noticeStyle.copy(color = c.amber))
         if (sideNotice != null) Text(sideNotice, Modifier.padding(start = 6.dp, bottom = 6.dp).testTag("side-chat-notice"), style = noticeStyle.copy(color = c.red))
         else if (sideQuestion != null) Text(stringResource(if (sideInFlight) R.string.side_chat_starting else R.string.side_chat_hint), Modifier.padding(start = 6.dp, bottom = 6.dp).testTag("side-chat-hint"), style = noticeStyle)
-        if (draft == null && (state.queuedMessages.isNotEmpty() || state.queueHeld)) QueuedMessagesStrip(state, canWriteNow && !queueBusy, onCancelQueued, onSteerQueued, onResumeQueue)
+        if (draft == null && (state.queuedMessages.isNotEmpty() || state.queueHeld)) QueuedMessagesStrip(state, canWriteNow && !queueBusy, onCancelQueued, onSteerQueued, onResumeQueue, canSendNow = canWriteNow && !queueBusy && sendHeldNotice == null)
         Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp), color = c.s1, contentColor = c.text, border = BorderStroke(1.dp, c.line)) {
             Column {
                 if (split.citations.isNotEmpty()) CitationChips(split.citations, { openCitation = it }, { onFullText(removeCitation(fullText, it)) })
@@ -881,23 +893,23 @@ internal val QUEUE_STRIP_MAX_HEIGHT = 144.dp
 /**
  * User messages waiting behind the running turn: send one now, remove it, or resume a held queue. A held queue shows its
  * "Queue paused" header with Resume even when no row is listed (held automatic wakes count as held but are not rows).
- * [canWrite] already folds in a queue command in flight.
+ * [canWrite] already folds in a queue command in flight; [canSendNow] also holds "Send now" and Resume (a missing workspace).
  */
 @Composable
-internal fun QueuedMessagesStrip(state: ClientState, canWrite: Boolean, onCancel: (String) -> Unit, onSteer: (String) -> Unit, onResume: () -> Unit) {
+internal fun QueuedMessagesStrip(state: ClientState, canWrite: Boolean, onCancel: (String) -> Unit, onSteer: (String) -> Unit, onResume: () -> Unit, canSendNow: Boolean = canWrite) {
     val c = Tf.colors
     Surface(Modifier.fillMaxWidth().padding(bottom = 8.dp).testTag("queued-strip"), shape = RoundedCornerShape(16.dp), color = c.s2, contentColor = c.text, border = BorderStroke(1.dp, c.line)) {
         Column(Modifier.padding(vertical = 4.dp)) {
             if (state.queueHeld) Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Queue paused", Modifier.weight(1f), style = TrefoilType.meta, color = c.amber)
-                TextButton(onClick = onResume, enabled = canWrite) { Text("Resume") }
+                TextButton(onClick = onResume, enabled = canSendNow) { Text("Resume") }
             }
             Column(Modifier.heightIn(max = QUEUE_STRIP_MAX_HEIGHT).verticalScroll(rememberScrollState())) {
                 state.queuedMessages.forEach { queued ->
                     Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(TfIcons.Queue, null, Modifier.size(16.dp), tint = c.muted)
                         Text(assistantCitationsToPlainText(queued.text), Modifier.weight(1f).padding(horizontal = 8.dp), style = TrefoilType.preview, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        TextButton(onClick = { onSteer(queued.runId) }, enabled = canWrite && queued.canSendNow) { Text("Send now") }
+                        TextButton(onClick = { onSteer(queued.runId) }, enabled = canSendNow && queued.canSendNow) { Text("Send now") }
                         TfIconButton(TfIcons.Close, "Remove queued message", { onCancel(queued.runId) }, Modifier.size(40.dp), enabled = canWrite, iconSize = 18.dp)
                     }
                 }
