@@ -168,8 +168,13 @@ class ThreadReferenceUiTest {
 
     @Test fun sentTextSplitsIntoWordsAndReferencesInOrder() {
         val text = "before ${plan.marker()} ${notes.marker()} after"
-        val parts = userTextParts(text, collectThreadReferenceMatches(text))
+        val parts = userTextParts(text, collectContextLinkMatches(text))
         assertEquals(listOf(UserTextPart.Words("before"), UserTextPart.Reference(plan), UserTextPart.Reference(notes), UserTextPart.Words("after")), parts)
+        val mixed = "look ![shot.png](t3-context://v1/image/img_1) ${plan.marker()}"
+        assertEquals(
+            listOf(UserTextPart.Words("look"), UserTextPart.Context("image", "shot.png"), UserTextPart.Reference(plan)),
+            userTextParts(mixed, collectContextLinkMatches(mixed)),
+        )
         assertEquals(listOf(UserTextPart.Words("just words")), userTextParts("just words", emptyList()))
     }
 
@@ -380,5 +385,15 @@ class ThreadReferenceUiTest {
         compose.onNodeWithTag("thread-reference-bubble-chip").assertIsDisplayed()
         compose.onNodeWithContentDescription("Thread: Other chat").performClick()
         compose.runOnIdle { assertTrue(opened.isEmpty()); assertNotNull(compose.onNodeWithTag("thread-reference-bubble-chip")) }
+    }
+
+    @Test fun aSentMessageShowsOtherContextKindsAsInertLabelChips() {
+        val opened = mutableListOf<String>()
+        val message = ConversationMessage("m1", "user", "fix [build log](t3-context://v1/terminal/ctx_t) and ![shot.png](t3-context://v1/image/img_1)")
+        compose.setContent { MaterialTheme { Conversation(state(messages = listOf(message)), {}, {}, { _, _, _ -> }, onOpenThread = { opened += it }) } }
+        compose.onAllNodesWithTag("context-reference-bubble-chip").assertCountEquals(2)
+        compose.onAllNodes(hasText("t3-context", substring = true)).assertCountEquals(0)
+        compose.onNodeWithContentDescription("Attached context: build log").assertIsDisplayed().performClick()
+        compose.runOnIdle { assertTrue(opened.isEmpty()) }
     }
 }

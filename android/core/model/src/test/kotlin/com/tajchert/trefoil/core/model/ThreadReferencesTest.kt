@@ -173,6 +173,25 @@ class ThreadReferencesTest {
         assertEquals(emptyList<Any>(), found("![img](t3-context://v1/image/img_1)"))
     }
 
+    @Test fun collectContextLinksKeepsEveryValidKindWithItsLabelAndPosition() {
+        val text = "see ![shot.png](t3-context://v1/image/img_1) and [build log](t3-context://v1/terminal/ctx_t) [x](${prefix}abc)"
+        assertEquals(
+            listOf(
+                ContextLinkMatch("image", "shot.png", "img_1", image = true, start = 4, end = 44),
+                ContextLinkMatch("terminal", "build log", "ctx_t", image = false, start = 49, end = 92),
+                ContextLinkMatch("thread", "x", "abc", image = false, start = 93, end = 124),
+            ),
+            collectContextLinkMatches(text),
+        )
+        assertEquals(listOf(listOf("abc", "x", 93, 124)), found(text))
+    }
+
+    @Test fun collectContextLinksFallsBackToTheKindAndRejectsInvalidKinds() {
+        assertEquals(listOf("preview-annotation"), collectContextLinkMatches("[ ](t3-context://v1/preview-annotation/a1)").map { it.label })
+        assertEquals(emptyList<ContextLinkMatch>(), collectContextLinkMatches("[a](t3-context://v1/Image/x)"))
+        assertEquals(emptyList<ContextLinkMatch>(), collectContextLinkMatches("[a](t3-context://v1/file/a/b)"))
+    }
+
     @Test fun collectScansOnAfterAFailedAttemptButNotAfterAnInvalidMatch() {
         // The first href is over 200 units, so it never matched; the marker inside it does.
         assertEquals(listOf(listOf("ok", "x", 217, 247)), found("[a](${prefix}${"i".repeat(190)}[x](${prefix}ok)"))

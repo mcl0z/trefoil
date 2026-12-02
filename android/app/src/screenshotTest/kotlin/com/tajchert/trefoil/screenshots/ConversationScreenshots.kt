@@ -481,3 +481,21 @@ fun Conversation_SentReferences_Light() = SentReferences(dark = false)
 @Preview(showBackground = true, widthDp = 400, uiMode = Configuration.UI_MODE_NIGHT_YES)
 @Composable
 fun Conversation_SentReferences_Dark() = SentReferences(dark = true)
+
+@Composable
+private fun SentContextLinks(dark: Boolean) = Frame(dark) {
+    val text = "Fix [pnpm test output](t3-context://v1/terminal/ctx_t) on ![checkout.png](t3-context://v1/image/img_1) " +
+        "[Header overlaps the menu](t3-context://v1/preview-annotation/a1) as in ${References[0].marker()}"
+    Column(Modifier.padding(16.dp)) { MessageRow(ConversationMessage("user-ctx", "user", text), stacked = false, showMetadata = false) }
+}
+
+/** A sent message from another T3 client with terminal, image and annotation context: inert label chips beside a thread chip. */
+@PreviewTest
+@Preview(showBackground = true, widthDp = 400)
+@Composable
+fun Conversation_SentContextLinks_Light() = SentContextLinks(dark = false)
+
+@PreviewTest
+@Preview(showBackground = true, widthDp = 400, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+fun Conversation_SentContextLinks_Dark() = SentContextLinks(dark = true)

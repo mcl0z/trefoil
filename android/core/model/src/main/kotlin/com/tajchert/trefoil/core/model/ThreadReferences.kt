@@ -121,23 +121,36 @@ private fun matchContextLink(text: String, p: Int): ContextLink? {
     return ContextLink(text.substring(labelStart, labelEnd), text.substring(restStart, i), p, i + 1)
 }
 
-/** Upstream `collectComposerContextReferences`, thread kind only: links whose href is `thread/<valid context id>`, in order. */
-fun collectThreadReferenceMatches(text: String): List<ThreadReferenceMatch> {
-    val matches = ArrayList<ThreadReferenceMatch>()
+/**
+ * A `t3-context://v1/<kind>/<contextId>` link of any kind found in text, at [start] until [end] (exclusive, image `!` prefix
+ * included). [label] is sanitized and falls back to the kind. Kinds other than thread (an image, a file, a terminal selection,
+ * a preview annotation...) come from other T3 clients; Trefoil shows them by label only.
+ */
+data class ContextLinkMatch(val kind: String, val label: String, val contextId: String, val image: Boolean, val start: Int, val end: Int) {
+    val isThread: Boolean get() = kind == THREAD_KIND
+}
+
+/** Upstream `collectComposerContextReferences`: links whose href is `<valid kind>/<valid context id>`, in order. */
+fun collectContextLinkMatches(text: String): List<ContextLinkMatch> {
+    val matches = ArrayList<ContextLinkMatch>()
     if (!text.contains("](t3-context:")) return matches
     var p = 0
     while (p < text.length) {
         if (text[p] != '!' && text[p] != '[') { p++; continue }
         val link = matchContextLink(text, p)
         if (link == null) { p++; continue }
-        // A link that matched but does not parse (bad kind or id, not a thread) is consumed all the same.
+        // A link that matched but does not parse (bad kind or id) is consumed all the same.
         p = link.end
         val parts = link.rest.split('/')
-        if (parts.size != 2 || !isContextKind(parts[0]) || !isContextId(parts[1]) || parts[0] != THREAD_KIND) continue
-        matches += ThreadReferenceMatch(ThreadReference(sanitizeLabel(link.label, THREAD_KIND), parts[1]), link.start, link.end)
+        if (parts.size != 2 || !isContextKind(parts[0]) || !isContextId(parts[1])) continue
+        matches += ContextLinkMatch(parts[0], sanitizeLabel(link.label, parts[0]), parts[1], text[link.start] == '!', link.start, link.end)
     }
     return matches
 }
+
+/** Upstream `collectComposerContextReferences`, thread kind only. */
+fun collectThreadReferenceMatches(text: String): List<ThreadReferenceMatch> =
+    collectContextLinkMatches(text).filter { it.isThread }.map { ThreadReferenceMatch(ThreadReference(it.label, it.contextId), it.start, it.end) }
 
 /** The thread references in [text], in order (a thread named twice appears twice). */
 fun collectThreadReferences(text: String): List<ThreadReference> = collectThreadReferenceMatches(text).map { it.reference }

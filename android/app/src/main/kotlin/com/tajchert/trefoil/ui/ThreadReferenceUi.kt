@@ -53,9 +53,9 @@ import com.tajchert.trefoil.core.model.AssistantCitation
 import com.tajchert.trefoil.core.model.ClientState
 import com.tajchert.trefoil.core.model.SideThreadKind
 import com.tajchert.trefoil.core.model.ThreadReference
-import com.tajchert.trefoil.core.model.ThreadReferenceMatch
 import com.tajchert.trefoil.core.model.ThreadSummary
-import com.tajchert.trefoil.core.model.collectThreadReferenceMatches
+import com.tajchert.trefoil.core.model.ContextLinkMatch
+import com.tajchert.trefoil.core.model.collectContextLinkMatches
 import com.tajchert.trefoil.core.model.joinCitationDraft
 import com.tajchert.trefoil.core.model.joinThreadReferenceDraft
 import com.tajchert.trefoil.core.model.sanitizeContextLabel
@@ -70,7 +70,8 @@ import com.tajchert.trefoil.ui.adaptive.handPointer
 /*
  * Side chats and thread references in the conversation. A reference is a `[title](t3-context://v1/thread/<id>)` marker in the
  * composer text (like a citation): chips above the field, the marker sent as it is, a chip again in the sent bubble. The
- * `t3-context:` link itself is never opened by anything: it is parsed out of the text before any link handling sees it.
+ * `t3-context:` link itself is never opened by anything: it is parsed out of the text before any link handling sees it. Links of
+ * other kinds (images, files, terminal selections from other T3 clients) show as inert label chips in sent bubbles.
  */
 
 /* ---------- Composer text: citations, thread references and the user's words ---------- */
@@ -301,27 +302,32 @@ private fun ThreadReferenceChip(label: String, onOpen: (() -> Unit)?, onRemove: 
 
 /* ---------- References in a sent user message ---------- */
 
-/** A sent message's text in order: the user's own words, and the thread references. */
+/** A sent message's text in order: the user's own words, the thread references, and context links of other kinds. */
 internal sealed interface UserTextPart {
     data class Words(val text: String) : UserTextPart
     data class Reference(val reference: ThreadReference) : UserTextPart
+    /** A `t3-context:` link of another kind (an image, a file, a terminal selection...), sent by another T3 client: its label only. */
+    data class Context(val kind: String, val label: String) : UserTextPart
 }
 
-internal fun userTextParts(text: String, matches: List<ThreadReferenceMatch>): List<UserTextPart> = buildList {
+internal fun userTextParts(text: String, matches: List<ContextLinkMatch>): List<UserTextPart> = buildList {
     var cursor = 0
     for (match in matches) {
         text.substring(cursor, match.start).trim().takeIf { it.isNotEmpty() }?.let { add(UserTextPart.Words(it)) }
-        add(UserTextPart.Reference(match.reference))
+        add(if (match.isThread) UserTextPart.Reference(ThreadReference(match.label, match.contextId)) else UserTextPart.Context(match.kind, match.label))
         cursor = match.end
     }
     text.substring(cursor).trim().takeIf { it.isNotEmpty() }?.let { add(UserTextPart.Words(it)) }
 }
 
-/** The words of a sent user message: linkified text, with each thread reference as a chip showing its label instead of the `t3-context:` link. */
+/**
+ * The words of a sent user message: linkified text, with each `t3-context:` link as a chip showing its label instead of the link.
+ * A thread reference opens its side chat when it names one; a link of any other kind is an inert label.
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun UserWords(text: String, modifier: Modifier = Modifier) {
-    val matches = remember(text) { collectThreadReferenceMatches(text) }
+    val matches = remember(text) { collectContextLinkMatches(text) }
     if (matches.isEmpty()) {
         Text(rememberLinkified(text), modifier, style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp))
         return
@@ -336,13 +342,41 @@ internal fun UserWords(text: String, modifier: Modifier = Modifier) {
                 Text(rememberLinkified(part.text), style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp))
                 index++
             } else {
-                val run = parts.drop(index).takeWhile { it is UserTextPart.Reference }.filterIsInstance<UserTextPart.Reference>()
+                val run = parts.drop(index).takeWhile { it !is UserTextPart.Words }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    run.forEach { SentReferenceChip(it.reference.label, links.opener(it.reference)) }
+                    run.forEach { chip ->
+                        when (chip) {
+                            is UserTextPart.Reference -> SentReferenceChip(chip.reference.label, links.opener(chip.reference))
+                            is UserTextPart.Context -> SentContextChip(chip.kind, chip.label)
+                            is UserTextPart.Words -> {}
+                        }
+                    }
                 }
                 index += run.size
             }
         }
+    }
+}
+
+/** The icon for a context link of [kind]: a file or image, a terminal selection, otherwise a plain link. */
+private fun contextKindIcon(kind: String) = when (kind) {
+    "image", "file" -> TfIcons.File
+    "terminal" -> TfIcons.Terminal
+    else -> TfIcons.Link
+}
+
+@Composable
+private fun SentContextChip(kind: String, label: String) {
+    val c = Tf.colors
+    val shape = RoundedCornerShape(12.dp)
+    val description = stringResource(R.string.context_reference_description, label)
+    Row(
+        Modifier.heightIn(min = 32.dp).clip(shape).background(c.s1).border(BorderStroke(1.dp, c.line), shape).testTag("context-reference-bubble-chip")
+            .padding(horizontal = 10.dp, vertical = 4.dp).semantics(mergeDescendants = true) { contentDescription = description },
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Icon(contextKindIcon(kind), null, Modifier.size(13.dp), tint = c.muted)
+        Text(label, Modifier.widthIn(max = 240.dp), style = TrefoilType.meta.copy(fontSize = 13.sp), color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 

@@ -13,6 +13,7 @@
     <string name="side_chat_hint">Send starts a side chat with this question.</string>
     <string name="side_chat_starting">Starting side chat…</string>
     <string name="thread_reference_description">Thread: %1$s</string>
+    <string name="context_reference_description">Attached context: %1$s</string>
     <string name="thread_reference_remove">Remove thread reference</string>
     <string name="thread_reference_error_no_room">There is no room for another reference in this draft.</string>
 </resources>
