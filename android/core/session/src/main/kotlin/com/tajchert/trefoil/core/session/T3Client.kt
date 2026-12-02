@@ -68,6 +68,8 @@ class T3Client(
     private val scope: CoroutineScope,
     private val connectionTimeoutMillis: Long = 20_000,
     private val requestTimeoutMillis: Long = 30_000,
+    /** `provider.mcpSignIn.*` may wait ~40 s on the provider (T3 Codex waits up to 10 s for the callback, then 30 s). */
+    private val mcpSignInTimeoutMillis: Long = 90_000,
     /** Frames longer than this are not parsed; tests lower it (a test server cannot send a 16 MB frame). */
     private val maxFrameChars: Int = EffectRpc.MAX_FRAME_CHARS,
     private val usageClockMillis: () -> Long = System::currentTimeMillis,
@@ -2504,6 +2506,40 @@ class T3Client(
         catch (_: Exception) { error("Could not check the folder.") }
         check(epoch == generation) { "Connection changed; try again" }
         return filesystemPathIsDirectory(reply)
+    }
+    /* `provider.mcpSignIn.*` adapted from T3 Code mobile `McpSignInSheet` (MIT).
+     * Copyright (c) 2026 T3 Tools Inc. See licenses/T3-Code-MIT.txt.
+     */
+    override suspend fun startMcpSignIn(environmentId: String, target: McpSignInTarget): McpSignInStart =
+        mcpSignInStep(environmentId, "provider.mcpSignIn.start", mcpSignInStartPayload(target), ::mcpSignInStartResult)
+    override suspend fun completeMcpSignIn(environmentId: String, target: McpSignInTarget, callbackUrl: String): String {
+        if (!mcpCallbackUrlValid(callbackUrl)) throw McpSignInRefused("Paste the address the browser opened")
+        return mcpSignInStep(environmentId, "provider.mcpSignIn.complete", mcpSignInCompletePayload(target, callbackUrl), ::mcpSignInCompleteResult)
+    }
+    /**
+     * One MCP sign-in step on the connected [environmentId] with `providers:manage`, sent once while writable and never
+     * replayed. A typed refusal throws [McpSignInRefused]; anything else after the frame left throws
+     * [UncertainOutcomeException] without failing the session: the sign-in lives in the provider, not the projection, and
+     * starting again reports one that landed. Neither the payload nor the reply (URL, code) is ever logged.
+     */
+    private suspend fun <T> mcpSignInStep(environmentId: String, tag: String, payload: JsonObject, parse: (JsonElement?) -> T?): T = mutating {
+        val epoch = synchronized(lifecycleLock) {
+            check(state.value.environment?.id == environmentId) { "Switch to that machine first" }
+            if (!state.value.canManageProviders) throw McpSignInRefused("This session may not manage providers")
+            if (!threadWritable()) throw CommandNotSent()
+            generation
+        }
+        var sent = false
+        val reply = try { rpc(tag, payload, epoch, guard = ::threadWritable, timeoutMillis = mcpSignInTimeoutMillis, onSent = { sent = true }) }
+        catch (error: CancellationException) { throw error }
+        catch (error: ServerRejected) {
+            throw McpSignInRefused(error.error?.let(::mcpSignInRefusal) ?: throw UncertainOutcomeException("The sign-in outcome is uncertain"))
+        }
+        catch (error: Exception) {
+            if (!sent) throw CommandNotSent()
+            throw UncertainOutcomeException("The sign-in outcome is uncertain")
+        }
+        parse(reply) ?: throw UncertainOutcomeException("The sign-in outcome is uncertain")
     }
     /**
      * A thread mutation on the connected [environmentId], sent once while writable and never replayed. [precheck] runs under

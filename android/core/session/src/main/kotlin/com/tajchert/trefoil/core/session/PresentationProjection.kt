@@ -440,6 +440,7 @@ internal fun toolActivities(projection: JsonObject, items: List<JsonObject> = pr
             updatedAt = item.optionalText("updatedAt"),
             noticeLevel = if (kind == "system_notice") item.optionalText("level") else null,
             detailTruncated = notificationDetailTruncated(item),
+            mcpSignIn = mcpSignInTarget(kind, item, projection.obj("thread").optionalText("id")),
             handoffRequest = if (kind == "handoff_request") handoffRequest(item, projection.obj("thread").string("id"), item.optionalText("_trefoilVisibility")) else null,
         )
     }

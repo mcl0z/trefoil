@@ -223,13 +223,24 @@ private fun WorkEntry(activity: ToolActivity, single: Boolean, live: Boolean, ca
     val failed = remember(activity) { activity.displayFailure }
     val icon = remember(activity) { workEntryIcon(activity) }
     val stats = remember(activity.diffStr) { if (activity.kind == "file_change") diffStats(activity.diffStr) else null }
+    // T3 `mcpSignIn` notice: with `providers:manage`, the row opens the sign-in until it is signed in, then reads "Signed in".
+    val mcp = LocalMcpSignIn.current
+    val mcpTarget = activity.mcpSignIn?.takeIf { notice && mcp.canSignIn }
+    val mcpSignedIn = mcpTarget != null && mcp.isSignedIn(mcpTarget, activity.updatedAt)
+    val opensSignIn = mcpTarget != null && !mcpSignedIn
+    val baseDescription = if (warning) "Warning: $label" else entryDescription(label, failed, stale, stats)
     Column(Modifier.fillMaxWidth()) {
         WorkRow(if (severe || warning) TfIcons.Alert else if (notice) TfIcons.Bolt else icon.vector,
             if (severe) c.red else if (warning) c.amber else if (failed) c.red.copy(alpha = .4f) else c.muted.copy(alpha = if (stale) .45f else .7f),
-            label, if (severe) c.red else if (warning) c.amber else c.muted, if (hasDetail) expanded else null, if (hasDetail) ({ expanded = !expanded }) else null,
-            if (expanded) "Collapse details" else "Expand details", spinner = running,
-            description = if (warning) "Warning: $label" else entryDescription(label, failed, stale, stats),
+            label, if (severe) c.red else if (warning) c.amber else c.muted, if (hasDetail) expanded else null,
+            if (opensSignIn) ({ mcp.onSignIn(mcpTarget!!, activity.updatedAt) }) else if (hasDetail) ({ expanded = !expanded }) else null,
+            if (opensSignIn) "Sign in to ${mcpTarget!!.server}" else if (expanded) "Collapse details" else "Expand details", spinner = running,
+            description = if (mcpTarget != null) "${baseDescription ?: label}, ${if (mcpSignedIn) "signed in" else "sign-in needed"}" else baseDescription,
             wrapLabel = notice, labelWeight = if (warning) FontWeight.Medium else null) {
+            if (mcpTarget != null && mcpSignedIn) {
+                Icon(TfIcons.Check, null, Modifier.size(14.dp), tint = c.muted)
+                Text("Signed in", style = WorkRowText, color = c.muted, maxLines = 1)
+            } else if (mcpTarget != null) Text("Sign in", style = WorkRowText.copy(fontWeight = FontWeight.SemiBold), color = c.accent, maxLines = 1)
             if (stale) Text("· outcome unknown", style = WorkRowText, color = c.muted.copy(alpha = .7f), maxLines = 1)
             stats?.let { (added, removed) ->
                 Text("+$added", style = TrefoilType.mono, color = c.green)

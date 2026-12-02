@@ -120,7 +120,18 @@ data class ToolActivity(
     val handoffRequest: HandoffRequest? = null,
     /** `notification` items only: T3 `detailTruncated`, the full text is read with `orchestration.getTurnItem`. */
     val detailTruncated: Boolean = false,
+    /** `system_notice` items only: T3 `mcpSignIn`, an MCP server of the agent waiting for an OAuth sign-in. */
+    val mcpSignIn: McpSignInTarget? = null,
 )
+/**
+ * The MCP server a `system_notice` asks to sign in to (T3 `mcpSignIn.server`), with the notice's thread and provider
+ * thread (T3 `providerThreadId`, required by `provider.mcpSignIn.*`).
+ */
+data class McpSignInTarget(val threadId: String, val providerThreadId: String, val server: String)
+/** `provider.mcpSignIn.start`: the page to approve access in, or null with [signedInAt] when already signed in. */
+data class McpSignInStart(val authorizationUrl: String?, val signedInAt: String?)
+/** The server refused an MCP sign-in step (`ProviderMcpSignInError` / `EnvironmentAuthorizationError`); [message] is safe to show. */
+class McpSignInRefused(message: String) : IllegalStateException(message)
 /** How a message sent while the thread works is delivered (T3 `ActiveTurnComposerAction` `queue` / `steer`). */
 enum class FollowUpMode { Queue, Steer }
 /**
@@ -570,6 +581,21 @@ interface TrefoilClient {
      * throws when the check cannot run, which callers must never treat as "missing" (a failing check never blocks sending).
      */
     suspend fun checkWorkspacePath(environmentId: String, path: String): Boolean { error("Checking the folder is unavailable") }
+    /**
+     * Starts signing the agent's MCP server [target] in (`provider.mcpSignIn.start`), only on the connected [environmentId]
+     * with [ClientState.canManageProviders]. Sent once, never replayed: a rejection throws [McpSignInRefused], an unknown
+     * outcome throws [UncertainOutcomeException] (starting again reports a sign-in that landed). Never log the result's URL.
+     */
+    suspend fun startMcpSignIn(environmentId: String, target: McpSignInTarget): McpSignInStart {
+        throw McpSignInRefused("Signing in is unavailable")
+    }
+    /**
+     * Finishes [target]'s sign-in with the address the browser landed on (`provider.mcpSignIn.complete`); returns
+     * `signedInAt`. Same rules as [startMcpSignIn]; [callbackUrl] carries an authorization code and is never logged.
+     */
+    suspend fun completeMcpSignIn(environmentId: String, target: McpSignInTarget, callbackUrl: String): String {
+        throw McpSignInRefused("Signing in is unavailable")
+    }
     /**
      * Reads and parses (off the main thread) the selected thread's diff for one turn of [ClientState.checkpoints]:
      * `getFullThreadDiff` for turn 1, `getTurnDiff {n-1, n}` otherwise. Read-only; cached in memory per environment.

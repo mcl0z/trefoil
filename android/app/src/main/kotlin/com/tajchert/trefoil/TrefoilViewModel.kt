@@ -892,6 +892,8 @@ class TrefoilViewModel internal constructor(
     val workspaceRecovery = WorkspaceRecoveryController(viewModelScope, client)
     /** "Change project" (`threads.moveWorkspace`, project and scratch targets); each move is a counted mutation, sent once. */
     val workspaceMoves = WorkspaceMoveController(viewModelScope, client, track = { block -> mutationsInFlight.tracked { block() } }, notify = { _notice.value = it })
+    /** Agent MCP server sign-in (`provider.mcpSignIn.*`) from `system_notice` rows; each step is a counted mutation, sent once. */
+    val mcpSignIn = McpSignInController(viewModelScope, client, track = { block -> mutationsInFlight.tracked { block() } })
     internal fun consumeSideChatResult() = _sideChat.update { it.copy(result = null) }
     /**
      * Starts a side chat of the selected thread with [question] and reports the outcome in [sideChat]. Never replayed: a second call while one

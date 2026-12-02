@@ -552,6 +552,7 @@ internal fun Conversation(
                 } }
                 // The composer owns its bottom insets: it rides above the keyboard, or above the navigation bar when closed.
                 Column(Modifier.windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))) {
+                    LocalMcpSignIn.current.let { mcp -> mcp.sheet?.let { McpSignInSheet(it, mcp) } }
                     if (readOnlyNotice != null) { ReadOnlyInspectorBar(readOnlyNotice); return@Column }
                     handoff.sheetThreadId?.takeIf { !readOnly && draft == null && it == state.selectedThreadId }?.let { ContinueElsewhereSheet(it, handoff) }
                     if (selectedHandoff != null && state.selectedThreadId != null) { ThreadHandoffBar(selectedHandoff, state.selectedThreadId!!, handoff); if (selectedHandoff.closesComposer) return@Column }

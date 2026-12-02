@@ -40,6 +40,8 @@ import com.tajchert.trefoil.ui.PromptSuggestionUi
 import com.tajchert.trefoil.ui.SideChatUi
 import com.tajchert.trefoil.ui.ThreadWorkspaceUi
 import com.tajchert.trefoil.ui.TrefoilApp
+import com.tajchert.trefoil.ui.LocalMcpSignIn
+import androidx.compose.runtime.CompositionLocalProvider
 import com.tajchert.trefoil.ui.issues.IssuesUi
 import com.tajchert.trefoil.notifications.AgentAlertNotifier
 import com.tajchert.trefoil.notifications.OpenThreadRequest
@@ -175,6 +177,15 @@ class MainActivity : ComponentActivity() {
             }
         }
         lifecycleScope.launch {
+            // An MCP server's sign-in page opens in the browser; its address is never logged.
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                model.mcpSignIn.pageOpens.collect { url ->
+                    try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE)) }
+                    catch (_: Exception) { model.mcpSignIn.pageOpenFailed() }
+                }
+            }
+        }
+        lifecycleScope.launch {
             // The permission dialog needs a started activity; a connection made in the background asks on the next start.
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 combine(model.state.map { it.connection == com.tajchert.trefoil.core.model.ConnectionStatus.Connected }.distinctUntilChanged(), model.agentNotifications) { connected, on -> connected && on }
@@ -253,7 +264,11 @@ class MainActivity : ComponentActivity() {
                     model.workspaceMoves::openSheet, model.workspaceMoves::move, model.workspaceMoves::closeSheet)
             }
             val promptSuggestionUi = remember(dismissedSuggestions) { PromptSuggestionUi(dismissedSuggestions, model::dismissPromptSuggestion) }
-            ProvideWindowFold { TrefoilApp(
+            val mcpSignInState by model.mcpSignIn.state.collectAsStateWithLifecycle()
+            val mcpSignInUi = remember(mcpSignInState, state.environment?.id, state.connection, state.canManageProviders) {
+                mcpSignInUi(mcpSignInState, state, model.mcpSignIn)
+            }
+            ProvideWindowFold { CompositionLocalProvider(LocalMcpSignIn provides mcpSignInUi) { TrefoilApp(
                 onThreadShown = model::setThreadShown,
                 onHtmlPreviewTheme = model::setHtmlPreviewTheme,
                 usageOpenRequest = usageRequest,
@@ -344,7 +359,7 @@ class MainActivity : ComponentActivity() {
                 onAgentNotificationsChange = ::onAgentNotificationsChange,
                 changes = changesUi,
                 pullRequests = pullRequestUi,
-            ) }
+            ) } }
         }
     }
 }
