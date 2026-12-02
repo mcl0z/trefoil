@@ -38,7 +38,7 @@ private fun Frame(dark: Boolean = false, content: @Composable () -> Unit) {
 
 private val scratch = Project("p-scratch", "Scratch", "/home/dev/.t3/scratch", isScratch = true)
 private val projects = ScreenshotFixtures.projects + scratch
-private val missing = WorkspaceMissing("env", fx.thread.id, "/home/dev/trefoil", canChangeProject = true, check = WorkspaceCheck.Missing)
+private val missing = WorkspaceMissing(ScreenshotFixtures.workstation.id, fx.thread.id, "/home/dev/trefoil", canChangeProject = true, check = WorkspaceCheck.Missing)
 
 /** The recovery card: still missing (all actions), checking on a worktree (no project change), and a check that could not run. */
 @Composable
@@ -66,12 +66,12 @@ fun Workspace_Cards_Dark() = Cards(true)
 @Composable
 private fun Sheets(dark: Boolean) = Frame(dark) {
     Column {
-        ThreadWorkspaceContent(projects, fx.thread, WorkspaceMoveSheet("env", fx.thread.id, WorkspaceMoveMode.Project, error = "This thread has unfinished work. Stop it before changing the project."),
+        ThreadWorkspaceContent(projects, fx.thread, WorkspaceMoveSheet("s1", "env", fx.thread.id, WorkspaceMoveMode.Project, error = "This thread has unfinished work. Stop it before changing the project."),
             ThreadWorkspaceUi(canMove = true))
         HorizontalDivider()
-        ThreadWorkspaceContent(projects, fx.thread, WorkspaceMoveSheet("env", fx.thread.id, WorkspaceMoveMode.Scratch), ThreadWorkspaceUi(canMove = true))
+        ThreadWorkspaceContent(projects, fx.thread, WorkspaceMoveSheet("s2", "env", fx.thread.id, WorkspaceMoveMode.Scratch), ThreadWorkspaceUi(canMove = true))
         HorizontalDivider()
-        ThreadWorkspaceContent(projects, fx.thread, WorkspaceMoveSheet("env", fx.thread.id, WorkspaceMoveMode.Scratch,
+        ThreadWorkspaceContent(projects, fx.thread, WorkspaceMoveSheet("s3", "env", fx.thread.id, WorkspaceMoveMode.Scratch,
             error = "The project change may or may not have happened. Check the thread's project before trying again.", settled = true), ThreadWorkspaceUi(canMove = true))
     }
 }

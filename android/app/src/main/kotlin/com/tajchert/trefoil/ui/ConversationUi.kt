@@ -219,7 +219,7 @@ internal fun Conversation(
     val stopPending = stopKey(state.environment?.id, state.selectedThreadId) in stopPendingKeys
     val canSend = state.canWrite && !state.busy
     // The thread's folder is gone: messages (and side chats) wait until it is back or the thread moves; answers to requests do not.
-    val workspaceHold = !readOnly && draft == null && workspaceBlocksSending(workspace, state.selectedThreadId)
+    val workspaceHold = !readOnly && draft == null && workspaceBlocksSending(workspace, state.environment?.id, state.selectedThreadId)
     /** The send settled: the composer clears unless the text was edited since the submission. */
     fun settle(clear: Boolean) {
         if (clear && editRevision == revisionAtSend) text = ""
@@ -556,8 +556,8 @@ internal fun Conversation(
                     handoff.sheetThreadId?.takeIf { !readOnly && draft == null && it == state.selectedThreadId }?.let { ContinueElsewhereSheet(it, handoff) }
                     if (selectedHandoff != null && state.selectedThreadId != null) { ThreadHandoffBar(selectedHandoff, state.selectedThreadId!!, handoff); if (selectedHandoff.closesComposer) return@Column }
                     if (!readOnly && draft == null) {
-                        workspace.sheet?.takeIf { it.threadId == state.selectedThreadId }?.let { ThreadWorkspaceSheet(state, it, workspace) }
-                        workspace.missing?.takeIf { it.threadId == state.selectedThreadId }?.let { ReadingDock(phoneHorizontal = 12.dp, top = 4.dp) { MissingWorkspaceCard(it, workspace) } }
+                        workspace.sheet?.takeIf { it.environmentId == state.environment?.id && it.threadId == state.selectedThreadId }?.let { ThreadWorkspaceSheet(state, it, workspace) }
+                        workspace.missing?.takeIf { it.environmentId == state.environment?.id && it.threadId == state.selectedThreadId }?.let { ReadingDock(phoneHorizontal = 12.dp, top = 4.dp) { MissingWorkspaceCard(it, workspace) } }
                     }
                     QuickReplies(state.requests, canSend, respond)
                     val providerSubagent = thread != null && thread.isProviderNativeSubagentThread()
@@ -686,7 +686,7 @@ internal fun ConversationComposer(
     val sideQuestion = sideChatQuestion(fullText, state, draft != null)
     val resolved = if (sideQuestion != null) ComposerButton(ComposerPrimary.Send, state.canWrite && sideQuestion.isNotBlank() && !sideInFlight && !waiting)
         else resolveComposerButton(state, draft != null, fullText, waiting, stopPending)
-    val button = if (sendHeldNotice != null && resolved.action != ComposerPrimary.Stop) resolved.copy(enabled = false) else resolved
+    val button = if (sendHeldNotice != null) heldComposerButton(resolved, state, stopPending) else resolved
     val send: (FollowUpMode?) -> Unit = { mode -> if (sideQuestion != null) onStartSideChat(sideQuestion) else onSend(mode) }
     // The field edits a TextFieldValue (selection, IME composition) that follows the caller's text: a change made elsewhere
     // (a settled send clears it, a restored draft fills it) replaces the value and puts the cursor at the end.

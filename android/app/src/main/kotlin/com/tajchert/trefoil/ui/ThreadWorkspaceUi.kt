@@ -30,6 +30,7 @@ import com.tajchert.trefoil.WorkspaceCheck
 import com.tajchert.trefoil.WorkspaceMissing
 import com.tajchert.trefoil.WorkspaceMoveMode
 import com.tajchert.trefoil.WorkspaceMoveSheet
+import com.tajchert.trefoil.workspaceMoveKey
 import com.tajchert.trefoil.core.model.ClientState
 import com.tajchert.trefoil.core.model.Project
 import com.tajchert.trefoil.core.model.ThreadSummary
@@ -41,7 +42,7 @@ import com.tajchert.trefoil.ui.adaptive.handPointer
 
 /**
  * The selected thread's workspace: its missing-folder state, whether it can change project now, and the open sheet.
- * [canMove] is `canMoveThreadWorkspace` for the selected thread; [busy] holds thread ids whose move is in flight.
+ * [canMove] is `WorkspaceMoveState.allows` for the selected thread; [busy] holds the `workspaceMoveKey`s whose move is in flight.
  */
 @Immutable
 class ThreadWorkspaceUi(
@@ -51,16 +52,26 @@ class ThreadWorkspaceUi(
     val busy: Set<String> = emptySet(),
     val onCheckAgain: (WorkspaceMissing) -> Unit = {},
     val onOpenSheet: (WorkspaceMoveMode) -> Unit = {},
-    val onMove: (threadId: String, target: ThreadWorkspaceTarget) -> Unit = { _, _ -> },
-    val onCloseSheet: () -> Unit = {},
+    val onMove: (sheetId: String, target: ThreadWorkspaceTarget) -> Unit = { _, _ -> },
+    val onCloseSheet: (sheetId: String) -> Unit = {},
 )
 
 /** The composer note while a missing workspace holds sends (T3 placeholder "Workspace folder missing"). */
 internal const val WORKSPACE_MISSING_SEND_NOTICE = "Workspace folder missing · sending paused"
 
-/** Whether [ui] holds the composer's sends for [threadId]: its folder is reported gone and no check failed to run. */
-internal fun workspaceBlocksSending(ui: ThreadWorkspaceUi, threadId: String?): Boolean =
-    ui.missing?.takeIf { it.threadId == threadId }?.blocksSending == true
+/** Whether [ui] holds the composer's sends for [threadId] of [environmentId]: its folder is reported gone and no check failed to run. */
+internal fun workspaceBlocksSending(ui: ThreadWorkspaceUi, environmentId: String?, threadId: String?): Boolean =
+    ui.missing?.takeIf { it.environmentId == environmentId && it.threadId == threadId }?.blocksSending == true
+
+/**
+ * The composer's primary button while a missing workspace holds sends: Stop keeps precedence over a held Steer or Queue while
+ * there is something to stop; any other send stays disabled.
+ */
+internal fun heldComposerButton(resolved: ComposerButton, state: ClientState, stopPending: Boolean): ComposerButton = when {
+    resolved.action == ComposerPrimary.Stop -> resolved
+    state.canStop -> ComposerButton(ComposerPrimary.Stop, state.canWrite && !stopPending)
+    else -> resolved.copy(enabled = false)
+}
 
 /** A project the sheet lists: [current] is the thread's own; it is selectable only to leave a worktree for the project root (T3). */
 internal data class WorkspaceProjectChoice(val project: Project, val current: Boolean, val selectable: Boolean)
@@ -83,7 +94,7 @@ internal fun workspaceOffersScratch(projects: List<Project>, thread: ThreadSumma
 @Composable
 internal fun MissingWorkspaceCard(missing: WorkspaceMissing, ui: ThreadWorkspaceUi, modifier: Modifier = Modifier) {
     val c = Tf.colors
-    val moving = missing.threadId in ui.busy
+    val moving = workspaceMoveKey(missing.environmentId, missing.threadId) in ui.busy
     Surface(modifier.fillMaxWidth().testTag("workspace-missing"), shape = RoundedCornerShape(16.dp), color = c.amberSoft, contentColor = c.text,
         border = BorderStroke(1.dp, c.amber.copy(alpha = .45f))) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -111,7 +122,7 @@ internal fun MissingWorkspaceCard(missing: WorkspaceMissing, ui: ThreadWorkspace
 @Composable
 internal fun ThreadWorkspaceSheet(state: ClientState, sheet: WorkspaceMoveSheet, ui: ThreadWorkspaceUi) {
     val thread = state.threads.firstOrNull { it.id == sheet.threadId } ?: return
-    TfAdaptiveSheet(onDismiss = ui.onCloseSheet, dialogMaxWidth = 480.dp) { ThreadWorkspaceContent(state.projects, thread, sheet, ui) }
+    TfAdaptiveSheet(onDismiss = { ui.onCloseSheet(sheet.id) }, dialogMaxWidth = 480.dp) { ThreadWorkspaceContent(state.projects, thread, sheet, ui) }
 }
 
 /**
@@ -121,12 +132,12 @@ internal fun ThreadWorkspaceSheet(state: ClientState, sheet: WorkspaceMoveSheet,
 @Composable
 internal fun ThreadWorkspaceContent(projects: List<Project>, thread: ThreadSummary, sheet: WorkspaceMoveSheet, ui: ThreadWorkspaceUi) {
     val c = Tf.colors
-    val busy = thread.id in ui.busy
+    val busy = workspaceMoveKey(sheet.environmentId, thread.id) in ui.busy
     val scratchMode = sheet.mode == WorkspaceMoveMode.Scratch
     val choices = workspaceProjectChoices(projects, thread)
     val offersScratch = workspaceOffersScratch(projects, thread)
     // A project id, or SCRATCH_CHOICE; nothing is preselected (T3).
-    var picked by rememberSaveable(thread.id, sheet.mode) { mutableStateOf<String?>(null) }
+    var picked by rememberSaveable(sheet.id) { mutableStateOf<String?>(null) }
     val target: ThreadWorkspaceTarget? = when {
         scratchMode || (picked == SCRATCH_CHOICE && offersScratch) -> ThreadWorkspaceTarget.Scratch
         else -> choices.firstOrNull { it.project.id == picked && it.selectable }?.let { ThreadWorkspaceTarget.Project(it.project.id) }
@@ -157,9 +168,9 @@ internal fun ThreadWorkspaceContent(projects: List<Project>, thread: ThreadSumma
         Row(Modifier.padding(bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (!sheet.settled) {
                 val label = when { busy -> "Moving…"; scratchMode -> "Continue"; else -> "Move thread" }
-                WorkspaceButton(label, { target?.let { ui.onMove(thread.id, it) } }, enabled = ui.canMove && !busy && target != null, primary = true)
+                WorkspaceButton(label, { target?.let { ui.onMove(sheet.id, it) } }, enabled = ui.canMove && !busy && target != null, primary = true)
             }
-            WorkspaceButton(if (sheet.settled) "Close" else "Cancel", ui.onCloseSheet, enabled = true, primary = sheet.settled)
+            WorkspaceButton(if (sheet.settled) "Close" else "Cancel", { ui.onCloseSheet(sheet.id) }, enabled = true, primary = sheet.settled)
         }
     }
 }

@@ -247,7 +247,7 @@ class MainActivity : ComponentActivity() {
             }
             val workspaceMissing by model.workspaceRecovery.state.collectAsStateWithLifecycle()
             val workspaceMoves by model.workspaceMoves.state.collectAsStateWithLifecycle()
-            val canMoveWorkspace = canMoveThreadWorkspace(state)
+            val canMoveWorkspace = workspaceMoves.allows(state)
             val workspaceUi = remember(workspaceMissing, workspaceMoves, canMoveWorkspace) {
                 ThreadWorkspaceUi(workspaceMissing, canMoveWorkspace, workspaceMoves.sheet, workspaceMoves.busy, model.workspaceRecovery::checkAgain,
                     model.workspaceMoves::openSheet, model.workspaceMoves::move, model.workspaceMoves::closeSheet)
