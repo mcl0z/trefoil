@@ -1,4 +1,4 @@
-// Adapted from T3 Code (MIT), packages/shared/src/changedFileKind.test.ts @ 7deb51b550
+// Adapted from T3 Code (MIT), packages/shared/src/changedFileKind.test.ts @ 59b69dff53
 package com.tajchert.trefoil.core.model
 
 import com.tajchert.trefoil.core.model.ChangedFileKind.*
@@ -26,6 +26,19 @@ class ChangedFileKindTest {
         "src/Button.stories.svelte" to Tests,
         "src/Button.stories.mdx" to Tests,
         "src\\Button.STORIES.TSX" to Tests,
+        // A backslash is a filename character in Git, not a separator.
+        "test\\widget.ts" to Code,
+        "test/widget.ts" to Tests,
+        "src/Client.Generated.cs" to Generated,
+        "dist/app.MIN.JS" to Generated,
+        "src/transport_tests.rs" to Tests,
+        "src/latest_tests_helper.rs" to Code,
+        "src/format.test-d.ts" to Tests,
+        "src/format.spec-d.ts" to Tests,
+        "src/format.d.ts" to Code,
+        "docs/api.spec-d.md" to Docs,
+        "src/Button.cy.tsx" to Tests,
+        "config/locales/devise.cy.yml" to Code,
         "src/Button.stories.generated.ts" to Generated,
         "__mocks__/Button.stories.tsx" to Mocks,
         "src/stories.ts" to Code,

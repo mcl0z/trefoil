@@ -1,4 +1,4 @@
-// Adapted from T3 Code (MIT), packages/shared/src/changedFileKind.ts @ 7deb51b550
+// Adapted from T3 Code (MIT), packages/shared/src/changedFileKind.ts @ 59b69dff53
 package com.tajchert.trefoil.core.model
 
 /** How a changed file is sorted for review, decided from its path alone. */
@@ -9,8 +9,10 @@ private val GENERATED_FILES = setOf(
     "gradle.lockfile", "mix.lock", "npm-shrinkwrap.json", "package-lock.json", "packages.lock.json", "pipfile.lock",
     "pnpm-lock.yaml", "podfile.lock", "poetry.lock", "pubspec.lock", "uv.lock", "yarn.lock",
 )
-private val GENERATED_NAME =
-    Regex("""(\.generated\.|\.gen\.|\.g\.dart$|\.pb\.go$|_pb2(_grpc)?\.py$|\.pb\.(cc|h)$|\.min\.(js|css)$|\.(js|css)\.map$)""")
+private val GENERATED_NAME = Regex(
+    """(\.generated\.|\.gen\.|\.g\.dart$|\.pb\.go$|_pb2(_grpc)?\.py$|\.pb\.(cc|h)$|\.min\.(js|css)$|\.(js|css)\.map$)""",
+    RegexOption.IGNORE_CASE,
+)
 private val GENERATED_DIRS = setOf("__generated__", "_generated", "generated")
 
 private val MOCK_NAME = Regex("""(\.snap$|\.(mocks?|fixtures?|stubs?|fakes?)\.[^.]+$)""", RegexOption.IGNORE_CASE)
@@ -22,7 +24,8 @@ private val MOCK_DIRS = setOf(
 )
 
 private val TEST_NAME = Regex(
-    """(\.(test|spec|e2e|eval|stories)\.[^.]+$|_(test|spec)\.[^.]+$|^test_.+\.py$|^conftest\.py$|^(vitest|jest)\.setup\.[^.]+$)""",
+    """(\.(test|spec|e2e|eval|stories)\.[^.]+$|\.(test|spec)-d\.[cm]?[jt]sx?$|\.cy\.[cm]?[jt]sx?$|_(tests?|spec)\.[^.]+$|""" +
+        """^test_.+\.py$|^conftest\.py$|^(vitest|jest)\.setup\.[^.]+$)""",
     RegexOption.IGNORE_CASE,
 )
 
@@ -41,7 +44,8 @@ private val NOT_DOCS_NAME = Regex("""^(requirements.*|constraints.*|CMakeLists|r
  * kind, so a reviewer can see how much of a change is logic.
  */
 fun classifyChangedFile(path: String): ChangedFileKind {
-    val segments = path.replace('\\', '/').split('/')
+    // Paths come from Git, where `/` is the only separator and `\` is a legal filename character.
+    val segments = path.split('/')
     val name = segments.last()
     val dirs = segments.subList(0, segments.size - 1).map { it.lowercase() }
     fun inDir(set: Set<String>) = dirs.any { it in set }
