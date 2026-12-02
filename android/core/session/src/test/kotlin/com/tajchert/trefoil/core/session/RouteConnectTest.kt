@@ -48,6 +48,8 @@ class RouteConnectTest {
         @Volatile var stalled = false
         @Volatile var answerPings = true
         val pings = java.util.concurrent.atomic.AtomicInteger()
+        /** Each ping's number, sent after any pong for it went out. */
+        val pingsSeen = Channel<Int>(Channel.UNLIMITED)
         init {
             server.dispatcher = object : okhttp3.mockwebserver.Dispatcher() {
                 override fun dispatch(request: RecordedRequest): MockResponse {
@@ -73,9 +75,12 @@ class RouteConnectTest {
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) { webSocket.close(code, null) }
             override fun onMessage(webSocket: WebSocket, text: String) {
                 val frame = EffectRpc.decode(text).single()
-                if (frame.string("_tag") == "Ping") pings.incrementAndGet()
+                if (frame.string("_tag") == "Ping") {
+                    val number = pings.incrementAndGet()
+                    if (answerPings && !stalled) webSocket.send("""{"_tag":"Pong"}""")
+                    pingsSeen.trySend(number); return
+                }
                 if (stalled) { if (frame.string("tag") == "orchestration.dispatchCommand") dispatched.trySend(frame.string("id")); return }
-                if (frame.string("_tag") == "Ping") { if (answerPings) webSocket.send("""{"_tag":"Pong"}"""); return }
                 if (frame.string("_tag") != "Request") return
                 val id = frame.string("id")
                 when (frame.string("tag")) {
@@ -549,18 +554,70 @@ class RouteConnectTest {
     }
 
     @Test fun theHeartbeatDropsASocketOnlyAfterAWholeIntervalWithoutAnyFrame() = runBlocking {
+        val interval = 1_000L
         val host = Host()
-        val client = connected(host, RouteKind.Lan, client(heartbeat = 300))
-        delay(1_200)
-        assertTrue(host.pings.get() >= 2)
-        assertEquals("Answered pings keep the socket", ConnectionStatus.Connected, client.state.value.connection)
-        host.answerPings = false
-        // Any frame counts: a stream event without a pong keeps it too.
+        val client = connected(host, RouteKind.Lan, client(heartbeat = interval))
         val socket = host.socket.await()
         val stream = host.configStream.await()
-        repeat(4) { delay(200); socket.send("""{"_tag":"Chunk","requestId":"$stream","values":[]}""") }
-        assertEquals(ConnectionStatus.Connected, client.state.value.connection)
-        withTimeout(2_000) { client.state.first { it.connection == ConnectionStatus.Error } }
+        // Ping 1 is answered; every later one is not.
+        assertEquals(1, withTimeout(5_000) { host.pingsSeen.receive() })
+        host.answerPings = false
+        assertEquals(2, withTimeout(5_000) { host.pingsSeen.receive() })
+        // Any frame after ping 2 counts, though no pong came: tick 3 keeps the socket and sends ping 3.
+        socket.send("""{"_tag":"Chunk","requestId":"$stream","values":[]}""")
+        assertEquals(3, withTimeout(5_000) { host.pingsSeen.receive() })
+        val pinged = System.nanoTime()
+        assertEquals("A frame after the ping kept the socket", ConnectionStatus.Connected, client.state.value.connection)
+        // Nothing follows ping 3: the next tick drops the socket.
+        withTimeout(interval * 3) { client.state.first { it.connection == ConnectionStatus.Error } }
+        val after = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - pinged)
+        assertTrue("Dropped $after ms after the unanswered ping", after >= interval / 2)
         assertTrue(client.state.value.error.orEmpty().contains("timed out"))
+    }
+
+    @Test fun aHostCheckStalledInItsBodyIsCancelledWhenTheSocketAnswers() = runBlocking {
+        val slowBody = java.util.concurrent.atomic.AtomicBoolean()
+        val ok = """{"environmentId":"env-1","orchestrationProtocolVersion":2}"""
+        val host = Host(descriptor = { if (slowBody.get()) json(ok).throttleBody(1, 5, TimeUnit.SECONDS) else json(ok) })
+        val events = java.util.concurrent.ConcurrentHashMap<Call, MutableList<String>>()
+        fun record(call: Call, event: String) { if (call.request().url.encodedPath == "/.well-known/t3/environment") events.getOrPut(call) { java.util.Collections.synchronizedList(mutableListOf()) } += event }
+        val http = OkHttpClient.Builder().eventListener(object : EventListener() {
+            override fun responseHeadersEnd(call: Call, response: Response) = record(call, "headers")
+            override fun canceled(call: Call) = record(call, "canceled")
+            override fun callFailed(call: Call, ioe: java.io.IOException) = record(call, "failed")
+            override fun callEnd(call: Call) = record(call, "end")
+        }).build()
+        val client = T3Client(scope, routeTimeoutMillis = { 2_000 }, socketProbeTimeoutMillis = 10_000, http = http).also { clients += it }
+        connected(host, RouteKind.Lan, client)
+        val socket = host.socket.await()
+        val stream = host.configStream.await()
+        val checksBefore = events.size
+        host.stalled = true; slowBody.set(true)
+        val send = scope.async { runCatching { client.sendMessage("fixture") } }
+        val id = withTimeout(5_000) { host.dispatched.receive() }
+        // The probe's host check got its headers and now waits on a body that trickles a byte every 5 s.
+        val probe = withTimeout(5_000) {
+            var found: Call? = null
+            while (found == null) { found = events.entries.drop(checksBefore).firstOrNull { "headers" in it.value }?.key; if (found == null) delay(20) }
+            found
+        }
+        host.stalled = false
+        socket.send("""{"_tag":"Chunk","requestId":"$stream","values":[]}""")
+        withTimeout(2_000) { while (events[probe].orEmpty().let { "canceled" !in it || ("failed" !in it && "end" !in it) }) delay(20) }
+        assertEquals("The frame proved the socket alive", ConnectionStatus.Connected, client.state.value.connection)
+        socket.send("""{"_tag":"Exit","requestId":"$id","exit":{"_tag":"Success","value":{"sequence":1}}}""")
+        assertTrue(withTimeout(5_000) { send.await() }.isSuccess)
+    }
+
+    @Test fun thisMachineOnAnUnsupportedProtocolOutranksASilentRoute() = runBlocking {
+        val silent = Host(descriptor = { MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE) })
+        val newer = Host(descriptor = { json("""{"environmentId":"env-1","orchestrationProtocolVersion":3}""") })
+        val client = client(timeout = 300)
+        try { client.connect(environment(silent.url), listOf(silent.route(RouteKind.Lan), newer.route(RouteKind.Tunnel))); fail("Incompatible") }
+        catch (error: PairingException) {
+            assertEquals("This environment does not support orchestration protocol 2", error.message)
+            assertEquals(ConnectFailure.Identity, error.failure)
+        }
+        assertFalse(newer.tokenSent())
     }
 }

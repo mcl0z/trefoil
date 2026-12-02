@@ -33,6 +33,7 @@ internal const val SILENT_SOCKET_CHECK_AFTER_MS = 500L
 private const val SILENT_SOCKET_RECHECK_MS = 1_000L
 /** T3 `REMOTE_SILENT_SOCKET_AFTER`: off the LAN one lost packet can stall a live socket for a second. */
 internal const val REMOTE_SILENT_SOCKET_AFTER_MS = 2_500L
+private const val UNSUPPORTED_PROTOCOL = "This environment does not support orchestration protocol 2"
 
 /** Local and Tailnet addresses answer fast or not at all; public HTTPS, the tunnel and SSH forwards get longer. */
 internal fun routePreflightTimeoutMillis(kind: RouteKind): Long = when (kind) {
@@ -340,7 +341,14 @@ class T3Client(
                 override fun onFailure(call: Call, e: java.io.IOException) { if (continuation.isActive) continuation.resumeWithException(e) }
             })
         }
-        return withContext(Dispatchers.IO) { response.use(::parseFetched) }
+        // Cancelling the call reaches a body read stalled after the headers; the response is closed even when
+        // cancellation lands before the IO dispatch runs the read.
+        return try {
+            withContext(Dispatchers.IO) {
+                val cancellation = launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) { try { awaitCancellation() } finally { call.cancel() } }
+                try { response.use(::parseFetched) } finally { cancellation.cancel() }
+            }
+        } finally { response.close() }
     }
     private fun parseFetched(response: Response): JsonObject {
         if (!response.isSuccessful) throw HttpFailure(response.code, authorizer.shouldRetry(response), if (response.code in ERROR_BODY_STATUSES) errorBody(response) else null)
@@ -444,9 +452,10 @@ class T3Client(
     /** The config stream was rejected or ended before its first snapshot: the connect asks `server.getConfig` instead. */
     private class ConfigStreamUnavailable : IllegalStateException("Server config stream unavailable")
     /** Credential-free: the public descriptor never receives a token. */
-    private suspend fun descriptor(base: HttpUrl, timeoutMillis: Long? = null, enqueued: Boolean = false): JsonObject = fetch(Request.Builder().url(base.resolve("/.well-known/t3/environment")!!).build(), timeoutMillis, enqueued).also {
-        if (it["orchestrationProtocolVersion"]?.jsonPrimitive?.intOrNull != 2) throw PairingException("This environment does not support orchestration protocol 2")
+    private suspend fun descriptor(base: HttpUrl, timeoutMillis: Long? = null, enqueued: Boolean = false, requireProtocol: Boolean = true): JsonObject = fetch(Request.Builder().url(base.resolve("/.well-known/t3/environment")!!).build(), timeoutMillis, enqueued).also {
+        if (requireProtocol && !supportsProtocol(it)) throw PairingException(UNSUPPORTED_PROTOCOL)
     }
+    private fun supportsProtocol(descriptor: JsonObject) = (descriptor["orchestrationProtocolVersion"] as? JsonPrimitive)?.intOrNull == 2
     override suspend fun pair(pairingUrl: String, name: String, allowInsecureHttp: Boolean): SavedEnvironment = try {
         val target = parsePairingLink(pairingUrl)
         val base = url(target.baseUrl, allowInsecureHttp)
@@ -498,9 +507,9 @@ class T3Client(
 
     private data class SelectedRoute(val route: EnvironmentRoute, val base: HttpUrl, val session: JsonObject)
     /** A route's preflight that did not verify, with why ([ConnectFailure]). */
-    private class RouteFailure(val kind: ConnectFailure, val error: Exception)
+    private class RouteFailure(val kind: ConnectFailure, val error: Exception, val incompatible: Boolean = false)
     /** [selectRoute] found no usable route; [error] is the one reported (its message is kept), [kind] the typed reason. */
-    private class RouteSelectionFailed(val kind: ConnectFailure, val error: Exception) : Exception(error.message)
+    private class RouteSelectionFailed(val kind: ConnectFailure, val error: Exception, val incompatible: Boolean = false) : Exception(error.message)
 
     /** A route that failed before a successful session check, other than a rejected sign-in, policy or identity. */
     private fun preSessionKind(error: Exception): ConnectFailure = when (error) {
@@ -516,7 +525,8 @@ class T3Client(
      * blocked, silent, failing or another machine is skipped, and so is one whose session read fails; a session that
      * rejects the token (401/403 or not authenticated) stops, since the token belongs to the host and is dead on every
      * route. Losers are cancelled. When every route fails, the error reported is, as in T3 `connectOverRoutes`
-     * (#43674, #44365): a route that answered and then failed (it retries), else a direct route's refusal (URL policy or
+     * (#43674, #44365): this machine answering with an unsupported protocol (the same server on every route), else a
+     * route that answered and then failed (it retries), else a direct route's refusal (URL policy or
      * another machine: a silent route cannot explain why an answering host refused), else a route that never answered,
      * else a tunnel refusal (a T3 Connect refusal says nothing about the direct routes, so it never outranks them).
      * Within each, the last route's, as in a walk in order.
@@ -532,11 +542,13 @@ class T3Client(
                     val base = try { url(route.baseUrl, environment.allowInsecureHttp) }
                         catch (error: PairingException) { throw RouteSelectionFailed(ConnectFailure.UrlPolicy, error) }
                     // OkHttp's call timeout cannot interrupt a DNS lookup; the coroutine timeout ends the wait regardless.
-                    val answer = withTimeoutOrNull(timeout) { descriptor(base, timeout, enqueued = true) } ?: throw java.io.InterruptedIOException("timeout")
+                    val answer = withTimeoutOrNull(timeout) { descriptor(base, timeout, enqueued = true, requireProtocol = false) } ?: throw java.io.InterruptedIOException("timeout")
                     if (answer.string("environmentId") != environment.id) throw PairingException("Environment identity changed; pair again")
+                    // The saved machine itself answered: an incompatible server is the same server on every route (T3 `unsupported`).
+                    if (!supportsProtocol(answer)) throw RouteSelectionFailed(ConnectFailure.Identity, PairingException(UNSUPPORTED_PROTOCOL), incompatible = true)
                     base
                 } catch (error: CancellationException) { throw error }
-                catch (error: RouteSelectionFailed) { RouteFailure(error.kind, error.error) }
+                catch (error: RouteSelectionFailed) { RouteFailure(error.kind, error.error, error.incompatible) }
                 catch (error: Exception) { RouteFailure(preSessionKind(error), error) }
                 preflights.set(index, outcome)
                 settled.update { it + 1 }
@@ -547,6 +559,8 @@ class T3Client(
         val tried = BooleanArray(routes.size)
         // The route answered its descriptor as this machine, then its session read failed.
         val answered = BooleanArray(routes.size)
+        // The route answered as this machine with an orchestration protocol this app does not speak.
+        val incompatible = BooleanArray(routes.size)
         try {
             while (true) {
                 val index = preferredRoute(preflights, tried, settled) ?: break
@@ -569,11 +583,12 @@ class T3Client(
                 return@coroutineScope SelectedRoute(routes[index], base, session)
             }
             routes.indices.forEach { index ->
-                if (failures[index] == null) (preflights.get(index) as? RouteFailure)?.let { failures[index] = it.error; kinds[index] = it.kind }
+                if (failures[index] == null) (preflights.get(index) as? RouteFailure)?.let { failures[index] = it.error; kinds[index] = it.kind; incompatible[index] = it.incompatible }
             }
             fun lastFailed(predicate: (Int) -> Boolean) = routes.indices.lastOrNull { failures[it] != null && predicate(it) }
             val refused = { index: Int -> kinds[index] != ConnectFailure.Unreachable }
-            val reported = lastFailed { answered[it] }
+            val reported = lastFailed { incompatible[it] }
+                ?: lastFailed { answered[it] }
                 ?: lastFailed { refused(it) && routes[it].kind != RouteKind.Tunnel }
                 ?: lastFailed { !refused(it) }
                 ?: lastFailed { true }
@@ -1051,7 +1066,7 @@ class T3Client(
             if (withTimeoutOrNull(UNANSWERED_REQUEST_MS) { inboundFrames.first { it != frames } } != null) continue
             // During the connect, its own timeout covers a silent socket.
             if (state.value.connection != ConnectionStatus.Connected) continue
-            if (!probeStalledSocket(epoch)) return
+            if (!probeStalledSocket(epoch, frames)) return
         }
     }
 
@@ -1061,13 +1076,16 @@ class T3Client(
      * over HTTP while the socket stays silent (off the LAN only once [REMOTE_SILENT_SOCKET_AFTER_MS] passed), or nothing
      * arrives within [socketProbeTimeoutMillis], the socket is dead: this connection fails, its in-flight requests fail
      * and mutations become uncertain (never replayed), and the caller's reconnect replaces it. False once it failed.
+     * Nothing is probed when a frame arrived since [framesAtRequest] or no reply is awaited any more, and a frame that
+     * arrives before the failure takes the lock keeps the socket.
      */
-    private suspend fun probeStalledSocket(epoch: Long): Boolean {
+    private suspend fun probeStalledSocket(epoch: Long, framesAtRequest: Long): Boolean {
         val lost = "Connection stopped answering; any pending command outcome is uncertain. Reconnect to refresh."
         data class Probe(val frames: Long, val base: HttpUrl?, val environmentId: String?, val quick: Boolean)
         val probe = synchronized(lifecycleLock) {
             if (epoch != generation) return false
             val frames = inboundFrames.value
+            if (frames != framesAtRequest || !awaitingReply) return true
             if (socket?.send(EffectRpc.signal("Ping").toString()) != true) { fail(epoch, lost); return false }
             Probe(frames, activeBase, state.value.environment?.id, state.value.activeRoute?.kind == RouteKind.Lan)
         }
@@ -1091,7 +1109,10 @@ class T3Client(
             ).first()
         }
         if (alive == true) return true
-        fail(epoch, lost)
+        synchronized(lifecycleLock) {
+            if (inboundFrames.value != probe.frames) return epoch == generation
+            fail(epoch, lost)
+        }
         return false
     }
     /** [onSent] runs (under [lifecycleLock]) once the request frame is on the socket: failures before it were never sent. */
