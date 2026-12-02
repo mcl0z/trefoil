@@ -1,6 +1,6 @@
 # Trefoil direct T3 wire contract
 
-Pinned reference: T3 Code `46449b5379a0089f4ef3ce85bce10a1d28beb4cb`.
+Pinned reference: T3 Code `59b69dff531acd79127c859e0c4268b4a9350bab` (sections name an older commit where that commit fixed their shape).
 Sources: `packages/contracts/src/{environment,environmentHttp,auth,orchestrationV2,server,providerPolicy,modelSelection}.ts`, `packages/shared/src/remote.ts`, `apps/server/src/ws.ts`, installed Effect 4.1.2 `src/rpc/{RpcMessage,RpcSerialization}.ts`.
 
 1. Parse a direct pairing URL's fragment/query `token` (or `t3code:` wrapper `pairingUrl`). HTTPS is the default. Literal RFC1918 private IPv4 HTTP origins require explicit per-environment `allowInsecureHttp` consent; public HTTP and private-looking DNS hosts are rejected. Explicit loopback development URLs may use HTTP (`localhost`, `127.0.0.1`, `::1`); the emulator host address `10.0.2.2` requires the private-LAN consent like other RFC1918 addresses. No redirects are followed; bootstrap and bearer credentials cannot cross origins.
