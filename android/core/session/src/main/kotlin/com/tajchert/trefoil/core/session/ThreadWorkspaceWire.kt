@@ -25,6 +25,30 @@ private fun JsonObject.literalTrue(key: String): Boolean = (get(key) as? JsonPri
 internal fun threadWorkspaceMovesSupported(config: JsonObject): Boolean =
     ((config["environment"] as? JsonObject)?.get("capabilities") as? JsonObject)?.literalTrue("threadWorkspaceMoves") == true
 
+/** `ServerConfig.scratchWorkspaceRoot` (optional, trimmed non-empty); null when absent or not a string. */
+internal fun scratchWorkspaceRoot(config: JsonObject): String? = config.text("scratchWorkspaceRoot")?.trim()
+
+/** T3 `normalizeProjectPathForComparison` (`packages/shared/src/path.ts`): trimmed, trailing separators dropped (roots kept);
+ *  Windows drive and UNC paths compare case-blind with `\\`. */
+internal fun normalizeProjectPath(path: String): String {
+    val value = path.trim()
+    val root = value == "/" || value == "\\" || Regex("""^[a-zA-Z]:[/\\]$""").matches(value)
+    val normalized = if (value.isEmpty() || root) value else {
+        val trimmed = if (value.startsWith("/")) value.trimEnd('/') else value.trimEnd('/', '\\')
+        when {
+            trimmed.isEmpty() -> value
+            Regex("""^[a-zA-Z]:$""").matches(trimmed) -> "$trimmed\\"
+            else -> trimmed
+        }
+    }
+    val windows = Regex("""^[a-zA-Z]:([/\\]|$)""").containsMatchIn(normalized) || normalized.startsWith("\\\\")
+    return if (windows) normalized.replace('/', '\\').lowercase() else normalized
+}
+
+/** T3 `isScratchProject`: the wire's `isScratch: true`, or a workspace root equal to the server's [scratchRoot]. */
+internal fun isScratchProject(workspaceRoot: String, wireScratch: Boolean, scratchRoot: String?): Boolean =
+    wireScratch || (scratchRoot != null && workspaceRoot.isNotBlank() && normalizeProjectPath(workspaceRoot) == normalizeProjectPath(scratchRoot))
+
 /** T3 `linkOrigin`; null when absent, null, or without a session id (malformed). */
 internal fun threadLinkOrigin(value: JsonElement?): ThreadLinkOrigin? {
     val origin = value as? JsonObject ?: return null

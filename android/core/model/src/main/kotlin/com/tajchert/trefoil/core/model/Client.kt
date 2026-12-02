@@ -21,7 +21,9 @@ data class SavedEnvironment(val id: String, val name: String, val baseUrl: Strin
 @Serializable enum class AccessTokenType { Bearer, DPoP }
 /** [Serializable] for the encrypted on-device shell cache only; the wire format is parsed by the client, not by this. */
 @Serializable
-data class Project(val id: String, val title: String, val path: String = "")
+data class Project(val id: String, val title: String, val path: String = "",
+    /** T3 `isScratchProject`: the server's scratch workspace (or a project the wire marks `isScratch`); it never changes project. */
+    val isScratch: Boolean = false)
 data class ThreadTarget(val environmentId: String, val threadId: String)
 enum class ThreadAction { Settle, Unsettle, Pin, Unpin, Rename, Snooze, Wake }
 data class SettlementUndo(val token: String, val target: ThreadTarget)

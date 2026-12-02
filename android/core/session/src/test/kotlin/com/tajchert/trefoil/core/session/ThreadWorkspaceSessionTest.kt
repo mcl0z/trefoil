@@ -78,7 +78,7 @@ class ThreadWorkspaceSessionTest {
         assertTrue(runCatching { filesystemPathIsDirectory(json("{}")) }.isFailure)
     }
 
-    private class Fixture(capabilities: String = """"threadWorkspaceMoves":true""", requestTimeoutMillis: Long = 30_000) : AutoCloseable {
+    private class Fixture(capabilities: String = """"threadWorkspaceMoves":true""", requestTimeoutMillis: Long = 30_000, scratchRoot: String? = null) : AutoCloseable {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val client = T3Client(scope, requestTimeoutMillis = requestTimeoutMillis)
         val server = MockWebServer()
@@ -94,7 +94,7 @@ class ThreadWorkspaceSessionTest {
             }
         }
         init {
-            val config = """{"providers":[],"environment":{"capabilities":{$capabilities}},"settings":{}}"""
+            val config = """{"providers":[],"environment":{"capabilities":{$capabilities}},"settings":{}${scratchRoot?.let { ",\"scratchWorkspaceRoot\":\"$it\"" }.orEmpty()}}"""
             server.dispatcher = object : okhttp3.mockwebserver.Dispatcher() {
                 override fun dispatch(request: RecordedRequest): MockResponse = when {
                     request.path == "/.well-known/t3/environment" -> json("""{"environmentId":"env","orchestrationProtocolVersion":2}""")
@@ -136,6 +136,34 @@ class ThreadWorkspaceSessionTest {
             fun json(body: String) = MockResponse().setHeader("Content-Type", "application/json").setBody(body)
             fun complete(ws: WebSocket, id: String, value: String) { ws.send("""{"_tag":"Exit","requestId":"$id","exit":{"_tag":"Success","value":$value}}""") }
             fun chunk(ws: WebSocket, id: String, value: String) { ws.send("""{"_tag":"Chunk","requestId":"$id","values":[$value]}""") }
+        }
+    }
+
+    @Test fun scratchProjectsMatchTheServerScratchRoot() {
+        assertTrue(isScratchProject("/w/", false, " /w "))
+        assertFalse(isScratchProject("/w/app", false, "/w"))
+        assertFalse("No scratch root, no wire flag", isScratchProject("/w", false, null))
+        assertTrue("The wire flag alone", isScratchProject("/elsewhere", true, null))
+        assertTrue("Windows paths compare case-blind", isScratchProject("C:/Users/Me/Scratch/", false, "c:\\users\\me\\scratch"))
+        assertFalse("POSIX paths do not", isScratchProject("/W", false, "/w"))
+        assertEquals("/", normalizeProjectPath("/"))
+        assertEquals("c:\\", normalizeProjectPath("C:"))
+        assertEquals("/w", scratchWorkspaceRoot(json("""{"scratchWorkspaceRoot":" /w "}""")))
+        assertNull(scratchWorkspaceRoot(json("""{"scratchWorkspaceRoot":1}""")))
+        assertFalse("Old cache rows decode as non-scratch",
+            Json { ignoreUnknownKeys = true }.decodeFromString(Project.serializer(), """{"id":"p","title":"P"}""").isScratch)
+    }
+
+    @Test fun shellProjectsAtTheScratchRootAreScratch() = runBlocking<Unit> {
+        Fixture(scratchRoot = "/w/").use { f ->
+            f.connect()
+            withTimeout(5000) { f.client.state.first { it.projects.isNotEmpty() } }
+            assertTrue(f.client.state.value.projects.single().isScratch)
+        }
+        Fixture().use { f ->
+            f.connect()
+            withTimeout(5000) { f.client.state.first { it.projects.isNotEmpty() } }
+            assertFalse(f.client.state.value.projects.single().isScratch)
         }
     }
 

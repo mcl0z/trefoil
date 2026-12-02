@@ -685,6 +685,7 @@ class T3Client(
                 authorized = mayOperate; previewAuthorized = mayPreview; settingsAuthorized = mayWriteSettings; serverPreferences = preferences; serverBrowser = browserCapable
                 directEndpoints = endpoints; tunnelConfig = tunnel; liveShellOrigin = origin; shellResume.originKnown(origin)
                 configProviders = config.objects("providers")
+                applyScratchRoot(scratchWorkspaceRoot(config))
                 settingsProviderInstances = providerInstanceSettings(config["settings"] as? JsonObject)
                 update { it.copy(canManageProviders = mayManageProviders, usageAccessAnswers = settingsProviderInstances?.let(::usageAccessAnswers)) }
                 // An early shell synchronized before its origin was known has a checkpoint without its cursor.
@@ -1086,7 +1087,7 @@ class T3Client(
         pullRequestSessionLost()
     }
     private fun resetRoute() { endDiscovery(); tunnelConfig = PreviewTunnelConfig(); activeBase = null; liveShellOrigin = null; pendingRouteHints = null; directEndpoints = null; initialHintSent = false; endpointsProvisional = false; configSubscription = null
-        firstConfig?.completeExceptionally(IllegalStateException("Connection was cancelled")); firstConfig = null; configPublished = false; earlyConfigEvents.clear(); configProviders = emptyList(); settingsProviderInstances = null; linkStateJob?.cancel(); linkStateJob = null; renewJob?.cancel(); renewJob = null
+        firstConfig?.completeExceptionally(IllegalStateException("Connection was cancelled")); firstConfig = null; configPublished = false; earlyConfigEvents.clear(); configProviders = emptyList(); scratchRoot = null; settingsProviderInstances = null; linkStateJob?.cancel(); linkStateJob = null; renewJob?.cancel(); renewJob = null
         // The socket is gone with its streams; the next connection reads the setting again.
         promptSuggestionsEnabled = false; stopPromptSuggestion()
         htmlPreviewThemeSupported = false; stopHtmlPreviewTheme() }
@@ -1757,7 +1758,17 @@ class T3Client(
         shellResume.applied(item, ShellRows(state.value.projects, state.value.threads))
         if (shellSynced) { checkpointShell(marker = item.string("kind") == "synchronized"); inspector.shellChanged(state.value.threads) }
     }
-    private fun project(value: JsonObject) = Project(value.string("id"), value.string("title"), value.string("workspaceRoot"))
+    /** `ServerConfig.scratchWorkspaceRoot` of the live connection; projects at it are scratch (T3 `isScratchProject`). */
+    @Volatile private var scratchRoot: String? = null
+    private fun project(value: JsonObject) = value.string("workspaceRoot").let { root ->
+        Project(value.string("id"), value.string("title"), root,
+            isScratch = isScratchProject(root, (value["isScratch"] as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull == true, scratchRoot))
+    }
+    /** Marks listed projects at the config's scratch root (a cached shell predates it; the next snapshot re-parses). Caller holds [lifecycleLock]. */
+    private fun applyScratchRoot(root: String?) {
+        scratchRoot = root
+        if (root != null) update { state -> state.copy(projects = state.projects.map { p -> if (!p.isScratch && isScratchProject(p.path, false, root)) p.copy(isScratch = true) else p }) }
+    }
     private fun applyProjection(incoming: JsonObject, threadId: String? = state.value.selectedThreadId, authoritative: Boolean = true) {
         if (authoritative) { projectionRevision++; projectionLive = true }
         val value = if (authoritative) retainHydratedActivities(incoming, projection) else incoming
@@ -1817,22 +1828,39 @@ class T3Client(
             ?: ModelOption(instanceId, model, supportedRuntimeModes = models.firstOrNull { it.instanceId == instanceId }?.supportedRuntimeModes.orEmpty())
     }
     override suspend fun loadActivity(itemId: String) {
-        val captured = synchronized(lifecycleLock) {
+        val (captured, shared, owner) = synchronized(lifecycleLock) {
             check(state.value.connection == ConnectionStatus.Connected && threadReady) { "Wait for a fresh thread connection" }
             val threadId = state.value.selectedThreadId ?: error("Select a thread")
             val item = presentationItems(projection).firstOrNull { it.string("id") == itemId } ?: error("Activity is unavailable")
             check(activityDetailsOmitted(item)) { "Activity details are already loaded" }
-            ActivityRead(generation, threadGeneration, projectionRevision, threadId, item)
+            val read = ActivityRead(generation, threadGeneration, projectionRevision, threadId, item)
+            // A second tap on the same item revision joins the read in flight instead of sending another.
+            val joined = activityReads[read.key]
+            if (joined != null) Triple(read, joined, false)
+            else Triple(read, CompletableDeferred<Unit>().also { activityReads[read.key] = it }, true)
         }
+        if (!owner) return shared.await()
+        try {
+            readActivity(itemId, captured)
+            shared.complete(Unit)
+        } catch (error: Throwable) {
+            shared.completeExceptionally(error)
+            throw error
+        } finally {
+            synchronized(lifecycleLock) { if (activityReads[captured.key] === shared) activityReads.remove(captured.key) }
+        }
+    }
+    private suspend fun readActivity(itemId: String, captured: ActivityRead) {
         val sourceThreadId = captured.item.string("sourceThreadId").ifBlank { captured.threadId }
         val sourceItemId = captured.item.string("sourceItemId").ifBlank { captured.item.string("id") }
+        fun current() = captured.generation == generation && captured.selection == threadGeneration &&
+            captured.revision == projectionRevision && state.value.selectedThreadId == captured.threadId &&
+            state.value.connection == ConnectionStatus.Connected && threadReady
         val full = rpc("orchestration.getTurnItem", buildJsonObject {
             put("threadId", sourceThreadId); put("itemId", sourceItemId)
-        }, captured.generation).jsonObject["item"] as? JsonObject ?: error("Activity details are unavailable")
+        }, captured.generation, guard = ::current).jsonObject["item"] as? JsonObject ?: error("Activity details are unavailable")
         synchronized(lifecycleLock) {
-            check(captured.generation == generation && captured.selection == threadGeneration &&
-                captured.revision == projectionRevision && state.value.selectedThreadId == captured.threadId &&
-                state.value.connection == ConnectionStatus.Connected && threadReady) { "Activity changed; load its details again" }
+            check(current()) { "Activity changed; load its details again" }
             check(full.string("id") == sourceItemId && full.string("type") == captured.item.string("type") &&
                 (full["outputOmitted"] as? JsonPrimitive)?.booleanOrNull != true &&
                 (full["detailTruncated"] as? JsonPrimitive)?.booleanOrNull != true) { "Activity details are unavailable" }
@@ -1844,7 +1872,12 @@ class T3Client(
     }
     private data class ActivityRead(
         val generation: Long, val selection: Long, val revision: Long, val threadId: String, val item: JsonObject,
-    )
+    ) {
+        val key get() = ActivityReadKey(generation, selection, revision, threadId, item.string("id"))
+    }
+    private data class ActivityReadKey(val generation: Long, val selection: Long, val revision: Long, val threadId: String, val itemId: String)
+    /** `orchestration.getTurnItem` reads in flight by connection, selection, projection revision and item (under [lifecycleLock]). */
+    private val activityReads = HashMap<ActivityReadKey, CompletableDeferred<Unit>>()
     /**
      * Reads one turn's diff of the selected thread and parses it on [Dispatchers.Default]. A reply for a thread, connection
      * or environment that is no longer current is dropped ([TurnDiffException.THREAD_CHANGED]). Failures are scoped to

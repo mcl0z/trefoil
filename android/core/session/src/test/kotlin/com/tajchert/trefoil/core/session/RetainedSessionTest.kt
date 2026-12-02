@@ -451,6 +451,39 @@ class RetainedSessionTest {
         }
     }
 
+    @Test fun aSecondTapJoinsTheNotificationReadInFlight() = runBlocking {
+        Fixture().use { f ->
+            f.shell(f.connect()); f.client.selectThread("working")
+            f.chunk(withTimeout(5000) { f.threads.receive() }, """{"kind":"snapshot","projection":{"messages":[],"runtimeRequests":[],"runs":[],"turnItems":[
+                {"id":"note","type":"notification","threadId":"working","ordinal":3,"status":"completed","updatedAt":"2026-11-06T10:00:00Z",
+                "source":{"kind":"command"},"outcome":"failed","summary":"Command \"make…\" failed","detail":"first part","detailTruncated":true}]}}, {"kind":"synchronized"}""")
+            val first = async { f.client.loadActivity("note") }
+            val (socket, request) = withTimeout(5000) { f.itemReads.receive() }
+            // The first reply is held: a second load of the same revision sends nothing and waits for it.
+            val second = async { f.client.loadActivity("note") }
+            delay(100)
+            assertTrue(f.itemReads.tryReceive().isFailure)
+            assertFalse(second.isCompleted)
+            socket.send("""{"_tag":"Exit","requestId":"${request.string("id")}","exit":{"_tag":"Success","value":{"item":{"id":"note","type":"notification",
+                "threadId":"working","status":"completed","updatedAt":"2026-11-06T10:00:00Z","source":{"kind":"command"},"outcome":"failed",
+                "summary":"Command \"make…\" failed","detail":"first part and the rest"}}}}""")
+            first.await(); second.await()
+            assertEquals("first part and the rest", f.client.state.value.activities.single().detail)
+            assertTrue(f.itemReads.tryReceive().isFailure)
+            assertTrue(f.otherCalls.tryReceive().isFailure)
+        }
+    }
+
+    @Test fun anActivityReadIsNotSentOnceTheProjectionGoesStale() = runBlocking {
+        Fixture().use { f ->
+            f.shell(f.connect()); f.client.selectThread("working")
+            f.chunk(withTimeout(5000) { f.threads.receive() }, omittedSnapshot)
+            f.client.selectThread("open-1")
+            try { f.client.loadActivity("command"); fail("A read for the previous selection is refused") } catch (_: IllegalStateException) { }
+            assertTrue(f.itemReads.tryReceive().isFailure)
+        }
+    }
+
     @Test fun failedOutputReadCanRetryWithoutDisconnectingOrDispatchingAMutation() = runBlocking {
         Fixture().use { f ->
             f.shell(f.connect()); f.client.selectThread("working")

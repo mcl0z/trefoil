@@ -225,12 +225,14 @@ class ConversationUiTest {
     }
 
     @Test fun omittedOutputLoadsOnlyOnExplicitConnectedRequest() {
-        val state = mutableStateOf(ClientState(selectedThreadId = "fixture", canWrite = false, connection = ConnectionStatus.Connected,
+        val state = mutableStateOf(ClientState(selectedThreadId = "fixture", canWrite = false, canRead = false, connection = ConnectionStatus.Connected,
             activities = listOf(ToolActivity("command", "Run checks", kind = "command_execution", status = "completed", input = "./fixture-check", outputOmitted = true))))
         val loads = mutableListOf<String>()
         compose.setContent { MaterialTheme { Conversation(state.value, {}, {}, { _, _, _ -> }, onLoadActivity = { loads += it }) } }
         compose.onNode(clickLabeled("Expand details")).performClick()
-        compose.runOnIdle { assertTrue(loads.isEmpty()) }
+        // Connected but the projection is stale (not readable): no detail read.
+        compose.onNodeWithText("Load output").assertIsNotEnabled()
+        compose.runOnIdle { assertTrue(loads.isEmpty()); state.value = state.value.copy(canRead = true) }
         compose.onNodeWithText("Load output").performClick()
         compose.runOnIdle {
             assertEquals(listOf("command"), loads)

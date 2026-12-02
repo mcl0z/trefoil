@@ -408,7 +408,8 @@ internal fun Conversation(
     }
     val thread = if (draft != null) null else state.threads.find { it.id == state.selectedThreadId }
     val project = state.projects.find { it.id == (draft?.projectId ?: thread?.projectId) }
-    val canLoadActivity = state.connection == ConnectionStatus.Connected && !state.busy
+    // Detail reads need the fresh projection (canRead), not only a live socket: a stale one would read the wrong revision.
+    val canLoadActivity = state.connection == ConnectionStatus.Connected && state.canRead && !state.busy
     val workStartedAt = thread?.let(::threadWorkStartedAt)?.let(::validThreadInstant)
     val clock = rememberThreadWorkClock(state.activeRunId != null && workStartedAt != null)
     val workLabel = "Working" + if (workStartedAt != null) " ${formatWorkDuration(clock - workStartedAt)}" else ""
