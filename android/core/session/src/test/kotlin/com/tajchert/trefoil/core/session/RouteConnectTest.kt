@@ -43,7 +43,11 @@ class RouteConnectTest {
         val socket = CompletableDeferred<WebSocket>()
         val configStream = CompletableDeferred<String>()
         val dispatched = Channel<String>(Channel.UNLIMITED)
-        var answerDispatch = true
+        @Volatile var answerDispatch = true
+        /** A stalled socket: still open, but this host sends nothing on it (no pong, reply or chunk). */
+        @Volatile var stalled = false
+        @Volatile var answerPings = true
+        val pings = java.util.concurrent.atomic.AtomicInteger()
         init {
             server.dispatcher = object : okhttp3.mockwebserver.Dispatcher() {
                 override fun dispatch(request: RecordedRequest): MockResponse {
@@ -69,6 +73,9 @@ class RouteConnectTest {
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) { webSocket.close(code, null) }
             override fun onMessage(webSocket: WebSocket, text: String) {
                 val frame = EffectRpc.decode(text).single()
+                if (frame.string("_tag") == "Ping") pings.incrementAndGet()
+                if (stalled) { if (frame.string("tag") == "orchestration.dispatchCommand") dispatched.trySend(frame.string("id")); return }
+                if (frame.string("_tag") == "Ping") { if (answerPings) webSocket.send("""{"_tag":"Pong"}"""); return }
                 if (frame.string("_tag") != "Request") return
                 val id = frame.string("id")
                 when (frame.string("tag")) {
@@ -87,7 +94,8 @@ class RouteConnectTest {
     }
 
     private fun json(body: String, code: Int = 200) = MockResponse().setResponseCode(code).setHeader("Content-Type", "application/json").setBody(body)
-    private fun client(timeout: Long = 2_000, settle: Long = 10_000) = T3Client(scope, routeTimeoutMillis = { timeout }, directEndpointsSettleMillis = settle).also { clients += it }
+    private fun client(timeout: Long = 2_000, settle: Long = 10_000, heartbeat: Long = 15_000, probeTimeout: Long = 15_000) =
+        T3Client(scope, routeTimeoutMillis = { timeout }, directEndpointsSettleMillis = settle, heartbeatIntervalMillis = heartbeat, socketProbeTimeoutMillis = probeTimeout).also { clients += it }
     private fun environment(baseUrl: String) = SavedEnvironment("env-1", "Test", baseUrl, "fixture-token")
     private fun refusedUrl(): String { val dead = MockWebServer(); dead.start(); val url = dead.url("/").toString(); dead.shutdown(); return url }
 
@@ -188,7 +196,10 @@ class RouteConnectTest {
         assertEquals(ConnectionStatus.Connected, client.state.value.connection)
         val down = Host(session = json("{}", 503)); val stranger = Host(environmentId = "someone-else")
         try { client.connect(environment(down.url), listOf(stranger.route(RouteKind.Lan), down.route(RouteKind.Tunnel))); fail("No usable route") }
-        catch (error: PairingException) { assertEquals("The last route's failure is reported", "Server HTTP error 503", error.message) }
+        catch (error: PairingException) {
+            assertEquals("A route that answered and then failed outranks another machine's refusal", "Server HTTP error 503", error.message)
+            assertEquals(ConnectFailure.Unreachable, error.failure)
+        }
         assertFalse(stranger.tokenSent())
     }
 
@@ -214,14 +225,24 @@ class RouteConnectTest {
         assertFalse(other.tokenSent())
     }
 
-    @Test fun allRoutesFailingNamesTheLastFailure() = runBlocking {
+    @Test fun aSilentRouteNeverHidesARefusalAndATunnelRefusalNeverOutranksTheDirectRoutes() = runBlocking {
         val stranger = Host(environmentId = "someone-else")
         val silent = Host(descriptor = { MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE) })
         val client = client(timeout = 300)
-        try { client.connect(environment(stranger.url), listOf(stranger.route(RouteKind.Lan), silent.route(RouteKind.Tunnel))); fail("No route answered") }
-        catch (error: PairingException) { assertEquals("T3 connection timed out. Check the server and network, then try again.", error.message) }
+        // T3 #43674: a route that never answered cannot explain why an answering host refused, wherever it ranks.
+        for (routes in listOf(listOf(stranger.route(RouteKind.Lan), silent.route(RouteKind.Public)), listOf(silent.route(RouteKind.Lan), stranger.route(RouteKind.Public)))) {
+            try { client.connect(environment(stranger.url), routes); fail("No route answered") }
+            catch (error: PairingException) { assertEquals("Environment identity changed; pair again", error.message); assertEquals(ConnectFailure.Identity, error.failure) }
+        }
+        // T3 #44365: a tunnel refusal says nothing about the direct routes, so a silent direct route keeps it retryable.
         try { client.connect(environment(silent.url), listOf(silent.route(RouteKind.Lan), stranger.route(RouteKind.Tunnel))); fail("No route answered") }
-        catch (error: PairingException) { assertEquals("Environment identity changed; pair again", error.message) }
+        catch (error: PairingException) {
+            assertEquals("T3 connection timed out. Check the server and network, then try again.", error.message)
+            assertEquals(ConnectFailure.Unreachable, error.failure)
+        }
+        // Only refusals left: the tunnel's is still reported.
+        try { client.connect(environment(stranger.url), listOf(stranger.route(RouteKind.Tunnel))); fail("Another machine") }
+        catch (error: PairingException) { assertEquals(ConnectFailure.Identity, error.failure) }
         assertFalse(stranger.tokenSent() || silent.tokenSent())
         assertEquals(ConnectionStatus.Error, client.state.value.connection)
     }
@@ -258,6 +279,8 @@ class RouteConnectTest {
         assertEquals(ConnectFailure.UrlPolicy, failure(environment(silent.url), listOf(blocked, silent.route(RouteKind.Tunnel))))
         val stranger = Host(environmentId = "someone-else")
         assertEquals(ConnectFailure.Identity, failure(environment(silent.url), listOf(stranger.route(RouteKind.Lan), silent.route(RouteKind.Tunnel))))
+        // A tunnel refusal stays a reachability failure while a direct route was only silent.
+        assertEquals(ConnectFailure.Unreachable, failure(environment(silent.url), listOf(silent.route(RouteKind.Lan), stranger.route(RouteKind.Tunnel))))
         // The session check passed and a later step failed.
         val noTicket = Host().also { host ->
             val base = host.server.dispatcher
@@ -461,5 +484,83 @@ class RouteConnectTest {
         lan.server.shutdown()
         client.reconnect()
         assertEquals(RouteKind.Tunnel, client.state.value.activeRoute?.kind)
+    }
+
+    /** Connects to [host] over a single [kind] route with the thread `t` selected and writable. */
+    private suspend fun connected(host: Host, kind: RouteKind, client: T3Client = client()): T3Client {
+        client.connect(environment(host.url), listOf(host.route(kind)))
+        client.selectThread("t")
+        withTimeout(5_000) { client.state.first { it.canWrite && it.selectedThreadId == "t" } }
+        return client
+    }
+
+    @Test fun aStalledSocketIsReplacedWithinSecondsAndItsMutationIsUncertainNotReplayed() = runBlocking {
+        for ((kind, atLeast) in listOf(RouteKind.Lan to SILENT_SOCKET_CHECK_AFTER_MS, RouteKind.Tunnel to REMOTE_SILENT_SOCKET_AFTER_MS)) {
+            val host = Host()
+            val client = connected(host, kind)
+            host.stalled = true
+            val started = System.nanoTime()
+            val send = runCatching { client.sendMessage("fixture") }
+            val elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
+            assertTrue("$kind: ${send.exceptionOrNull()}", send.exceptionOrNull() is UncertainOutcomeException)
+            assertTrue("$kind replaced after $elapsed ms", elapsed >= UNANSWERED_REQUEST_MS + atLeast && elapsed < UNANSWERED_REQUEST_MS + atLeast + 3_000)
+            assertEquals(ConnectionStatus.Error, client.state.value.connection)
+            assertFalse(client.state.value.canWrite)
+            assertTrue(client.state.value.error.orEmpty().contains("uncertain"))
+            assertTrue("The socket was probed", host.pings.get() >= 1)
+            assertTrue("The host was asked over HTTP", host.requests.count { it.path == "/.well-known/t3/environment" } >= 2)
+            withTimeout(1_000) { host.dispatched.receive() }
+            host.stalled = false
+            client.reconnect()
+            withTimeout(5_000) { client.state.first { it.connection == ConnectionStatus.Connected } }
+            delay(300)
+            assertNull("A mutation is never replayed after the socket swap", host.dispatched.tryReceive().getOrNull())
+        }
+    }
+
+    @Test fun aStalledSocketWhoseHostIsSilentToo() = runBlocking {
+        val httpDown = java.util.concurrent.atomic.AtomicBoolean()
+        val host = Host(descriptor = { if (httpDown.get()) MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE) else json("""{"environmentId":"env-1","orchestrationProtocolVersion":2}""") })
+        val client = connected(host, RouteKind.Lan, client(probeTimeout = 800))
+        host.stalled = true; httpDown.set(true)
+        assertTrue(runCatching { client.sendMessage("fixture") }.exceptionOrNull() is UncertainOutcomeException)
+        assertEquals("Nothing answered within the probe timeout", ConnectionStatus.Error, client.state.value.connection)
+    }
+
+    @Test fun aSlowReplyOnALiveSocketKeepsTheConnection() = runBlocking {
+        val host = Host(); host.answerDispatch = false
+        val client = connected(host, RouteKind.Tunnel)
+        val socket = host.socket.await()
+        val send = scope.async { runCatching { client.sendMessage("fixture") } }
+        val id = withTimeout(5_000) { host.dispatched.receive() }
+        delay(UNANSWERED_REQUEST_MS + REMOTE_SILENT_SOCKET_AFTER_MS + 500)
+        assertTrue("The unanswered request probed the socket", host.pings.get() >= 1)
+        assertEquals("The pong proves the socket alive", ConnectionStatus.Connected, client.state.value.connection)
+        socket.send("""{"_tag":"Exit","requestId":"$id","exit":{"_tag":"Success","value":{"sequence":1}}}""")
+        assertTrue(withTimeout(5_000) { send.await() }.isSuccess)
+    }
+
+    @Test fun anIdleSocketIsNeverProbed() = runBlocking {
+        val host = Host()
+        val client = connected(host, RouteKind.Lan)
+        delay(UNANSWERED_REQUEST_MS * 3)
+        assertEquals("No request awaits a reply, so nothing pings before the heartbeat", 0, host.pings.get())
+        assertEquals(ConnectionStatus.Connected, client.state.value.connection)
+    }
+
+    @Test fun theHeartbeatDropsASocketOnlyAfterAWholeIntervalWithoutAnyFrame() = runBlocking {
+        val host = Host()
+        val client = connected(host, RouteKind.Lan, client(heartbeat = 300))
+        delay(1_200)
+        assertTrue(host.pings.get() >= 2)
+        assertEquals("Answered pings keep the socket", ConnectionStatus.Connected, client.state.value.connection)
+        host.answerPings = false
+        // Any frame counts: a stream event without a pong keeps it too.
+        val socket = host.socket.await()
+        val stream = host.configStream.await()
+        repeat(4) { delay(200); socket.send("""{"_tag":"Chunk","requestId":"$stream","values":[]}""") }
+        assertEquals(ConnectionStatus.Connected, client.state.value.connection)
+        withTimeout(2_000) { client.state.first { it.connection == ConnectionStatus.Error } }
+        assertTrue(client.state.value.error.orEmpty().contains("timed out"))
     }
 }

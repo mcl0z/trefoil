@@ -25,6 +25,14 @@ private const val FRESH_THREAD_WAIT_MS = 3_000L
 /** After a route verifies, how long better-ranked routes still in flight may take to answer before it is chosen. */
 internal const val ROUTE_HEAD_START_MS = 500L
 private const val LINK_STATE_TIMEOUT_MS = 5_000L
+/** T3 `UNANSWERED_REQUEST_CHECK_EVERY`: a request no frame has followed for this long checks the socket ([probeStalledSocket]). */
+internal const val UNANSWERED_REQUEST_MS = 1_000L
+/** T3 `SILENT_SOCKET_CHECK_AFTER`: a socket probe still unanswered this long asks the host over HTTP. */
+internal const val SILENT_SOCKET_CHECK_AFTER_MS = 500L
+/** T3 `SILENT_SOCKET_RECHECK_EVERY`: a radio still waking up or a stale pooled connection can fail one host check. */
+private const val SILENT_SOCKET_RECHECK_MS = 1_000L
+/** T3 `REMOTE_SILENT_SOCKET_AFTER`: off the LAN one lost packet can stall a live socket for a second. */
+internal const val REMOTE_SILENT_SOCKET_AFTER_MS = 2_500L
 
 /** Local and Tailnet addresses answer fast or not at all; public HTTPS, the tunnel and SSH forwards get longer. */
 internal fun routePreflightTimeoutMillis(kind: RouteKind): Long = when (kind) {
@@ -90,6 +98,13 @@ class T3Client(
     private val issueReadTimeoutMillis: Long = 45_000,
     /** How long `threadHandoff.start` waits: the server answers only after the whole depart (pack, upload, import there). */
     private val handoffStartTimeoutMillis: Long = 600_000,
+    /**
+     * Ping interval. T3 `PING_TIMEOUT`: a server busy for a few seconds stops answering pings, so the socket is dropped
+     * only when a whole interval (15 s) after a ping brought no frame of any kind.
+     */
+    private val heartbeatIntervalMillis: Long = 15_000,
+    /** T3 `CONNECTION_PROBE_TIMEOUT`: how long [probeStalledSocket] waits for any frame when the host check cannot decide. */
+    private val socketProbeTimeoutMillis: Long = 15_000,
 ) : TrefoilClient {
     private val authorizer = tokens.authorizer
     private var renewJob: Job? = null
@@ -177,6 +192,12 @@ class T3Client(
     @Volatile private var frameAt = 0L
     /** Counts pongs of the live connection, so [verifyLink] can wait for one newer than its ping. */
     private val pongs = MutableStateFlow(0L)
+    /** Frames of any kind the live socket delivered (T3 `inboundFrames`): proof the socket is alive that needs no reply. */
+    private val inboundFrames = MutableStateFlow(0L)
+    /** A request went out after the last frame came in (T3 `awaitingReply`). Guarded by [lifecycleLock]. */
+    private var awaitingReply = false
+    /** Watches [awaitingReply] while requests are unanswered; ends once the socket is quiet with nothing awaited. Guarded by [lifecycleLock]. */
+    private var replyWatch: Job? = null
     private val serial = AtomicLong()
     private val pending = ConcurrentHashMap<String, CompletableDeferred<JsonElement>>()
     private val streams = ConcurrentHashMap<String, (JsonObject) -> Unit>()
@@ -494,7 +515,11 @@ class T3Client(
      * timeout) to answer before a worse one is chosen. The token goes to the chosen route only. A route that is
      * blocked, silent, failing or another machine is skipped, and so is one whose session read fails; a session that
      * rejects the token (401/403 or not authenticated) stops, since the token belongs to the host and is dead on every
-     * route. When every route fails, the error is the last route's, as in a walk in order. Losers are cancelled.
+     * route. Losers are cancelled. When every route fails, the error reported is, as in T3 `connectOverRoutes`
+     * (#43674, #44365): a route that answered and then failed (it retries), else a direct route's refusal (URL policy or
+     * another machine: a silent route cannot explain why an answering host refused), else a route that never answered,
+     * else a tunnel refusal (a T3 Connect refusal says nothing about the direct routes, so it never outranks them).
+     * Within each, the last route's, as in a walk in order.
      */
     private suspend fun selectRoute(environment: SavedEnvironment, routes: List<EnvironmentRoute>, epoch: Long): SelectedRoute = coroutineScope {
         // Per route: null while its preflight runs, then the verified base (HttpUrl) or the failure (Exception).
@@ -520,6 +545,8 @@ class T3Client(
         val failures = arrayOfNulls<Exception>(routes.size)
         val kinds = arrayOfNulls<ConnectFailure>(routes.size)
         val tried = BooleanArray(routes.size)
+        // The route answered its descriptor as this machine, then its session read failed.
+        val answered = BooleanArray(routes.size)
         try {
             while (true) {
                 val index = preferredRoute(preflights, tried, settled) ?: break
@@ -532,11 +559,11 @@ class T3Client(
                 catch (error: CancellationException) { throw error }
                 catch (error: HttpFailure) {
                     if (error.status == 401 || error.status == 403) throw RouteSelectionFailed(ConnectFailure.AuthRejected, error)
-                    failures[index] = error; kinds[index] = ConnectFailure.Unreachable; continue
+                    failures[index] = error; kinds[index] = ConnectFailure.Unreachable; answered[index] = true; continue
                 }
                 catch (error: DpopKeyUnavailable) { throw RouteSelectionFailed(ConnectFailure.AuthRejected, error) }
                 catch (error: TokenRenewalRejected) { throw RouteSelectionFailed(ConnectFailure.AuthRejected, error) }
-                catch (error: Exception) { failures[index] = error; kinds[index] = ConnectFailure.Unreachable; continue }
+                catch (error: Exception) { failures[index] = error; kinds[index] = ConnectFailure.Unreachable; answered[index] = true; continue }
                 if (session["authenticated"]?.jsonPrimitive?.booleanOrNull != true)
                     throw RouteSelectionFailed(ConnectFailure.AuthRejected, IllegalArgumentException("Authorization expired; pair again"))
                 return@coroutineScope SelectedRoute(routes[index], base, session)
@@ -544,11 +571,14 @@ class T3Client(
             routes.indices.forEach { index ->
                 if (failures[index] == null) (preflights.get(index) as? RouteFailure)?.let { failures[index] = it.error; kinds[index] = it.kind }
             }
-            val last = failures.indexOfLast { it != null }
-            if (last < 0) throw RouteSelectionFailed(ConnectFailure.Other, PairingException("No address to reach this machine. Pair it again."))
-            // Unreachable only when every route failed that way: a refused address or another machine needs the user.
-            val kind = kinds.lastOrNull { it != null && it != ConnectFailure.Unreachable } ?: ConnectFailure.Unreachable
-            throw RouteSelectionFailed(kind, failures[last]!!)
+            fun lastFailed(predicate: (Int) -> Boolean) = routes.indices.lastOrNull { failures[it] != null && predicate(it) }
+            val refused = { index: Int -> kinds[index] != ConnectFailure.Unreachable }
+            val reported = lastFailed { answered[it] }
+                ?: lastFailed { refused(it) && routes[it].kind != RouteKind.Tunnel }
+                ?: lastFailed { !refused(it) }
+                ?: lastFailed { true }
+                ?: throw RouteSelectionFailed(ConnectFailure.Other, PairingException("No address to reach this machine. Pair it again."))
+            throw RouteSelectionFailed(kinds[reported]!!, failures[reported]!!)
         } finally { coroutineContext.cancelChildren() }
     }
 
@@ -623,7 +653,7 @@ class T3Client(
                 override fun onOpen(webSocket: WebSocket, response: Response) { synchronized(lifecycleLock) { if (epoch == generation) opened.complete(Unit) else webSocket.cancel() } }
                 override fun onMessage(webSocket: WebSocket, text: String) {
                     synchronized(lifecycleLock) {
-                        if (epoch == generation) frameAt = System.currentTimeMillis()
+                        if (epoch == generation) { frameAt = System.currentTimeMillis(); awaitingReply = false; inboundFrames.update { it + 1 } }
                         if (epoch == generation) try { EffectRpc.decode(text, maxFrameChars).forEach { if (epoch == generation) receive(it) } } catch (error: FrameTooLarge) { oversizedFrame(epoch, error) } catch (_: Exception) { fail(epoch, "Invalid server RPC response") }
                     }
                 }
@@ -633,14 +663,21 @@ class T3Client(
             })
             withTimeout(connectionTimeoutMillis) { opened.await() }
             pongAt = System.currentTimeMillis()
-            heartbeat = scope.launch { while (isActive && epoch == generation) {
-                delay(15_000)
-                if (System.currentTimeMillis() - pongAt > 45_000) { fail(epoch, "Connection timed out; reconnect to refresh"); break }
-                // A socket torn down between the delay and the ping must not crash the app scope.
-                synchronized(lifecycleLock) {
-                    if (epoch == generation && socket?.send(EffectRpc.signal("Ping").toString()) != true) fail(epoch, "Connection lost; reconnect to refresh")
+            heartbeat = scope.launch {
+                // Frames counted when the last ping went out; null before the first. Counting frames instead of reading
+                // the clock keeps a device waking from doze from dropping a socket whose pong arrived before it slept.
+                var framesAtPing: Long? = null
+                while (isActive && epoch == generation) {
+                    delay(heartbeatIntervalMillis)
+                    // A socket torn down between the delay and the ping must not crash the app scope.
+                    synchronized(lifecycleLock) {
+                        if (epoch != generation) return@launch
+                        if (framesAtPing == inboundFrames.value) { fail(epoch, "Connection timed out; any pending command outcome is uncertain. Reconnect to refresh."); return@launch }
+                        if (socket?.send(EffectRpc.signal("Ping").toString()) != true) { fail(epoch, "Connection lost; reconnect to refresh"); return@launch }
+                        framesAtPing = inboundFrames.value
+                    }
                 }
-            } }
+            }
             // Without a cursor that could resume these rows, the shell snapshot does not depend on the config: ask for both
             // at once (config first, so its small snapshot leads). With one, the config's origin decides whether the cursor
             // still resumes, so the shell waits for it.
@@ -986,7 +1023,77 @@ class T3Client(
         mutationsInFlight.incrementAndGet()
         try { return block() } finally { mutationsInFlight.decrementAndGet() }
     }
-    private fun send(frame: JsonObject) { check(socket?.send(frame.toString()) == true) { "Connection is unavailable" } }
+    private fun send(frame: JsonObject) {
+        check(socket?.send(frame.toString()) == true) { "Connection is unavailable" }
+        if ((frame["_tag"] as? JsonPrimitive)?.contentOrNull == "Request") requestSent()
+    }
+
+    /** Marks a reply awaited and starts [watchReplies] unless one runs. Nothing runs while no request is awaited. */
+    private fun requestSent() = synchronized(lifecycleLock) {
+        awaitingReply = true
+        if (socket == null || replyWatch?.isActive == true) return@synchronized
+        val epoch = generation
+        replyWatch = scope.launch { watchReplies(epoch) }
+    }
+
+    /**
+     * T3 supervisor `requestUnanswered` (#44784): a request that no frame of any kind followed for [UNANSWERED_REQUEST_MS]
+     * probes the socket ([probeStalledSocket]), which the heartbeat would otherwise leave stalled for 15 s or more. Ends
+     * as soon as a frame arrives with no request awaited, so an idle socket is never checked and costs no wakeups.
+     */
+    private suspend fun watchReplies(epoch: Long) {
+        val self = currentCoroutineContext()[Job]
+        while (true) {
+            val frames = synchronized(lifecycleLock) {
+                if (epoch != generation || !awaitingReply) { if (replyWatch === self) replyWatch = null; return }
+                inboundFrames.value
+            }
+            if (withTimeoutOrNull(UNANSWERED_REQUEST_MS) { inboundFrames.first { it != frames } } != null) continue
+            // During the connect, its own timeout covers a silent socket.
+            if (state.value.connection != ConnectionStatus.Connected) continue
+            if (!probeStalledSocket(epoch)) return
+        }
+    }
+
+    /**
+     * Pings the live socket and, after [SILENT_SOCKET_CHECK_AFTER_MS], asks the host for its credential-free descriptor
+     * on the connection's own route (T3 `awaitSilentSocket`). Any frame proves the socket alive. When the host answers
+     * over HTTP while the socket stays silent (off the LAN only once [REMOTE_SILENT_SOCKET_AFTER_MS] passed), or nothing
+     * arrives within [socketProbeTimeoutMillis], the socket is dead: this connection fails, its in-flight requests fail
+     * and mutations become uncertain (never replayed), and the caller's reconnect replaces it. False once it failed.
+     */
+    private suspend fun probeStalledSocket(epoch: Long): Boolean {
+        val lost = "Connection stopped answering; any pending command outcome is uncertain. Reconnect to refresh."
+        data class Probe(val frames: Long, val base: HttpUrl?, val environmentId: String?, val quick: Boolean)
+        val probe = synchronized(lifecycleLock) {
+            if (epoch != generation) return false
+            val frames = inboundFrames.value
+            if (socket?.send(EffectRpc.signal("Ping").toString()) != true) { fail(epoch, lost); return false }
+            Probe(frames, activeBase, state.value.environment?.id, state.value.activeRoute?.kind == RouteKind.Lan)
+        }
+        val started = System.nanoTime()
+        suspend fun hostAnswers(base: HttpUrl, environmentId: String): Boolean = try {
+            withTimeoutOrNull(socketProbeTimeoutMillis) { descriptor(base, socketProbeTimeoutMillis, enqueued = true).string("environmentId") == environmentId } == true
+        } catch (error: CancellationException) { throw error } catch (_: Exception) { false }
+        val alive = withTimeoutOrNull(socketProbeTimeoutMillis) {
+            merge(
+                inboundFrames.filter { it != probe.frames }.map { true },
+                flow {
+                    if (probe.base == null || probe.environmentId == null) return@flow
+                    delay(SILENT_SOCKET_CHECK_AFTER_MS)
+                    while (!hostAnswers(probe.base, probe.environmentId)) delay(SILENT_SOCKET_RECHECK_MS)
+                    if (!probe.quick) {
+                        val remaining = REMOTE_SILENT_SOCKET_AFTER_MS - java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
+                        if (remaining > 0) delay(remaining)
+                    }
+                    emit(inboundFrames.value != probe.frames)
+                },
+            ).first()
+        }
+        if (alive == true) return true
+        fail(epoch, lost)
+        return false
+    }
     /** [onSent] runs (under [lifecycleLock]) once the request frame is on the socket: failures before it were never sent. */
     private suspend fun rpc(tag: String, payload: JsonObject, epoch: Long = generation, guard: () -> Boolean = { true }, timeoutMillis: Long = requestTimeoutMillis, onSent: () -> Unit = {}): JsonElement {
         check(pending.size < 64) { "Too many outstanding requests" }
@@ -1083,9 +1190,10 @@ class T3Client(
         undoPlan = null; pendingModelSelections = null; serverPreferences = ModelPreferences(); pendingFavorites.clear()
         update { it.copy(connection =ConnectionStatus.Error, canWrite = false, canWriteThreads = false, canWriteSettings = false, canWriteSourceControl = false, pullRequestsSupported = false, pullRequestChecksSupported = false, modelPreferences = ModelPreferences(), canRead = false, shellLive = false, canReadUsage = false, queuedMessages = emptyList(), queueHeld = false, canSteer = false, canStop = false, busy = false, error = message, threadActionsConfigured = false, settlementUndo = null, activeRoute = null, sideChatsSupported = false, threadWorkspaceMovesSupported = false, threadHandoffSupported = false, hostPressure = null, issuesSupported = false, issueLinkedThreadsSupported = false, canManageProviders = false, usageAccessAnswers = null) }
         pending.values.forEach { it.completeExceptionally(IllegalStateException(message)) }; pending.clear()
-        streams.clear(); heartbeat?.cancel(); socket?.cancel(); socket = null
+        streams.clear(); heartbeat?.cancel(); stopReplyWatch(); socket?.cancel(); socket = null
         pullRequestSessionLost()
     }
+    private fun stopReplyWatch() { replyWatch?.cancel(); replyWatch = null; awaitingReply = false }
     private fun resetRoute() { endDiscovery(); tunnelConfig = PreviewTunnelConfig(); activeBase = null; liveShellOrigin = null; pendingRouteHints = null; directEndpoints = null; initialHintSent = false; endpointsProvisional = false; configSubscription = null
         firstConfig?.completeExceptionally(IllegalStateException("Connection was cancelled")); firstConfig = null; configPublished = false; earlyConfigEvents.clear(); configProviders = emptyList(); scratchRoot = null; settingsProviderInstances = null; linkStateJob?.cancel(); linkStateJob = null; renewJob?.cancel(); renewJob = null
         // The socket is gone with its streams; the next connection reads the setting again.
@@ -1096,7 +1204,7 @@ class T3Client(
     private fun disconnectNow(reason: String? = null) = synchronized(lifecycleLock) {
         cacheState()
         fileDownloads.forEach { it.cancel() }; fileDownloads.clear()
-        generation++; threadGeneration++; refreshSignals?.close(); refreshJob?.cancel(); heartbeat?.cancel(); heartbeat = null
+        generation++; threadGeneration++; refreshSignals?.close(); refreshJob?.cancel(); heartbeat?.cancel(); heartbeat = null; stopReplyWatch()
         visits.reset(null); visitTimer?.cancel(); visitTimer = null
         inspector.suspend()
         // A history read in flight belongs to the lost connection; it is dropped when it answers, never replayed.
