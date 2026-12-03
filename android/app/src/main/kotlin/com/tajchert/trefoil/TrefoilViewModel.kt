@@ -29,7 +29,10 @@ import com.tajchert.trefoil.core.session.ComposerDraftDiscard
 import com.tajchert.trefoil.core.session.ComposerDraftKey
 import com.tajchert.trefoil.core.session.ComposerDraftStore
 import com.tajchert.trefoil.core.session.IssueLinkNotice
+import com.tajchert.trefoil.core.session.ProjectEntryMatch
+import com.tajchert.trefoil.core.session.RollbackTarget
 import com.tajchert.trefoil.core.session.ThreadDraftController
+import com.tajchert.trefoil.core.session.ThreadSearchHit
 import com.tajchert.trefoil.core.session.UNCERTAIN_MESSAGE
 import com.tajchert.trefoil.core.ssh.SshHostKeyException
 import com.tajchert.trefoil.core.ssh.SshConnectionException
@@ -1086,8 +1089,19 @@ class TrefoilViewModel internal constructor(
         }
     }
     fun cancelQueued(runId: String) = queueOperation("Could not remove the queued message. Check the queue before trying again.") { client.cancelQueuedMessage(runId) }
+    fun editQueued(runId: String, newText: String) = queueOperation("Could not edit the queued message. Check the queue before trying again.") { client.editQueuedMessage(runId, newText) }
     fun steerQueued(runId: String) = queueOperation("Could not send the queued message now. Check the queue before trying again.") { client.steerQueuedMessage(runId) }
     fun resumeQueue() = queueOperation("Could not resume the queue. Check the thread status before trying again.") { client.resumeQueue() }
+    fun setInteractionMode(mode: String) = mutation("Could not change interaction mode. Check the connection and try again.") { client.setInteractionMode(mode) }
+    fun approveProposedPlan(planId: String?, planMarkdown: String) = mutation("Could not approve the plan. Check the thread status before trying again.") { client.approveProposedPlan(planId, planMarkdown) }
+    fun resolveRollbackTarget(message: ConversationMessage): RollbackTarget? = client.resolveRollbackTargetFor(message)
+    suspend fun rollbackCheckpoint(target: RollbackTarget, restoreFiles: Boolean): Result<Unit> = runCatching {
+        client.rollbackCheckpoint(target, restoreFiles)
+    }
+    suspend fun searchProjectEntries(cwd: String, query: String): List<ProjectEntryMatch> =
+        client.searchProjectEntries(cwd, query)
+    suspend fun searchThreadMessages(threadId: String, query: String): List<ThreadSearchHit> =
+        client.searchThreadMessages(threadId, query)
     fun loadActivity(id: String) = action("Could not load activity output. Reconnect and try again.") { client.loadActivity(id) }
     // A read, never queued or replayed; failures show in the history row from `ClientState.threadHistory`.
     // Leaves the notice alone (a scroll-triggered load must not wipe an unread one) and ignores the Result.

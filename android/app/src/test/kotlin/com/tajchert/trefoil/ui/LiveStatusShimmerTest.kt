@@ -322,4 +322,20 @@ class LiveStatusShimmerTest {
             toolToToolGap < toolToMessageGap,
         )
     }
+
+    @Test fun composerWorkTimerPillRendersElapsedOnComposerBorder() {
+        val clock = mutableLongStateOf(24_000L)
+        compose.setContent {
+            CompositionLocalProvider(LocalFixedClock provides clock.longValue) {
+                TrefoilTheme {
+                    ComposerWorkTimerPill(startedAt = 10_000L)
+                }
+            }
+        }
+        compose.onNodeWithTag("composer-work-timer-pill").assertIsDisplayed()
+        compose.onNodeWithText("14s").assertIsDisplayed()
+
+        compose.runOnIdle { clock.longValue = 75_000L }
+        compose.onNodeWithText("1m 5s").assertIsDisplayed()
+    }
 }

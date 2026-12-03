@@ -15,6 +15,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -87,6 +88,21 @@ internal fun MessageRow(message: ConversationMessage, stacked: Boolean, showMeta
             )
         } else if (!message.streaming && showMetadata) {
             Row(verticalAlignment = Alignment.CenterVertically) {
+                if (user) {
+                    val onRewind = LocalMessageRewind.current
+                    val canRewind = onRewind != null && LocalConversationExtras.current.resolveRollbackTarget?.invoke(message) != null
+                    if (canRewind) {
+                        TfIconButton(
+                            Icons.Default.History,
+                            tr("Rewind and edit", "回滚并编辑"),
+                            { onRewind?.invoke(message) },
+                            Modifier.size(32.dp).testTag("rewind-message-${message.id}"),
+                            iconSize = 15.dp,
+                            tint = c.muted,
+                            tooltip = tr("Rewind and edit", "回滚并编辑"),
+                        )
+                    }
+                }
                 val time = messageTime(message.updatedAt ?: message.createdAt)
                 time?.let { Text((if (!user) "T3 · " else "") + it, Modifier.padding(top = 6.dp, end = if (user) 4.dp else 0.dp), style = TrefoilType.meta.copy(fontSize = 12.sp), color = c.muted) }
                 // Wide column: with no timestamp in front, pull the 48dp button left so its glyph lines up with the prose edge (the hit area keeps its size).
@@ -270,6 +286,18 @@ private fun WorkEntry(activity: ToolActivity, single: Boolean, live: Boolean, ca
     val mcpSignedIn = mcpTarget != null && mcp.isSignedIn(mcpTarget, activity.updatedAt)
     val opensSignIn = mcpTarget != null && !mcpSignedIn
     val baseDescription = if (warning) tr("Warning: $label", "警告：$label") else entryDescription(label, failed, stale, stats)
+    val proposedPlanUi = LocalProposedPlanUi.current
+    if (activity.kind == "proposed_plan" && activity.reasoningText.isNotBlank()) {
+        ProposedPlanActionCard(
+            planMarkdown = activity.reasoningText,
+            actionable = proposedPlanUi.actionable && !running,
+            busy = proposedPlanUi.busy,
+            onApproveAndImplement = { proposedPlanUi.onApprove(activity.id, activity.reasoningText) },
+            onRevise = proposedPlanUi.onRevise,
+            modifier = Modifier.padding(vertical = 4.dp),
+        )
+        return
+    }
     Column(Modifier.fillMaxWidth()) {
         WorkRow(if (severe || warning) TfIcons.Alert else if (notice) TfIcons.Bolt else icon.vector,
             if (severe) c.red else if (warning) c.amber else if (failed) c.red.copy(alpha = .4f) else c.muted.copy(alpha = if (stale) .45f else .7f),

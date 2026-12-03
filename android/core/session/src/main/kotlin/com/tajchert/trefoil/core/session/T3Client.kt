@@ -2798,6 +2798,12 @@ class T3Client(
     override suspend fun cancelQueuedMessage(runId: String) {
         dispatchSelected("queue change") { command("queued-run.cancel", buildJsonObject { put("runId", queuedRun(runId).runId) }) }
     }
+    override suspend fun editQueuedMessage(runId: String, newText: String) {
+        dispatchSelected("queue edit") {
+            val threadId = state.value.selectedThreadId ?: error("Select a thread")
+            editQueuedRunCommand(threadId, queuedRun(runId).runId, newText, UUID.randomUUID().toString())
+        }
+    }
     /**
      * T3 "send now": `queued-run.start` when no run is active, else `queued-message.promote-to-steer` into it. Gated by the
      * row's [QueuedMessage.canSendNow] (T3 queue eligibility), not the composer's [ClientState.canSteer].
@@ -2871,6 +2877,81 @@ class T3Client(
     }
     override suspend fun setRuntimeMode(mode: RuntimeMode) {
         dispatch("thread.runtime-mode.set", "mode change") { buildJsonObject { put("runtimeMode", mode.wire) } }
+    }
+    override suspend fun setInteractionMode(mode: String) {
+        val parsed = parseInteractionMode(mode)
+        dispatchSelected("interaction mode") {
+            val threadId = state.value.selectedThreadId ?: error("Select a thread")
+            setInteractionModeCommand(threadId, parsed, UUID.randomUUID().toString())
+        }
+    }
+    override suspend fun approveProposedPlan(planId: String?, planMarkdown: String) {
+        val currentMode = state.value.threads.firstOrNull { it.id == state.value.selectedThreadId }?.interactionMode
+        if (parseInteractionMode(currentMode) == ThreadInteractionMode.Plan) {
+            setInteractionMode(ThreadInteractionMode.Default.wire)
+        }
+        val request = ProposedPlanApprovalRequest(planId = planId, planMarkdown = planMarkdown)
+        dispatchSelected("plan approval") {
+            val threadId = state.value.selectedThreadId ?: error("Select a thread")
+            val messageId = UUID.randomUUID().toString()
+            command(
+                "message.dispatch",
+                buildPlanApprovalDispatchExtras(
+                    request = request,
+                    threadId = threadId,
+                    messageId = messageId,
+                    createdBy = "user",
+                    creationSource = CREATION_SOURCE,
+                ),
+            )
+        }
+    }
+    fun resolveRollbackTargetFor(userMessage: ConversationMessage): RollbackTarget? = synchronized(lifecycleLock) {
+        val current = state.value
+        val snapshot = projection
+        if (snapshot.isNotEmpty()) {
+            resolveRollbackTarget(snapshot, current.messages, userMessage)
+        } else {
+            resolveRollbackTarget(current.messages, current.checkpoints, userMessage)
+        }
+    }
+    suspend fun rollbackCheckpoint(target: RollbackTarget, restoreFiles: Boolean) {
+        dispatchSelected("checkpoint rollback") {
+            val threadId = state.value.selectedThreadId ?: error("Select a thread")
+            checkpointRollbackCommand(threadId, target, restoreFiles, UUID.randomUUID().toString())
+        }
+    }
+    suspend fun searchProjectEntries(cwd: String, query: String, limit: Int = 20): List<ProjectEntryMatch> {
+        val epoch = synchronized(lifecycleLock) {
+            if (!authorized || state.value.connection != ConnectionStatus.Connected) return emptyList()
+            generation
+        }
+        return try {
+            val raw = rpc(PROJECTS_SEARCH_ENTRIES_METHOD, searchProjectEntriesPayload(cwd, query, limit), epoch, timeoutMillis = 6_000L)
+            parseProjectEntriesResponse(raw)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+    suspend fun searchThreadMessages(threadId: String, query: String): List<ThreadSearchHit> {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return emptyList()
+        val (epoch, localMessages) = synchronized(lifecycleLock) {
+            val msgs = if (state.value.selectedThreadId == threadId) state.value.messages else emptyList()
+            if (!authorized || state.value.connection != ConnectionStatus.Connected) return searchLocalMessages(msgs, trimmed)
+            generation to msgs
+        }
+        return try {
+            val raw = rpc(ORCHESTRATION_SEARCH_THREAD_METHOD, searchThreadPayload(threadId, trimmed), epoch, timeoutMillis = 6_000L)
+            val hits = parseSearchThreadResponse(raw)
+            if (hits.isNotEmpty()) hits else searchLocalMessages(localMessages, trimmed)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            searchLocalMessages(localMessages, trimmed)
+        }
     }
     /**
      * Keeps the thread's provider `options` (e.g. reasoning effort) when the model is unchanged and
@@ -3085,7 +3166,10 @@ class T3Client(
             check(generation == expectedEpoch) { "Connection changed; action cancelled" }
             requireThreadWrite()
             check(state.value.environment?.id == target.environmentId) { "Machine changed; reopen the action" }
-            val row = state.value.threads.firstOrNull { it.id == target.threadId && it.deletedAt == null && !it.archived && it.archivedAt == null } ?: error("Thread is unavailable")
+            val allowArchived = action == ThreadAction.Unarchive || action == ThreadAction.Delete
+            val row = state.value.threads.firstOrNull {
+                it.id == target.threadId && it.deletedAt == null && (allowArchived || (!it.archived && it.archivedAt == null))
+            } ?: error("Thread is unavailable")
             if (action in setOf(ThreadAction.Pin, ThreadAction.Unpin, ThreadAction.Snooze, ThreadAction.Wake)) check(state.value.threadActionsConfigured) { "Server configuration is unavailable" }
             if (action == ThreadAction.Snooze && !restoring) check(canSnoozeThread(row)) { "Respond to pending requests or wait for the turn to start before snoozing" }
             val actionValue = if (action == ThreadAction.Pin && !restoring && value == null) pinOrderKeyBefore(state.value.threads.filter { it.pinnedAt != null }.mapNotNull { it.pinOrderKey }.minOrNull()) else value

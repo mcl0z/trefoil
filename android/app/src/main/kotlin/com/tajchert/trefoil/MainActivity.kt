@@ -41,6 +41,8 @@ import com.tajchert.trefoil.ui.PromptSuggestionUi
 import com.tajchert.trefoil.ui.SideChatUi
 import com.tajchert.trefoil.ui.ThreadWorkspaceUi
 import com.tajchert.trefoil.ui.TrefoilApp
+import com.tajchert.trefoil.ui.ConversationExtrasUi
+import com.tajchert.trefoil.ui.LocalConversationExtras
 import com.tajchert.trefoil.ui.LocalMcpSignIn
 import androidx.compose.runtime.CompositionLocalProvider
 import com.tajchert.trefoil.ui.issues.IssuesUi
@@ -288,7 +290,18 @@ class MainActivity : ComponentActivity() {
             val mcpSignInUi = remember(mcpSignInState, state.environment?.id, state.connection, state.canManageProviders) {
                 mcpSignInUi(mcpSignInState, state, model.mcpSignIn)
             }
-            ProvideWindowFold { CompositionLocalProvider(LocalMcpSignIn provides mcpSignInUi) { TrefoilApp(
+            val conversationExtrasUi = remember(model) {
+                ConversationExtrasUi(
+                    onSetInteractionMode = model::setInteractionMode,
+                    onApproveProposedPlan = model::approveProposedPlan,
+                    resolveRollbackTarget = model::resolveRollbackTarget,
+                    onRollbackCheckpoint = model::rollbackCheckpoint,
+                    onEditQueuedMessage = model::editQueued,
+                    onSearchProjectEntries = model::searchProjectEntries,
+                    onSearchThreadMessages = model::searchThreadMessages,
+                )
+            }
+            ProvideWindowFold { CompositionLocalProvider(LocalMcpSignIn provides mcpSignInUi, LocalConversationExtras provides conversationExtrasUi) { TrefoilApp(
                 onThreadShown = model::setThreadShown,
                 onHtmlPreviewTheme = model::setHtmlPreviewTheme,
                 usageOpenRequest = usageRequest,

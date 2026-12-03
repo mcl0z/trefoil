@@ -22,27 +22,34 @@ internal fun pinOrderKeyBefore(after: String?): String? {
     }
 }
 
-internal fun threadActionCommand(target: ThreadTarget, action: ThreadAction, value: String?, commandId: String): JsonObject = buildJsonObject {
-    put("commandId", commandId)
-    put("threadId", target.threadId)
-    put("type", when (action) {
-        ThreadAction.Settle -> "thread.settle"
-        ThreadAction.Unsettle -> "thread.unsettle"
-        ThreadAction.Pin -> "thread.pin"
-        ThreadAction.Unpin -> "thread.unpin"
-        ThreadAction.Rename -> "thread.metadata.update"
-        ThreadAction.Snooze -> "thread.snooze"
-        ThreadAction.Wake -> "thread.unsnooze"
-    })
-    when (action) {
-        ThreadAction.Unsettle, ThreadAction.Wake -> put("reason", "user")
-        ThreadAction.Pin -> value?.let { put("orderKey", it) }
-        ThreadAction.Rename -> { require(!value.isNullOrBlank()) { "Enter a title" }; put("title", value.trim()) }
-        ThreadAction.Snooze -> {
-            require(Instant.parse(value).isAfter(Instant.now())) { "Choose a future time" }
-            put("snoozedUntil", value)
+internal fun threadActionCommand(target: ThreadTarget, action: ThreadAction, value: String?, commandId: String): JsonObject = when (action) {
+    ThreadAction.RegenerateTitle -> regenerateTitleCommand(target.threadId, commandId)
+    ThreadAction.Archive -> archiveThreadCommand(target.threadId, commandId)
+    ThreadAction.Unarchive -> unarchiveThreadCommand(target.threadId, commandId)
+    ThreadAction.Delete -> deleteThreadCommand(target.threadId, commandId)
+    else -> buildJsonObject {
+        put("commandId", commandId)
+        put("threadId", target.threadId)
+        put("type", when (action) {
+            ThreadAction.Settle -> "thread.settle"
+            ThreadAction.Unsettle -> "thread.unsettle"
+            ThreadAction.Pin -> "thread.pin"
+            ThreadAction.Unpin -> "thread.unpin"
+            ThreadAction.Rename -> "thread.metadata.update"
+            ThreadAction.Snooze -> "thread.snooze"
+            ThreadAction.Wake -> "thread.unsnooze"
+            else -> error("Unexpected action: $action")
+        })
+        when (action) {
+            ThreadAction.Unsettle, ThreadAction.Wake -> put("reason", "user")
+            ThreadAction.Pin -> value?.let { put("orderKey", it) }
+            ThreadAction.Rename -> { require(!value.isNullOrBlank()) { "Enter a title" }; put("title", value.trim()) }
+            ThreadAction.Snooze -> {
+                require(Instant.parse(value).isAfter(Instant.now())) { "Choose a future time" }
+                put("snoozedUntil", value)
+            }
+            else -> Unit
         }
-        else -> Unit
     }
 }
 

@@ -333,6 +333,7 @@ internal fun ThreadRow(state: ClientState, thread: ThreadSummary, project: Proje
                 Column(Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(title, Modifier.weight(1f), style = TrefoilType.rowTitle, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        SnoozeTimeBadge(thread.snoozedUntil, java.time.Instant.ofEpochMilli(now))
                         hostPressureThreadNote(state, thread)?.let { HostPressureRowIcon(it) }
                         RowTime(thread, indicator, mark, now, state.connection)
                     }

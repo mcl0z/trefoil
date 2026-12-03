@@ -25,7 +25,7 @@ data class Project(val id: String, val title: String, val path: String = "",
     /** T3 `isScratchProject`: the server's scratch workspace (or a project the wire marks `isScratch`); it never changes project. */
     val isScratch: Boolean = false)
 data class ThreadTarget(val environmentId: String, val threadId: String)
-enum class ThreadAction { Settle, Unsettle, Pin, Unpin, Rename, Snooze, Wake }
+enum class ThreadAction { Settle, Unsettle, Pin, Unpin, Rename, Snooze, Wake, RegenerateTitle, Archive, Unarchive, Delete }
 data class SettlementUndo(val token: String, val target: ThreadTarget)
 /** [Serializable] for the encrypted on-device shell cache only (see [Project]); new fields need defaults. */
 @Serializable
@@ -518,6 +518,8 @@ interface TrefoilClient {
     suspend fun stopThread() { error("Stopping the thread is unavailable") }
     /** `queued-run.cancel {runId}` for one of [ClientState.queuedMessages]. */
     suspend fun cancelQueuedMessage(runId: String) { error("Queue changes are unavailable") }
+    /** `queued-run.edit {runId, text}` for one of [ClientState.queuedMessages]. */
+    suspend fun editQueuedMessage(runId: String, newText: String) { error("Queue edits are unavailable") }
     /** Sends a queued message now: `queued-message.promote-to-steer` into the active run, or `queued-run.start` when idle. */
     suspend fun steerQueuedMessage(runId: String) { error("Queue changes are unavailable") }
     /** `queue.resume`: restarts a held queue. */
@@ -538,6 +540,10 @@ interface TrefoilClient {
         if (attachments.isEmpty()) launchThread(draft, firstMessage) else error("Attachments are unavailable")
     /** Dispatches `thread.runtime-mode.set` for the selected thread. */
     suspend fun setRuntimeMode(mode: RuntimeMode) { error("Runtime mode changes are unavailable") }
+    /** Dispatches `thread.interaction-mode.set` ("default" | "plan") for the selected thread. */
+    suspend fun setInteractionMode(mode: String) { error("Interaction mode changes are unavailable") }
+    /** Approves an active proposed plan by switching to default mode and dispatching the implementation prompt. */
+    suspend fun approveProposedPlan(planId: String?, planMarkdown: String) { error("Plan approval is unavailable") }
     /** Dispatches `thread.model-selection.set` for the selected thread. */
     suspend fun setModel(model: ModelOption) { error("Model changes are unavailable") }
     /**

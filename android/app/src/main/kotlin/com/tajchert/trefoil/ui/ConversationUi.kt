@@ -61,8 +61,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.*
+import com.tajchert.trefoil.core.session.RollbackTarget
+import com.tajchert.trefoil.core.session.parseInteractionMode
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -570,11 +573,53 @@ internal fun Conversation(
             onStateChange = { autoHide = it },
         )
     }
+    val extras = LocalConversationExtras.current
+    var findOpen by rememberSaveable(state.environment?.id, composerKey) { mutableStateOf(false) }
+    var rewindMessage by remember(state.environment?.id, composerKey) { mutableStateOf<ConversationMessage?>(null) }
+    var rewindTarget by remember(state.environment?.id, composerKey) { mutableStateOf<RollbackTarget?>(null) }
+    val onRequestRewind: ((ConversationMessage) -> Unit)? = if (!readOnly && draft == null && canSend && state.activeRunId == null && extras.onRollbackCheckpoint != null) {
+        { message ->
+            extras.resolveRollbackTarget?.invoke(message)?.let { resolved ->
+                rewindMessage = message
+                rewindTarget = resolved
+            }
+        }
+    } else null
+    val proposedPlanUi = remember(readOnly, draft, thread?.hasActionableProposedPlan, canSend, state.activeRunId, extras.onApproveProposedPlan) {
+        ProposedPlanUi(
+            actionable = !readOnly && draft == null && thread?.hasActionableProposedPlan == true && canSend && state.activeRunId == null && extras.onApproveProposedPlan != null,
+            busy = state.busy || submitted != null,
+            onApprove = { planId, markdown -> extras.onApproveProposedPlan?.invoke(planId, markdown) },
+            onRevise = if (!readOnly && draft == null && canSend) ({ autoHide = ComposerAutoHideState(); pendingComposerFocus = true }) else null,
+        )
+    }
     // The layout follows the width of the pane this conversation is given, never the window: a pane under 600dp is the phone UI.
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val layout = remember(maxWidth) { conversationLayoutFor(maxWidth.value) }
         val compactHeight = LocalCompactHeight.current
-        CompositionLocalProvider(LocalFileDownloadUi provides fileDownloadUi, LocalContentColor provides c.text, LocalConversationLayout provides layout, LocalAssistantCiting provides assistantCiting, LocalThreadReferenceLinks provides referenceLinks, LocalMcpSignIn provides mcpSignIn) {
+        CompositionLocalProvider(
+            LocalFileDownloadUi provides fileDownloadUi,
+            LocalContentColor provides c.text,
+            LocalConversationLayout provides layout,
+            LocalAssistantCiting provides assistantCiting,
+            LocalThreadReferenceLinks provides referenceLinks,
+            LocalMcpSignIn provides mcpSignIn,
+            LocalMessageRewind provides onRequestRewind,
+            LocalProposedPlanUi provides proposedPlanUi,
+        ) {
+            ConversationRewindHost(
+                message = rewindMessage,
+                target = rewindTarget,
+                currentDraft = text,
+                onDismiss = { rewindTarget = null; rewindMessage = null },
+                onRestored = { restored ->
+                    editText(restored)
+                    autoHide = ComposerAutoHideState()
+                    pendingComposerFocus = true
+                    rewindTarget = null
+                    rewindMessage = null
+                },
+            )
             val citedMessage = citingMessageId?.let { id -> state.messages.find { it.id == id && it.role == "assistant" && !it.streaming } }
             if (citedMessage != null && citeEnvironment != null && citeThread != null) {
                 CiteSheet(remember(citedMessage.text) { renderedAssistantText(citedMessage.text) }, { citingMessageId = null }) { selector, comment ->
@@ -589,8 +634,36 @@ internal fun Conversation(
                 ConversationHeader(
                     title = if (draft != null) tr("New thread", "新建对话") else thread?.title?.ifBlank { tr("Untitled conversation", "无标题对话") } ?: tr("Conversation", "对话"),
                     projectTitle = project?.title, branch = thread?.branch?.takeIf { it.isNotBlank() },
-                    workLabel = workLabel.takeIf { state.activeRunId != null }, onBack = onBack, actions = actions, subtitle = subtitle, otherNeedsYou = otherNeedsYou, navigationIcon = navigationIcon, compact = compactHeight)
+                    workLabel = workLabel.takeIf { state.activeRunId != null }, onBack = onBack,
+                    actions = {
+                        if (draft == null && state.messages.isNotEmpty()) {
+                            TfIconButton(
+                                TfIcons.Search,
+                                tr("Find in thread", "在对话中查找"),
+                                { findOpen = !findOpen },
+                                Modifier.testTag("conversation-find-button"),
+                                iconSize = 20.dp,
+                                tint = if (findOpen) c.accent else c.muted,
+                                tooltip = tr("Find in thread", "在对话中查找"),
+                            )
+                        }
+                        actions()
+                    },
+                    subtitle = subtitle, otherNeedsYou = otherNeedsYou, navigationIcon = navigationIcon, compact = compactHeight)
                 HorizontalDivider(color = c.line)
+                ConversationFindBarHost(
+                    open = findOpen,
+                    threadId = state.selectedThreadId,
+                    messages = state.messages,
+                    onScrollToMessage = { messageId ->
+                        val headerAt = liveTurn.headerIndex?.minus(window.hiddenCount)?.coerceIn(0, shown.size)
+                        citationScrollIndex(shown, messageId, if (window.hasEarlier) 1 else 0, headerAt)?.let { idx ->
+                            following = false
+                            scope.launch { list.animateScrollToItem(idx) }
+                        }
+                    },
+                    onClose = { findOpen = false },
+                )
                 CompositionLocalProvider(LocalUriHandler provides timelineUriHandler) { Box(Modifier.weight(1f)) {
                     // Wide: the list spans the pane (scrolling and the scrollbar work anywhere) and centres the reading column with its side padding.
                     val sidePadding = if (layout.wide) layout.contentPadding.dp else 16.dp
@@ -708,7 +781,7 @@ internal fun Conversation(
                             }
                             item(key = "thinking") {
                                 Box(if (thinkingTop > 0.dp) Modifier.padding(top = thinkingTop) else Modifier) {
-                                    ProseBlock { ThinkingRow(status.label, icon = status.icon ?: TfIcons.Reasoning, startedAt = turnStartedAt, accent = streaming) }
+                                    ProseBlock { ThinkingRow(status.label, icon = status.icon ?: TfIcons.Reasoning, accent = streaming) }
                                 }
                             }
                         }
@@ -721,7 +794,7 @@ internal fun Conversation(
                             }
                             item(key = "background-work") {
                                 Box(if (bgTop > 0.dp) Modifier.padding(top = bgTop) else Modifier) {
-                                    ProseBlock { BackgroundWorkRow(work, onOpenThread, onOpenAgents, live = state.canRead && state.connection == ConnectionStatus.Connected) }
+                                    ProseBlock { BackgroundWorkRow(work, onOpenThread, onOpenAgents, live = state.canRead && state.connection == ConnectionStatus.Connected, subagents = state.subagents) }
                                 }
                             }
                         }
@@ -804,7 +877,8 @@ internal fun Conversation(
                                 pendingAttachments = pendingAttachments, uploadProgress = composerAttachments.uploadProgress, attachmentError = composerAttachments.error,
                                 onAddAttachmentUris = { uris -> composerAttachments.onAddUris(attachmentKey, uris) },
                                 onRemoveAttachment = { id -> composerAttachments.onRemove(attachmentKey, id) },
-                                requestFocusOnExpand = pendingComposerFocus, onFocusRequestConsumed = { pendingComposerFocus = false })
+                                requestFocusOnExpand = pendingComposerFocus, onFocusRequestConsumed = { pendingComposerFocus = false },
+                                activeWorkStartedAt = if (state.activeRunId != null && !turnEnded && draft == null) turnStartedAt else null)
                         }
                     }
                 }
@@ -919,6 +993,8 @@ internal fun ConversationComposer(
     /** One-shot focus request set only when the user explicitly taps the collapsed composer pill. */
     requestFocusOnExpand: Boolean = false,
     onFocusRequestConsumed: () -> Unit = {},
+    /** Non-null while the active turn is running: shows a compact elapsed timer pill perched on the top-left composer border. */
+    activeWorkStartedAt: Long? = null,
 ) {
     val c = Tf.colors
     val compactHeight = LocalCompactHeight.current
@@ -950,12 +1026,25 @@ internal fun ConversationComposer(
     val value = if (edit.text == text) edit else TextFieldValue(text, TextRange(text.length))
     // An explicit key: the picker's saved state must not depend on where the composer sits in the (wide or narrow) layout tree.
     var modelOpen by rememberSaveable(key = "composer-model-open") { mutableStateOf(false) }
+    val extras = LocalConversationExtras.current
     var dismissedSlash by remember { mutableStateOf<SlashTrigger?>(null) }
-    fun edited(next: TextFieldValue) { dismissedSlash = null; edit = next; caretStart = next.selection.start; caretEnd = next.selection.end; if (next.text != text) onText(next.text) }
+    var dismissedMention by remember { mutableStateOf<MentionTrigger?>(null) }
+    var voiceNotice by remember { mutableStateOf<String?>(null) }
+    fun edited(next: TextFieldValue) { dismissedSlash = null; dismissedMention = null; voiceNotice = null; edit = next; caretStart = next.selection.start; caretEnd = next.selection.end; if (next.text != text) onText(next.text) }
     val slashTrigger = if (state.canWrite && !waiting && value.selection.collapsed) detectSlashTrigger(value.text, value.selection.end) else null
     val slashMenuVisible = slashTrigger != null && slashTrigger != dismissedSlash
     val slashItems = remember(slashTrigger, state.providerCommands, state.selectedModel, state.defaultModelSelection, state.models, state.sideChatsSupported, state.threads, state.selectedThreadId, state.messages, state.canWrite, draft, hasAttachments) {
         if (slashTrigger == null) emptyList() else buildSlashMenuItems(slashTrigger, state, draft, hasAttachments = hasAttachments)
+    }
+    val mentionTrigger = if (!slashMenuVisible && state.canWrite && !waiting && value.selection.collapsed) detectMentionTrigger(value.text, value.selection.end) else null
+    val activeMentionTrigger = mentionTrigger?.takeIf { it != dismissedMention }
+    val activeProjectPath = remember(state.projects, state.threads, state.selectedThreadId, draft) {
+        val pid = draft?.projectId ?: state.threads.firstOrNull { it.id == state.selectedThreadId }?.projectId
+        state.projects.firstOrNull { it.id == pid }?.path.orEmpty()
+    }
+    fun selectMentionItem(item: MentionMenuItem) {
+        val trigger = activeMentionTrigger ?: return
+        edited(applyMentionSelection(value, trigger, item.insertion))
     }
     fun selectSlashItem(item: SlashMenuItem) {
         val trigger = slashTrigger ?: return
@@ -972,6 +1061,9 @@ internal fun ConversationComposer(
     val slashKeys = Modifier.onPreviewKeyEvent { event ->
         if (slashMenuVisible && event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
             dismissedSlash = slashTrigger
+            true
+        } else if (activeMentionTrigger != null && event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
+            dismissedMention = activeMentionTrigger
             true
         } else false
     }
@@ -1076,50 +1168,102 @@ internal fun ConversationComposer(
         else if (waiting) Text(tr("Waiting for server confirmation…", "正在等待服务端确认…"), Modifier.padding(start = 6.dp, bottom = 6.dp), style = noticeStyle)
         if (sendHeldNotice != null && state.canWrite) Text(sendHeldNotice, Modifier.padding(start = 6.dp, bottom = 6.dp).testTag("send-held-notice"), style = noticeStyle.copy(color = c.amber))
         if (attachmentError != null) Text(attachmentError, Modifier.padding(start = 6.dp, bottom = 6.dp).testTag("attachment-error"), style = noticeStyle.copy(color = c.red))
+        if (voiceNotice != null) Text(voiceNotice!!, Modifier.padding(start = 6.dp, bottom = 6.dp).testTag("voice-notice"), style = noticeStyle.copy(color = c.amber))
         if (sideNotice != null) Text(sideNotice, Modifier.padding(start = 6.dp, bottom = 6.dp).testTag("side-chat-notice"), style = noticeStyle.copy(color = c.red))
         else if (sideQuestion != null && !hasAttachments) Text(stringResource(if (sideInFlight) R.string.side_chat_starting else R.string.side_chat_hint), Modifier.padding(start = 6.dp, bottom = 6.dp).testTag("side-chat-hint"), style = noticeStyle)
-        if (draft == null && (state.queuedMessages.isNotEmpty() || state.queueHeld)) QueuedMessagesStrip(state, canWriteNow && !queueBusy, onCancelQueued, onSteerQueued, onResumeQueue, canSendNow = canWriteNow && !queueBusy && sendHeldNotice == null)
+        if (draft == null && (state.queuedMessages.isNotEmpty() || state.queueHeld)) QueuedMessagesStrip(state, canWriteNow && !queueBusy, onCancelQueued, onSteerQueued, onResumeQueue, canSendNow = canWriteNow && !queueBusy && sendHeldNotice == null, onEdit = extras.onEditQueuedMessage)
         if (slashMenuVisible) SlashCommandMenu(slashItems, ::selectSlashItem)
-        Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp), color = c.s1, contentColor = c.text, border = BorderStroke(1.dp, c.line)) {
-            Column {
-                if (split.citations.isNotEmpty()) CitationChips(split.citations, { openCitation = it }, { onFullText(removeCitation(fullText, it)) })
-                if (split.references.isNotEmpty()) ThreadReferenceChips(split.references, { onFullText(removeThreadReference(fullText, it.contextId)) })
-                if (pendingAttachments.isNotEmpty()) PendingAttachmentChips(pendingAttachments, enabled = !waiting, onRemove = onRemoveAttachment)
-                BasicTextField(
-                    value = value, onValueChange = ::edited, maxLines = if (compactHeight) 2 else 6,
-                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = fieldColor), cursorBrush = SolidColor(c.accent),
-                    modifier = slashKeys.then(suggestionKeys).then(enterKeys).then(suggestionSwipe).focusRequester(focus)
-                        // The size animation is only for the hint wrapping onto a second line; typed text must grow the field as before.
-                        // It clips, so it wraps the field's padding, which has the room the 28dp accept pill overflows a line into.
-                        .then(if (text.isEmpty() && !reducedMotion) Modifier.animateContentSize(tween(180)) else Modifier)
-                        .fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = if (compactHeight) 10.dp else 14.dp, bottom = 2.dp),
-                    decorationBox = { inner ->
-                        Box {
-                            if (text.isEmpty()) Text(composerPlaceholder(state, draft != null), Modifier.graphicsLayer { alpha = placeholderAlpha }.then(if (ghostOn) Modifier.clearAndSetSemantics {} else Modifier),
-                                style = MaterialTheme.typography.bodyLarge, color = c.muted)
-                            PromptSuggestionPresence(ghostOn, reducedMotion) {
-                                hint.display?.let { PromptSuggestionGhost(it, promptSuggestionMaxLines(compactHeight), ::acceptSuggestion, ::dismissSuggestion, offset = { dragX }) }
+        ComposerMentionHost(activeMentionTrigger, activeProjectPath, state.threads, state.selectedThreadId, ::selectMentionItem)
+        val showWorkTimerPill = activeWorkStartedAt != null
+        var lastWorkStartedAt by remember { mutableStateOf(activeWorkStartedAt) }
+        if (activeWorkStartedAt != null) lastWorkStartedAt = activeWorkStartedAt
+        val pillTopOverhang by animateDpAsState(
+            targetValue = if (showWorkTimerPill) 10.dp else 0.dp,
+            animationSpec = tween(if (reducedMotion) 0 else 180, easing = ComposerEmphasizedDecelerate),
+            label = "work-timer-overhang",
+        )
+        val hasTopChips = split.citations.isNotEmpty() || split.references.isNotEmpty() || pendingAttachments.isNotEmpty()
+        val fieldTopPadding by animateDpAsState(
+            targetValue = when {
+                compactHeight -> if (showWorkTimerPill && !hasTopChips) 12.dp else 10.dp
+                else -> if (showWorkTimerPill && !hasTopChips) 16.dp else 14.dp
+            },
+            animationSpec = tween(if (reducedMotion) 0 else 180, easing = ComposerEmphasizedDecelerate),
+            label = "composer-field-top-padding",
+        )
+        Box(Modifier.fillMaxWidth()) {
+            Surface(
+                Modifier.fillMaxWidth().padding(top = pillTopOverhang),
+                shape = RoundedCornerShape(24.dp),
+                color = c.s1,
+                contentColor = c.text,
+                border = BorderStroke(1.dp, c.line),
+            ) {
+                Column {
+                    if (split.citations.isNotEmpty()) CitationChips(split.citations, { openCitation = it }, { onFullText(removeCitation(fullText, it)) })
+                    if (split.references.isNotEmpty()) ThreadReferenceChips(split.references, { onFullText(removeThreadReference(fullText, it.contextId)) })
+                    if (pendingAttachments.isNotEmpty()) PendingAttachmentChips(pendingAttachments, enabled = !waiting, onRemove = onRemoveAttachment)
+                    BasicTextField(
+                        value = value, onValueChange = ::edited, maxLines = if (compactHeight) 2 else 6,
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = fieldColor), cursorBrush = SolidColor(c.accent),
+                        modifier = slashKeys.then(suggestionKeys).then(enterKeys).then(suggestionSwipe).focusRequester(focus)
+                            // The size animation is only for the hint wrapping onto a second line; typed text must grow the field as before.
+                            // It clips, so it wraps the field's padding, which has the room the 28dp accept pill overflows a line into.
+                            .then(if (text.isEmpty() && !reducedMotion) Modifier.animateContentSize(tween(180)) else Modifier)
+                            .fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = fieldTopPadding, bottom = 2.dp),
+                        decorationBox = { inner ->
+                            Box {
+                                if (text.isEmpty()) Text(composerPlaceholder(state, draft != null), Modifier.graphicsLayer { alpha = placeholderAlpha }.then(if (ghostOn) Modifier.clearAndSetSemantics {} else Modifier),
+                                    style = MaterialTheme.typography.bodyLarge, color = c.muted)
+                                PromptSuggestionPresence(ghostOn, reducedMotion) {
+                                    hint.display?.let { PromptSuggestionGhost(it, promptSuggestionMaxLines(compactHeight), ::acceptSuggestion, ::dismissSuggestion, offset = { dragX }) }
+                                }
+                                Box(Modifier.padding(start = fieldIndent)) { inner() }
                             }
-                            Box(Modifier.padding(start = fieldIndent)) { inner() }
-                        }
-                    },
-                )
-                // Wide pane: the 48dp button and pill targets are paid for out of this row's own top and bottom padding, so the composer keeps its height.
-                Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 6.dp, top = if (layout.wide) 2.dp else 4.dp, bottom = if (layout.wide) 4.dp else 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    TfIconButton(
-                        TfIcons.Attach,
-                        tr("Attach files", "添加附件"),
-                        { docPicker.launch(arrayOf("*/*")) },
-                        Modifier.size(if (layout.wide) 40.dp else 36.dp).testTag("composer-attach-button"),
-                        enabled = state.canWrite && !state.busy && !waiting,
-                        iconSize = 18.dp,
-                        tint = c.muted,
-                        tooltip = tr("Attach files", "添加附件"),
+                        },
                     )
-                    ComposerPickers(state, draft, onSetRuntimeMode, onSetModel, onSetModelOption, onSetModelFavorite, modelOpen = modelOpen, onModelOpenChange = { modelOpen = it }, modifier = Modifier.weight(1f))
-                    // Wide: the two follow-up deliveries are visible next to the button instead of behind its long press.
-                    if (layout.wide && button.offersAlternate && (fullText.isNotBlank() || hasAttachments)) FollowUpChoice(button.action, state.canSteer, button.enabled, send)
-                    PrimaryComposerButton(button, state.canSteer, stop, send)
+                    // Wide pane: the 48dp button and pill targets are paid for out of this row's own top and bottom padding, so the composer keeps its height.
+                    Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 6.dp, top = if (layout.wide) 2.dp else 4.dp, bottom = if (layout.wide) 4.dp else 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        TfIconButton(
+                            TfIcons.Attach,
+                            tr("Attach files", "添加附件"),
+                            { docPicker.launch(arrayOf("*/*")) },
+                            Modifier.size(if (layout.wide) 40.dp else 36.dp).testTag("composer-attach-button"),
+                            enabled = state.canWrite && !state.busy && !waiting,
+                            iconSize = 18.dp,
+                            tint = c.muted,
+                            tooltip = tr("Attach files", "添加附件"),
+                        )
+                        ComposerVoiceButton(
+                            enabled = state.canWrite && !state.busy && !waiting,
+                            onResult = { spoken ->
+                                val trimmed = spoken.trim()
+                                if (trimmed.isNotEmpty()) {
+                                    val prefix = if (value.text.isNotEmpty() && !value.text.last().isWhitespace()) " " else ""
+                                    val combined = value.text + prefix + trimmed
+                                    edited(TextFieldValue(combined, TextRange(combined.length)))
+                                }
+                            },
+                            onUnavailable = { msg -> voiceNotice = msg },
+                            modifier = Modifier.size(if (layout.wide) 40.dp else 36.dp),
+                        )
+                        ComposerPickers(state, draft, onSetRuntimeMode, onSetModel, onSetModelOption, onSetModelFavorite, modelOpen = modelOpen, onModelOpenChange = { modelOpen = it }, modifier = Modifier.weight(1f))
+                        // Wide: the two follow-up deliveries are visible next to the button instead of behind its long press.
+                        if (layout.wide && button.offersAlternate && (fullText.isNotBlank() || hasAttachments)) FollowUpChoice(button.action, state.canSteer, button.enabled, send)
+                        PrimaryComposerButton(button, state.canSteer, stop, send)
+                    }
+                }
+            }
+            androidx.compose.animation.AnimatedVisibility(
+                visible = showWorkTimerPill,
+                modifier = Modifier.align(Alignment.TopStart).padding(start = 18.dp),
+                enter = if (reducedMotion) EnterTransition.None else fadeIn(tween(180, easing = ComposerEmphasizedDecelerate)) +
+                    scaleIn(spring(dampingRatio = 0.78f, stiffness = 480f), initialScale = 0.86f),
+                exit = if (reducedMotion) ExitTransition.None else fadeOut(tween(120, easing = ComposerEmphasizedAccelerate)) +
+                    scaleOut(tween(130, easing = ComposerEmphasizedAccelerate), targetScale = 0.88f),
+            ) {
+                lastWorkStartedAt?.let { startedAt ->
+                    ComposerWorkTimerPill(startedAt = startedAt)
                 }
             }
         }
@@ -1247,8 +1391,28 @@ internal val QUEUE_STRIP_MAX_HEIGHT = 144.dp
  * [canWrite] already folds in a queue command in flight; [canSendNow] also holds "Send now" and Resume (a missing workspace).
  */
 @Composable
-internal fun QueuedMessagesStrip(state: ClientState, canWrite: Boolean, onCancel: (String) -> Unit, onSteer: (String) -> Unit, onResume: () -> Unit, canSendNow: Boolean = canWrite) {
+internal fun QueuedMessagesStrip(
+    state: ClientState,
+    canWrite: Boolean,
+    onCancel: (String) -> Unit,
+    onSteer: (String) -> Unit,
+    onResume: () -> Unit,
+    canSendNow: Boolean = canWrite,
+    onEdit: ((String, String) -> Unit)? = null,
+) {
     val c = Tf.colors
+    var editingQueued by remember { mutableStateOf<QueuedMessage?>(null) }
+    editingQueued?.let { target ->
+        QueuedMessageEditDialog(
+            initialText = target.text,
+            busy = !canWrite,
+            onDismiss = { editingQueued = null },
+            onSave = { updated ->
+                editingQueued = null
+                onEdit?.invoke(target.runId, updated)
+            },
+        )
+    }
     Surface(Modifier.fillMaxWidth().padding(bottom = 8.dp).testTag("queued-strip"), shape = RoundedCornerShape(16.dp), color = c.s2, contentColor = c.text, border = BorderStroke(1.dp, c.line)) {
         Column(Modifier.padding(vertical = 4.dp)) {
             if (state.queueHeld) Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1261,6 +1425,17 @@ internal fun QueuedMessagesStrip(state: ClientState, canWrite: Boolean, onCancel
                         Icon(TfIcons.Queue, null, Modifier.size(16.dp), tint = c.muted)
                         Text(assistantCitationsToPlainText(queued.text), Modifier.weight(1f).padding(horizontal = 8.dp), style = TrefoilType.preview, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         TextButton(onClick = { onSteer(queued.runId) }, enabled = canSendNow && queued.canSendNow) { Text(tr("Send now", "立即发送")) }
+                        if (onEdit != null) {
+                            TfIconButton(
+                                Icons.Default.Edit,
+                                tr("Edit queued message", "编辑排队消息"),
+                                { editingQueued = queued },
+                                Modifier.size(36.dp).testTag("edit-queued-${queued.runId}"),
+                                enabled = canWrite,
+                                iconSize = 16.dp,
+                                tint = c.muted,
+                            )
+                        }
                         TfIconButton(TfIcons.Close, tr("Remove queued message", "移除排队消息"), { onCancel(queued.runId) }, Modifier.size(40.dp), enabled = canWrite, iconSize = 18.dp)
                     }
                 }
@@ -1348,6 +1523,15 @@ private fun ComposerPickers(
                         trailingIcon = { if (option == mode) Icon(TfIcons.Check, tr("Selected", "已选择"), Modifier.size(18.dp)) })
                 }
             }
+        }
+        val onSetInteractionMode = LocalConversationExtras.current.onSetInteractionMode
+        if (draft == null && onSetInteractionMode != null) {
+            val threadMode = parseInteractionMode(state.threads.firstOrNull { it.id == state.selectedThreadId }?.interactionMode)
+            InteractionModeChip(
+                mode = threadMode,
+                enabled = enabled,
+                onToggle = { next -> onSetInteractionMode(next.wire) },
+            )
         }
     }
 }

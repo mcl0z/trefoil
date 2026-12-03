@@ -74,9 +74,12 @@ internal fun ThreadActionsDropdown(
         var rename by rememberSaveable { mutableStateOf(false) }
         var title by rememberSaveable(thread.title) { mutableStateOf(thread.title) }
         var snooze by rememberSaveable { mutableStateOf(false) }
+        var confirmDelete by rememberSaveable { mutableStateOf(false) }
         val clipboard = LocalClipboardManager.current
         val context = LocalContext.current
-        val writable = state.canWriteThreads && state.connection == ConnectionStatus.Connected && !state.busy && thread.deletedAt == null && !thread.archived && thread.archivedAt == null
+        val isArchived = thread.archived || thread.archivedAt != null
+        val canManageDeleted = state.canWriteThreads && state.connection == ConnectionStatus.Connected && !state.busy && thread.deletedAt == null
+        val writable = canManageDeleted && !isArchived
         val configured = writable && state.threadActionsConfigured
         fun close() = onExpandedChange(false)
         fun act(action: ThreadAction, value: String? = null) { close(); onAction(target, action, value) }
@@ -100,13 +103,31 @@ internal fun ThreadActionsDropdown(
             DropdownMenuItem(text = { Text(if (thread.pinnedAt != null) tr("Unpin", "取消置顶") else tr("Pin", "置顶")) }, enabled = configured,
                 onClick = { act(if (thread.pinnedAt != null) ThreadAction.Unpin else ThreadAction.Pin) })
             DropdownMenuItem(text = { Text(tr("Rename", "重命名")) }, enabled = writable, onClick = { close(); rename = true })
+            DropdownMenuItem(text = { Text(tr("Regenerate title", "AI 重新生成标题")) }, enabled = writable, onClick = { act(ThreadAction.RegenerateTitle) })
             val sleeping = runCatching { Instant.parse(thread.snoozedUntil).isAfter(Instant.now()) }.getOrDefault(false)
             DropdownMenuItem(text = { Text(if (sleeping) tr("Wake", "唤醒") else tr("Snooze…", "延后…")) }, enabled = configured && (sleeping || canSnoozeThread(thread)),
                 onClick = { if (sleeping) act(ThreadAction.Wake) else { close(); snooze = true } })
+            DropdownMenuItem(
+                text = { Text(if (isArchived) tr("Unarchive", "取消归档") else tr("Archive", "归档")) },
+                enabled = canManageDeleted,
+                onClick = { act(if (isArchived) ThreadAction.Unarchive else ThreadAction.Archive) },
+            )
             HorizontalDivider()
             DropdownMenuItem(text = { Text(tr("Copy thread", "复制对话")) }, onClick = { clipboard.setText(AnnotatedString(threadCopyReference(target))); close() })
             DropdownMenuItem(text = { Text(tr("Copy thread ID", "复制对话 ID")) }, onClick = { clipboard.setText(AnnotatedString(target.threadId)); close() })
+            HorizontalDivider()
+            DropdownMenuItem(
+                text = { Text(tr("Delete thread…", "删除对话…"), color = Tf.colors.red) },
+                enabled = canManageDeleted,
+                onClick = { close(); confirmDelete = true },
+            )
         }
+        if (confirmDelete) DeleteThreadConfirmDialog(
+            threadTitle = thread.title.ifBlank { tr("Untitled conversation", "无标题对话") },
+            busy = state.busy,
+            onDismiss = { confirmDelete = false },
+            onConfirm = { confirmDelete = false; onAction(target, ThreadAction.Delete, null) },
+        )
         if (rename) AlertDialog(onDismissRequest = { rename = false }, title = { Text(tr("Rename thread", "重命名对话")) }, text = {
             OutlinedTextField(title, { title = it }, label = { Text(tr("Title", "标题")) }, singleLine = true)
         }, confirmButton = { TextButton(enabled = writable && title.isNotBlank(), onClick = { rename = false; act(ThreadAction.Rename, title) }) { Text(tr("Save", "保存")) } },
