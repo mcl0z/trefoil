@@ -87,8 +87,14 @@ internal fun subagentRowTitle(subagent: Subagent): String {
 
 /** Working / Waiting / Idle / Completed / Failed / Cancelled / Interrupted; unknown -> "Stopped". */
 internal fun subagentStatusLabel(status: String): String = when (status) {
-    "pending", "running" -> "Working"; "waiting" -> "Waiting"; "idle" -> "Idle"; "completed" -> "Completed"
-    "failed" -> "Failed"; "cancelled" -> "Cancelled"; "interrupted" -> "Interrupted"; else -> "Stopped"
+    "pending", "running" -> l10n("Working", "运行中")
+    "waiting" -> l10n("Waiting", "等待中")
+    "idle" -> l10n("Idle", "空闲")
+    "completed" -> l10n("Completed", "已完成")
+    "failed" -> l10n("Failed", "失败")
+    "cancelled" -> l10n("Cancelled", "已取消")
+    "interrupted" -> l10n("Interrupted", "已中断")
+    else -> l10n("Stopped", "已停止")
 }
 
 internal fun subagentTone(status: String): SubagentTone = when {

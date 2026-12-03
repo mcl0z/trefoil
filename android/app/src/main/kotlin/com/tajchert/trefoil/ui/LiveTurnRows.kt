@@ -38,6 +38,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.tajchert.trefoil.core.model.ProviderInstance
 import com.tajchert.trefoil.core.model.Subagent
 import com.tajchert.trefoil.core.model.ToolActivity
 import com.tajchert.trefoil.ui.adaptive.handPointer
@@ -503,7 +504,12 @@ internal fun SubagentTimelineRowContent(row: SubagentTimelineRowUi, onClick: (()
 
 /** Provider mark in a small circle with a status dot at its corner. */
 @Composable
-private fun SubagentAvatar(driver: String, tone: SubagentTone, ringColor: androidx.compose.ui.graphics.Color = Tf.colors.s1) {
+internal fun SubagentAvatar(
+    driver: String,
+    tone: SubagentTone,
+    ringColor: androidx.compose.ui.graphics.Color = Tf.colors.s1,
+    provider: ProviderInstance? = null,
+) {
     val c = Tf.colors
     val dot = when (tone) { SubagentTone.Working -> c.blue; SubagentTone.Completed -> c.green; SubagentTone.Failed -> c.red; SubagentTone.Stopped -> c.muted.copy(alpha = .6f) }
     val animationsOff = rememberAnimationsOff()

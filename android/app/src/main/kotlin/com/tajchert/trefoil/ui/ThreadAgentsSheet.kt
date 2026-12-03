@@ -35,11 +35,14 @@ internal data class AgentRowUi(
     val id: String, val title: String, val statusLabel: String, val tone: SubagentTone,
     val elapsed: String? = null, val modelLine: String? = null, val detail: String? = null, val runsOn: String? = null,
     val openThreadId: String? = null, val canStop: Boolean = false,
+    val driver: String = "", val provider: ProviderInstance? = null,
 )
 
 /** Maps the roster onto row models. [canWrite] gates Stop on top of the subagent's own rule. */
 internal fun agentRows(roster: SubagentRoster, providers: List<ProviderInstance>, models: List<ModelOption>, now: Long, canWrite: Boolean): List<AgentRowUi> =
     roster.subagents.map { s ->
+        val provider = listOfNotNull(s.providerInstanceId, s.selectionInstanceId)
+            .firstNotNullOfOrNull { id -> providers.firstOrNull { it.instanceId == id } }
         AgentRowUi(
             id = s.id, title = subagentRowTitle(s), statusLabel = subagentStatusLabel(s.status), tone = subagentTone(s.status),
             elapsed = subagentElapsedMs(s, now)?.let(::formatSubagentDuration),
@@ -47,6 +50,8 @@ internal fun agentRows(roster: SubagentRoster, providers: List<ProviderInstance>
             detail = subagentWorkflowSummary(s) ?: subagentDetail(s),
             runsOn = s.remoteChild?.let { it.label.ifBlank { it.environmentId } },
             openThreadId = subagentOpenThreadId(s), canStop = s.canStop && canWrite,
+            driver = provider?.driver?.takeIf { it.isNotBlank() } ?: s.driver,
+            provider = provider,
         )
     }
 
@@ -147,7 +152,12 @@ private fun AgentRow(row: AgentRowUi, onOpen: (String) -> Unit, onStop: () -> Un
             .padding(horizontal = 4.dp, vertical = 12.dp),
         verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        StatusDot(toneColor, Modifier.padding(top = 6.dp))
+        SubagentAvatar(
+            driver = row.driver,
+            tone = row.tone,
+            ringColor = c.sheet,
+            provider = row.provider,
+        )
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(row.title, Modifier.weight(1f, fill = false), style = TrefoilType.rowTitle, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
