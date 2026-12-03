@@ -17,7 +17,9 @@ import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import com.tajchert.trefoil.core.model.*
 import com.tajchert.trefoil.core.session.INDEFINITE_SNOOZE_UNTIL
+import com.tajchert.trefoil.core.session.ThreadInteractionMode
 import com.tajchert.trefoil.core.session.canSnoozeThread
+import com.tajchert.trefoil.core.session.parseInteractionMode
 import com.tajchert.trefoil.ui.adaptive.TfIconButton
 import java.net.URLEncoder
 import java.time.*
@@ -97,7 +99,29 @@ internal fun ThreadActionsDropdown(
             if (onChangeProject != null) {
                 DropdownMenuItem(text = { Text(tr("Change project…", "更换项目…")) }, leadingIcon = { Icon(TfIcons.File, null, Modifier.size(18.dp)) }, onClick = { close(); onChangeProject() })
             }
-            if (onOpenAgents != null || onOpenChanges != null || onContinueElsewhere != null || onChangeProject != null) HorizontalDivider()
+            val onSetInteractionMode = LocalConversationExtras.current.onSetInteractionMode
+            val canTogglePlan = onSetInteractionMode != null && thread.id == state.selectedThreadId
+            if (canTogglePlan) {
+                val isPlan = parseInteractionMode(thread.interactionMode) == ThreadInteractionMode.Plan
+                val nextMode = if (isPlan) ThreadInteractionMode.Default else ThreadInteractionMode.Plan
+                DropdownMenuItem(
+                    text = {
+                        Column {
+                            Text(tr("Plan mode", "计划模式"))
+                            Text(
+                                if (isPlan) tr("Active · tap to switch to default", "已开启 · 点击切回默认") else tr("Default · tap to plan before editing", "默认模式 · 点击开启先规划再执行"),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Tf.colors.muted,
+                            )
+                        }
+                    },
+                    leadingIcon = { Icon(TfIcons.Reasoning, null, Modifier.size(18.dp), tint = if (isPlan) Tf.colors.accent else Tf.colors.muted) },
+                    trailingIcon = if (isPlan) ({ Icon(TfIcons.Check, tr("Enabled", "已开启"), Modifier.size(18.dp), tint = Tf.colors.accent) }) else null,
+                    enabled = writable && state.canWrite,
+                    onClick = { close(); onSetInteractionMode?.invoke(nextMode.wire) },
+                )
+            }
+            if (onOpenAgents != null || onOpenChanges != null || onContinueElsewhere != null || onChangeProject != null || canTogglePlan) HorizontalDivider()
             DropdownMenuItem(text = { Text(if (thread.settledOverride == "settled") tr("Un-settle", "恢复对话") else tr("Settle", "结束对话")) }, enabled = writable,
                 onClick = { act(if (thread.settledOverride == "settled") ThreadAction.Unsettle else ThreadAction.Settle) })
             DropdownMenuItem(text = { Text(if (thread.pinnedAt != null) tr("Unpin", "取消置顶") else tr("Pin", "置顶")) }, enabled = configured,

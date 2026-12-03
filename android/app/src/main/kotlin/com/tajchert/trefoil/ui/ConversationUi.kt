@@ -65,7 +65,6 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.*
 import com.tajchert.trefoil.core.session.RollbackTarget
-import com.tajchert.trefoil.core.session.parseInteractionMode
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -1029,8 +1028,7 @@ internal fun ConversationComposer(
     val extras = LocalConversationExtras.current
     var dismissedSlash by remember { mutableStateOf<SlashTrigger?>(null) }
     var dismissedMention by remember { mutableStateOf<MentionTrigger?>(null) }
-    var voiceNotice by remember { mutableStateOf<String?>(null) }
-    fun edited(next: TextFieldValue) { dismissedSlash = null; dismissedMention = null; voiceNotice = null; edit = next; caretStart = next.selection.start; caretEnd = next.selection.end; if (next.text != text) onText(next.text) }
+    fun edited(next: TextFieldValue) { dismissedSlash = null; dismissedMention = null; edit = next; caretStart = next.selection.start; caretEnd = next.selection.end; if (next.text != text) onText(next.text) }
     val slashTrigger = if (state.canWrite && !waiting && value.selection.collapsed) detectSlashTrigger(value.text, value.selection.end) else null
     val slashMenuVisible = slashTrigger != null && slashTrigger != dismissedSlash
     val slashItems = remember(slashTrigger, state.providerCommands, state.selectedModel, state.defaultModelSelection, state.models, state.sideChatsSupported, state.threads, state.selectedThreadId, state.messages, state.canWrite, draft, hasAttachments) {
@@ -1168,7 +1166,6 @@ internal fun ConversationComposer(
         else if (waiting) Text(tr("Waiting for server confirmation…", "正在等待服务端确认…"), Modifier.padding(start = 6.dp, bottom = 6.dp), style = noticeStyle)
         if (sendHeldNotice != null && state.canWrite) Text(sendHeldNotice, Modifier.padding(start = 6.dp, bottom = 6.dp).testTag("send-held-notice"), style = noticeStyle.copy(color = c.amber))
         if (attachmentError != null) Text(attachmentError, Modifier.padding(start = 6.dp, bottom = 6.dp).testTag("attachment-error"), style = noticeStyle.copy(color = c.red))
-        if (voiceNotice != null) Text(voiceNotice!!, Modifier.padding(start = 6.dp, bottom = 6.dp).testTag("voice-notice"), style = noticeStyle.copy(color = c.amber))
         if (sideNotice != null) Text(sideNotice, Modifier.padding(start = 6.dp, bottom = 6.dp).testTag("side-chat-notice"), style = noticeStyle.copy(color = c.red))
         else if (sideQuestion != null && !hasAttachments) Text(stringResource(if (sideInFlight) R.string.side_chat_starting else R.string.side_chat_hint), Modifier.padding(start = 6.dp, bottom = 6.dp).testTag("side-chat-hint"), style = noticeStyle)
         if (draft == null && (state.queuedMessages.isNotEmpty() || state.queueHeld)) QueuedMessagesStrip(state, canWriteNow && !queueBusy, onCancelQueued, onSteerQueued, onResumeQueue, canSendNow = canWriteNow && !queueBusy && sendHeldNotice == null, onEdit = extras.onEditQueuedMessage)
@@ -1233,19 +1230,6 @@ internal fun ConversationComposer(
                             iconSize = 18.dp,
                             tint = c.muted,
                             tooltip = tr("Attach files", "添加附件"),
-                        )
-                        ComposerVoiceButton(
-                            enabled = state.canWrite && !state.busy && !waiting,
-                            onResult = { spoken ->
-                                val trimmed = spoken.trim()
-                                if (trimmed.isNotEmpty()) {
-                                    val prefix = if (value.text.isNotEmpty() && !value.text.last().isWhitespace()) " " else ""
-                                    val combined = value.text + prefix + trimmed
-                                    edited(TextFieldValue(combined, TextRange(combined.length)))
-                                }
-                            },
-                            onUnavailable = { msg -> voiceNotice = msg },
-                            modifier = Modifier.size(if (layout.wide) 40.dp else 36.dp),
                         )
                         ComposerPickers(state, draft, onSetRuntimeMode, onSetModel, onSetModelOption, onSetModelFavorite, modelOpen = modelOpen, onModelOpenChange = { modelOpen = it }, modifier = Modifier.weight(1f))
                         // Wide: the two follow-up deliveries are visible next to the button instead of behind its long press.
@@ -1523,15 +1507,6 @@ private fun ComposerPickers(
                         trailingIcon = { if (option == mode) Icon(TfIcons.Check, tr("Selected", "已选择"), Modifier.size(18.dp)) })
                 }
             }
-        }
-        val onSetInteractionMode = LocalConversationExtras.current.onSetInteractionMode
-        if (draft == null && onSetInteractionMode != null) {
-            val threadMode = parseInteractionMode(state.threads.firstOrNull { it.id == state.selectedThreadId }?.interactionMode)
-            InteractionModeChip(
-                mode = threadMode,
-                enabled = enabled,
-                onToggle = { next -> onSetInteractionMode(next.wire) },
-            )
         }
     }
 }
