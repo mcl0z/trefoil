@@ -9,6 +9,7 @@ internal fun renderedAssistantText(markdown: String): String = parseMarkdown(mar
         is MdNode.Code -> node.text
         is MdNode.Heading -> inlinePlainText(node.text)
         is MdNode.Paragraph -> inlinePlainText(node.text)
+        is MdNode.Image -> node.alt
         is MdNode.ListBlock -> node.items.joinToString("\n") { inlinePlainText(it.text) }
         is MdNode.Quote -> inlinePlainText(node.text)
         MdNode.Rule -> ""

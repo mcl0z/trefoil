@@ -1,6 +1,9 @@
 package com.tajchert.trefoil.ui
 
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.util.LruCache
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -10,11 +13,14 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.BrokenImage
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -26,7 +32,11 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.tajchert.trefoil.core.model.RemoteFileReference
@@ -34,13 +44,75 @@ import com.tajchert.trefoil.downloads.DownloadKey
 import com.tajchert.trefoil.downloads.DownloadStatus
 import com.tajchert.trefoil.downloads.isInlineImage
 import com.tajchert.trefoil.ui.adaptive.TfIconButton
-import com.tajchert.trefoil.ui.adaptive.handPointer
 import com.tajchert.trefoil.ui.adaptive.focusRing
+import com.tajchert.trefoil.ui.adaptive.handPointer
+import java.io.ByteArrayOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLDecoder
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 private sealed interface ImageLoad {
     data object Loading : ImageLoad
     data object Failed : ImageLoad
     data class Ready(val bitmap: Bitmap) : ImageLoad
+}
+
+private val INLINE_IMAGE_MAX_HEIGHT = 360.dp
+private const val REMOTE_IMAGE_MAX_BYTES = 10 * 1024 * 1024
+private const val REMOTE_IMAGE_MAX_EDGE_PX = 1600
+private const val REMOTE_IMAGE_CONNECT_TIMEOUT_MS = 8_000
+private const val REMOTE_IMAGE_READ_TIMEOUT_MS = 10_000
+
+private val remoteUrlImageCache = object : LruCache<String, Bitmap>(16 * 1024 * 1024) {
+    override fun sizeOf(key: String, value: Bitmap) = value.allocationByteCount
+}
+
+/**
+ * Resolves a Markdown image destination (host absolute path or `file://` URI) to a [RemoteFileReference]
+ * when it targets a safe absolute raster image file.
+ */
+internal fun resolveMarkdownImageReference(src: String): RemoteFileReference? {
+    val trimmed = src.trim().removeSurrounding("<", ">").trim()
+    val rawPath = when {
+        trimmed.startsWith("file://", ignoreCase = true) -> trimmed.substring("file://".length)
+        else -> trimmed
+    }.substringBefore('#').substringBefore('?')
+    val decoded = try {
+        URLDecoder.decode(rawPath.replace("+", "%2B"), Charsets.UTF_8.name())
+    } catch (_: Exception) {
+        return null
+    }
+    if (decoded.length !in 2..1024 || !decoded.startsWith('/') || decoded.startsWith("//") || decoded.endsWith('/')) return null
+    if (decoded.any { it.isISOControl() || it in "`$*?<>|;{}\\\"" }) return null
+    if (decoded.split('/').any { it in setOf("..", ".", "...", "…") }) return null
+    val name = decoded.substringAfterLast('/')
+    if (!Regex(".+\\.[\\p{L}\\p{N}_-]+").matches(name)) return null
+    val reference = RemoteFileReference(path = decoded, fileName = name)
+    return reference.takeIf { it.isInlineImage() }
+}
+
+/**
+ * Renders a Markdown `![alt](src)` image inline at its authored position:
+ * - Host absolute paths use [InlineOrCard] (authenticated environment asset download + full screen viewer).
+ * - Public http(s) URLs load asynchronously into an inline frame with a clean fallback when unavailable.
+ */
+@Composable
+internal fun MarkdownInlineImage(alt: String, src: String, streaming: Boolean = false, modifier: Modifier = Modifier) {
+    val reference = remember(src) { resolveMarkdownImageReference(src) }
+    when {
+        reference != null -> {
+            if (streaming) InlineImageLoading(canDownload = true, modifier = modifier)
+            else InlineOrCard(reference, modifier)
+        }
+        isSafeLink(src) -> {
+            if (streaming) InlineImageLoading(canDownload = true, modifier = modifier)
+            else RemoteUrlImage(url = src, alt = alt, modifier = modifier)
+        }
+        else -> Text(alt.ifBlank { src }, modifier, style = TrefoilType.meta, color = Tf.colors.muted)
+    }
 }
 
 /** Shows image references inline when a loader is available; every other case is the plain download card. */
@@ -69,11 +141,123 @@ internal fun InlineOrCard(reference: RemoteFileReference, modifier: Modifier = M
     }
 }
 
+@Composable
+private fun RemoteUrlImage(url: String, alt: String, modifier: Modifier = Modifier) {
+    var load by remember(url) {
+        mutableStateOf<ImageLoad>(synchronized(remoteUrlImageCache) { remoteUrlImageCache.get(url) }?.let { ImageLoad.Ready(it) } ?: ImageLoad.Loading)
+    }
+    LaunchedEffect(url) {
+        if (load is ImageLoad.Ready) return@LaunchedEffect
+        val bitmap = loadRemoteUrlBitmap(url)
+        load = if (bitmap != null) ImageLoad.Ready(bitmap) else ImageLoad.Failed
+    }
+    when (val current = load) {
+        ImageLoad.Loading -> InlineImageLoading(canDownload = true, modifier = modifier)
+        ImageLoad.Failed -> RemoteImageFallback(url, alt, modifier)
+        is ImageLoad.Ready -> RemoteLoadedImageContent(alt.ifBlank { url.substringAfterLast('/').ifBlank { "Image" } }, remember(current.bitmap) { current.bitmap.asImageBitmap() }, modifier)
+    }
+}
+
+private suspend fun loadRemoteUrlBitmap(url: String): Bitmap? = withContext(Dispatchers.IO) {
+    synchronized(remoteUrlImageCache) { remoteUrlImageCache.get(url) }?.let { return@withContext it }
+    var connection: HttpURLConnection? = null
+    try {
+        connection = (URL(url).openConnection() as HttpURLConnection).apply {
+            instanceFollowRedirects = true
+            connectTimeout = REMOTE_IMAGE_CONNECT_TIMEOUT_MS
+            readTimeout = REMOTE_IMAGE_READ_TIMEOUT_MS
+            setRequestProperty("Accept", "image/*")
+        }
+        if (connection.responseCode !in 200..299) return@withContext null
+        val contentLength = connection.contentLengthLong
+        if (contentLength > REMOTE_IMAGE_MAX_BYTES) return@withContext null
+        val bytes = connection.inputStream.use { input ->
+            val out = ByteArrayOutputStream()
+            val buf = ByteArray(8192)
+            var total = 0
+            while (true) {
+                val read = input.read(buf)
+                if (read < 0) break
+                total += read
+                if (total > REMOTE_IMAGE_MAX_BYTES) return@withContext null
+                out.write(buf, 0, read)
+            }
+            out.toByteArray()
+        }
+        val bitmap = decodeBoundedBitmap(bytes, REMOTE_IMAGE_MAX_EDGE_PX) ?: return@withContext null
+        synchronized(remoteUrlImageCache) { remoteUrlImageCache.put(url, bitmap) }
+        bitmap
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        null
+    } finally {
+        connection?.disconnect()
+    }
+}
+
+private fun decodeBoundedBitmap(bytes: ByteArray, maxEdgePx: Int): Bitmap? {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+    var sample = 1
+    while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= maxEdgePx) sample *= 2
+    val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample }) ?: return null
+    val edge = maxOf(decoded.width, decoded.height)
+    if (edge <= maxEdgePx) return decoded
+    val scale = maxEdgePx.toFloat() / edge
+    return Bitmap.createScaledBitmap(decoded, (decoded.width * scale).toInt().coerceAtLeast(1), (decoded.height * scale).toInt().coerceAtLeast(1), true)
+        .also { if (it !== decoded) decoded.recycle() }
+}
+
+@Composable
+private fun RemoteImageFallback(url: String, alt: String, modifier: Modifier = Modifier) {
+    val c = Tf.colors
+    val uri = LocalUriHandler.current
+    val label = listOf("Image unavailable", alt.trim().takeIf { it.isNotEmpty() }).filterNotNull().joinToString(" · ")
+    Surface(
+        onClick = { runCatching { uri.openUri(url) } },
+        modifier = modifier.focusRing(RoundedCornerShape(12.dp)).handPointer(),
+        shape = RoundedCornerShape(12.dp),
+        color = c.s1,
+        contentColor = c.muted,
+        border = BorderStroke(1.dp, c.line),
+    ) {
+        Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Icon(Icons.Default.BrokenImage, null, Modifier.size(16.dp), tint = c.muted)
+            Text(label, style = TrefoilType.meta.copy(fontSize = 12.5.sp), color = c.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
+private fun RemoteLoadedImageContent(label: String, image: ImageBitmap, modifier: Modifier = Modifier) {
+    val shape = RoundedCornerShape(14.dp)
+    val ratio = (image.width.toFloat() / image.height).coerceIn(0.4f, 3f)
+    val density = LocalDensity.current
+    var fullScreen by rememberSaveable(label, image.width, image.height) { mutableStateOf(false) }
+    BoxWithConstraints(modifier) {
+        val maxW = maxWidth
+        // Small icons (e.g. 32px favicons) render near their natural size instead of stretching blurry across the column.
+        val naturalW = with(density) { image.width.toDp() }
+        val targetW = if (naturalW < 120.dp) naturalW.coerceIn(32.dp, maxW) else minOf(maxW, INLINE_IMAGE_MAX_HEIGHT * ratio)
+        val targetH = (targetW / ratio).coerceAtMost(INLINE_IMAGE_MAX_HEIGHT)
+        Box(
+            Modifier.width(targetW).height(targetH).clip(shape).background(Tf.colors.s1).border(1.dp, Tf.colors.line, shape)
+                .clickable(onClickLabel = "Open image full screen") { fullScreen = true }.focusRing().handPointer(),
+            contentAlignment = Alignment.Center,
+        ) {
+            Image(image, label, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+        }
+    }
+    if (fullScreen) FullScreenImage(label, image) { fullScreen = false }
+}
+
 /** Stateless placeholder shown while an inline image is fetched. */
 @Composable
 internal fun InlineImageLoading(canDownload: Boolean, modifier: Modifier = Modifier) {
     Box(
-        modifier.fillMaxWidth().aspectRatio(1.6f).clip(RoundedCornerShape(14.dp)).background(Tf.colors.s1).border(1.dp, Tf.colors.line, RoundedCornerShape(14.dp)),
+        modifier.fillMaxWidth().heightIn(max = 200.dp).aspectRatio(1.6f).clip(RoundedCornerShape(14.dp)).background(Tf.colors.s1).border(1.dp, Tf.colors.line, RoundedCornerShape(14.dp)),
         contentAlignment = Alignment.Center,
     ) { if (canDownload) CircularProgressIndicator(Modifier.size(22.dp), color = Tf.colors.muted, strokeWidth = 2.dp) }
 }
@@ -89,18 +273,22 @@ internal fun LoadedImageContent(reference: RemoteFileReference, image: ImageBitm
     val state = ui.downloads[key]
     val saved = state?.status == DownloadStatus.Complete
     val saving = state?.status == DownloadStatus.Downloading
-    Box(modifier.fillMaxWidth().aspectRatio(ratio).clip(shape).background(Tf.colors.s1).border(1.dp, Tf.colors.line, shape)
-        .clickable(onClickLabel = "Open image full screen") { fullScreen = true }.focusRing().handPointer()) {
-        Image(image, reference.fileName, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
-        Box(Modifier.align(Alignment.BottomEnd).padding(8.dp).size(36.dp).clip(CircleShape).background(Color.Black.copy(alpha = .55f)), contentAlignment = Alignment.Center) {
-            when {
-                saving -> CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
-                saved -> Icon(Icons.Default.Check, "Saved ${reference.fileName} to Downloads", Modifier.size(18.dp), tint = Color.White)
-                else -> TfIconButton(
-                    Icons.Default.Download, "Download ${reference.fileName}",
-                    onClick = { ui.environmentId?.let { e -> ui.threadId?.let { t -> ui.onDownload(e, t, reference) } } },
-                    enabled = ui.canDownload && key != null, iconSize = 18.dp, tint = Color.White,
-                )
+    BoxWithConstraints(modifier) {
+        val targetW = minOf(maxWidth, INLINE_IMAGE_MAX_HEIGHT * ratio).coerceAtLeast(minOf(maxWidth, 120.dp))
+        val targetH = (targetW / ratio).coerceAtMost(INLINE_IMAGE_MAX_HEIGHT)
+        Box(Modifier.width(targetW).height(targetH).clip(shape).background(Tf.colors.s1).border(1.dp, Tf.colors.line, shape)
+            .clickable(onClickLabel = "Open image full screen") { fullScreen = true }.focusRing().handPointer()) {
+            Image(image, reference.fileName, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+            Box(Modifier.align(Alignment.BottomEnd).padding(8.dp).size(36.dp).clip(CircleShape).background(Color.Black.copy(alpha = .55f)), contentAlignment = Alignment.Center) {
+                when {
+                    saving -> CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
+                    saved -> Icon(Icons.Default.Check, "Saved ${reference.fileName} to Downloads", Modifier.size(18.dp), tint = Color.White)
+                    else -> TfIconButton(
+                        Icons.Default.Download, "Download ${reference.fileName}",
+                        onClick = { ui.environmentId?.let { e -> ui.threadId?.let { t -> ui.onDownload(e, t, reference) } } },
+                        enabled = ui.canDownload && key != null, iconSize = 18.dp, tint = Color.White,
+                    )
+                }
             }
         }
     }

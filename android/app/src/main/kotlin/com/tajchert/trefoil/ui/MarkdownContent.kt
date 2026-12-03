@@ -81,6 +81,7 @@ internal sealed interface MdNode {
     data class Code(val text: String, val language: String) : MdNode
     data class Heading(val level: Int, val text: String) : MdNode
     data class Paragraph(val text: String) : MdNode
+    data class Image(val alt: String, val src: String) : MdNode
     data class ListBlock(val items: List<MdListItem>) : MdNode
     data class Quote(val text: String) : MdNode
     data object Rule : MdNode
@@ -93,6 +94,8 @@ private val listRegex = Regex("^(\\s*)([-*+]|\\d{1,9}[.)])\\s+(.*)$")
 private val quoteRegex = Regex("^\\s{0,3}>\\s?(.*)$")
 private val taskRegex = Regex("^\\[([ xX])]\\s+(.*)$")
 private val separatorCell = Regex("^:?-+:?$")
+private val mdImageRegex = Regex("!\\[((?:[^\\[\\]]|\\[[^\\]]*])*)\\]\\(\\s*(?:<([^>\\n]+)>|([^\\s)]+))(?:\\s+[\"'][^\\n]*?[\"'])?\\s*\\)")
+private val standaloneImageRegex = Regex("^\\s*" + mdImageRegex.pattern + "\\s*$")
 
 /** Splits a table row on unescaped pipes; `\|` becomes a literal pipe inside the cell. */
 internal fun splitTableRow(line: String): List<String> {
@@ -120,7 +123,25 @@ private fun isTableStart(lines: List<String>, i: Int): Boolean {
 
 private fun startsBlock(lines: List<String>, i: Int): Boolean {
     val line = lines[i]
-    return ruleRegex.matches(line) || headingRegex.matches(line) || listRegex.matches(line) || quoteRegex.matches(line) || isTableStart(lines, i)
+    return ruleRegex.matches(line) || headingRegex.matches(line) || listRegex.matches(line) || quoteRegex.matches(line) || standaloneImageRegex.matches(line) || isTableStart(lines, i)
+}
+
+/** Splits any paragraph containing inline `![alt](src)` images into ordered text and [MdNode.Image] nodes. */
+private fun splitParagraphWithImages(text: String): List<MdNode> {
+    if (!text.contains("![")) return listOf(MdNode.Paragraph(text))
+    val out = mutableListOf<MdNode>()
+    var cursor = 0
+    mdImageRegex.findAll(text).forEach { m ->
+        val before = text.substring(cursor, m.range.first).trim()
+        if (before.isNotEmpty()) out += MdNode.Paragraph(before)
+        val src = (m.groups[2]?.value ?: m.groups[3]?.value).orEmpty().trim()
+        out += MdNode.Image(m.groupValues[1], src)
+        cursor = m.range.last + 1
+    }
+    if (out.isEmpty()) return listOf(MdNode.Paragraph(text))
+    val tail = text.substring(cursor).trim()
+    if (tail.isNotEmpty()) out += MdNode.Paragraph(tail)
+    return out
 }
 
 internal fun parseProse(lines: List<String>): List<MdNode> {
@@ -130,9 +151,15 @@ internal fun parseProse(lines: List<String>): List<MdNode> {
         val line = lines[i]
         if (line.isBlank()) { i++; continue }
         val heading = headingRegex.matchEntire(line)
+        val standaloneImage = standaloneImageRegex.matchEntire(line)
         when {
             ruleRegex.matches(line) -> { out += MdNode.Rule; i++ }
             heading != null -> { out += MdNode.Heading(heading.groupValues[1].length, heading.groupValues[2]); i++ }
+            standaloneImage != null -> {
+                val src = (standaloneImage.groups[2]?.value ?: standaloneImage.groups[3]?.value).orEmpty().trim()
+                out += MdNode.Image(standaloneImage.groupValues[1], src)
+                i++
+            }
             isTableStart(lines, i) -> {
                 val header = splitTableRow(line)
                 val align = splitTableRow(lines[i + 1]).map { c ->
@@ -178,7 +205,7 @@ internal fun parseProse(lines: List<String>): List<MdNode> {
                 val para = mutableListOf(line.trimEnd())
                 i++
                 while (i < lines.size && lines[i].isNotBlank() && !startsBlock(lines, i)) { para += lines[i].trimEnd(); i++ }
-                out += MdNode.Paragraph(para.joinToString("\n"))
+                out += splitParagraphWithImages(para.joinToString("\n"))
             }
         }
     }
@@ -189,15 +216,23 @@ internal fun parseMarkdown(text: String): List<MdNode> = markdownBlocks(text).fl
     if (block.code) listOf(MdNode.Code(block.text, block.language)) else parseProse(block.text.lines())
 }
 
+/** Host image paths already rendered inline inside [MarkdownContent], so [MessageFileCards] does not duplicate them below. */
+internal fun inlineMarkdownImagePaths(text: String): Set<String> = buildSet {
+    if (!text.contains("![")) return@buildSet
+    parseMarkdown(text).forEach { node ->
+        if (node is MdNode.Image) resolveMarkdownImageReference(node.src)?.path?.let(::add)
+    }
+}
+
 private val inlineRegex = Regex(
     "\\\\([\\\\`*_{}\\[\\]()#+\\-.!|~>])" +                      // 1 escape
         "|`([^`]+)`" +                                            // 2 code
-        "|\\[((?:[^\\[\\]]|\\[[^\\]]*])+)]\\(\\s*([^)\\s]+)(?:\\s+\"[^\"]*\")?\\s*\\)" + // 3,4 link
-        "|<(https?://[^\\s<>]+)>|((?<![\\w/])https?://[^\\s<>`]+)" + // 5,6 autolink, bare URL
-        "|\\*\\*\\*(?=\\S)(.+?)(?<=\\S)\\*\\*\\*" +                // 7 bold italic
-        "|\\*\\*(?=\\S)(.+?)(?<=\\S)\\*\\*|(?<!\\w)__(?=\\S)(.+?)(?<=\\S)__(?!\\w)" + // 8,9 bold
-        "|~~(?=\\S)(.+?)(?<=\\S)~~" +                              // 10 strike
-        "|\\*(?=\\S)([^*]+?)(?<=\\S)\\*|(?<!\\w)_(?=\\S)([^_]+?)(?<=\\S)_(?!\\w)") // 11,12 italic
+        "|!?\\[((?:[^\\[\\]]|\\[[^\\]]*])+)]\\(\\s*(?:<([^>\\n]+)>|([^)\\s]+))(?:\\s+\"[^\"]*\")?\\s*\\)" + // 3,4,5 image or link
+        "|<(https?://[^\\s<>]+)>|((?<![\\w/])https?://[^\\s<>`]+)" + // 6,7 autolink, bare URL
+        "|\\*\\*\\*(?=\\S)(.+?)(?<=\\S)\\*\\*\\*" +                // 8 bold italic
+        "|\\*\\*(?=\\S)(.+?)(?<=\\S)\\*\\*|(?<!\\w)__(?=\\S)(.+?)(?<=\\S)__(?!\\w)" + // 9,10 bold
+        "|~~(?=\\S)(.+?)(?<=\\S)~~" +                              // 11 strike
+        "|\\*(?=\\S)([^*]+?)(?<=\\S)\\*|(?<!\\w)_(?=\\S)([^_]+?)(?<=\\S)_(?!\\w)") // 12,13 italic
 
 private const val BARE_URL = "(?<![\\w/])https?://[^\\s<>`]+"
 private val bareUrlRegex = Regex(BARE_URL, RegexOption.IGNORE_CASE)
@@ -255,23 +290,23 @@ private fun AnnotatedString.Builder.appendInline(text: String, c: TrefoilColors,
             g[1] != null -> append(g[1]!!.value)
             g[2] != null -> withStyle(SpanStyle(fontFamily = MonoFamily, fontSize = codeSize, background = codeBg)) { append(g[2]!!.value) }
             g[3] != null -> {
-                val url = g[4]!!.value
+                val url = (g[4] ?: g[5])!!.value
                 if (isSafeLink(url)) {
                     appendLink(url, c, onLink) { inner(g[3]!!.value) }
                 } else inner(g[3]!!.value)
             }
-            g[5] != null -> g[5]!!.value.let { url -> appendLink(url, c, onLink) { append(url) } }
-            g[6] != null -> {
+            g[6] != null -> g[6]!!.value.let { url -> appendLink(url, c, onLink) { append(url) } }
+            g[7] != null -> {
                 // Trimmed punctuation and markers go back to the scanner, so `**https://x**` still closes its bold.
-                val url = trimBareUrl(g[6]!!.value)
+                val url = trimBareUrl(g[7]!!.value)
                 if (url.substringAfter("://").isEmpty()) append(url) else appendLink(url, c, onLink) { append(url) }
                 cursor = m.range.first + url.length
                 return@forEach
             }
-            g[7] != null -> withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, fontStyle = FontStyle.Italic)) { inner(g[7]!!.value) }
-            g[8] != null || g[9] != null -> withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { inner((g[8] ?: g[9])!!.value) }
-            g[10] != null -> withStyle(SpanStyle(textDecoration = TextDecoration.LineThrough)) { inner(g[10]!!.value) }
-            else -> withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { inner((g[11] ?: g[12])!!.value) }
+            g[8] != null -> withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, fontStyle = FontStyle.Italic)) { inner(g[8]!!.value) }
+            g[9] != null || g[10] != null -> withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { inner((g[9] ?: g[10])!!.value) }
+            g[11] != null -> withStyle(SpanStyle(textDecoration = TextDecoration.LineThrough)) { inner(g[11]!!.value) }
+            else -> withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { inner((g[12] ?: g[13])!!.value) }
         }
         cursor = m.range.last + 1
     }
@@ -289,15 +324,15 @@ private fun rememberInline(text: String, codeSize: TextUnit = 13.sp, codeBg: Col
 }
 
 @Composable
-internal fun MarkdownContent(text: String, modifier: Modifier = Modifier) {
+internal fun MarkdownContent(text: String, modifier: Modifier = Modifier, streaming: Boolean = false) {
     val nodes = remember(text) { parseMarkdown(text) }
     SelectionContainer(modifier) {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) { nodes.forEach { MdNodeView(it) } }
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) { nodes.forEach { MdNodeView(it, streaming) } }
     }
 }
 
 @Composable
-private fun MdNodeView(node: MdNode) {
+private fun MdNodeView(node: MdNode, streaming: Boolean = false) {
     val c = Tf.colors
     val clipboard = LocalClipboardManager.current
     // Wide column: prose-like nodes read at prose width, start-aligned; code and tables keep the whole column (same start edge).
@@ -322,6 +357,7 @@ private fun MdNodeView(node: MdNode) {
             Text(rememberInline(node.text, (size - 2).sp), prose, style = TrefoilType.message.copy(fontSize = size.sp, lineHeight = (size + 7).sp, fontWeight = FontWeight.SemiBold), color = c.text)
         }
         is MdNode.Paragraph -> Text(rememberInline(node.text), prose, style = TrefoilType.message, color = c.text)
+        is MdNode.Image -> MarkdownInlineImage(node.alt, node.src, streaming, prose)
         MdNode.Rule -> Box(prose.fillMaxWidth().padding(vertical = 4.dp).height(1.dp).background(c.line))
         is MdNode.Quote -> Row(prose.height(IntrinsicSize.Min)) {
             Box(Modifier.width(3.dp).fillMaxHeight().background(c.line, RoundedCornerShape(2.dp)))

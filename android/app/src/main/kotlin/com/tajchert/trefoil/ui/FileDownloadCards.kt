@@ -35,8 +35,13 @@ data class FileDownloadUi(
 internal val LocalFileDownloadUi = staticCompositionLocalOf { FileDownloadUi() }
 
 @Composable
-internal fun MessageFileCards(message: ConversationMessage, modifier: Modifier = Modifier) {
-    val files = remember(message) { if (message.streaming) emptyList() else message.remoteFiles() }
+internal fun MessageFileCards(message: ConversationMessage, modifier: Modifier = Modifier, excludePaths: Set<String> = emptySet()) {
+    val files = remember(message, excludePaths) {
+        if (message.streaming) emptyList()
+        else message.remoteFiles().filterNot { ref ->
+            ref.attachmentId == null && ref.toolOutputItemId == null && ref.path != null && ref.path in excludePaths && ref.isInlineImage()
+        }
+    }
     if (files.isEmpty()) return
     Column(modifier.padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         files.forEach { reference -> key(reference.identity) { InlineOrCard(reference) } }

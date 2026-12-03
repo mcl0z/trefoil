@@ -59,6 +59,7 @@ internal fun MessageRow(message: ConversationMessage, stacked: Boolean, showMeta
     val layout = LocalConversationLayout.current
     // Both phone and wide columns shrink-wrap user bubbles up to their cap at the column's end; files sit under it (user) or at prose width.
     val cardWidth = if (!layout.wide) Modifier.fillMaxWidth(if (user) .86f else 1f) else Modifier.widthIn(max = (if (user) layout.bubbleMax else layout.proseMax).dp).fillMaxWidth()
+    val inlineImagePaths = remember(message.text, user) { if (user) emptySet() else inlineMarkdownImagePaths(message.text) }
     Column(Modifier.fillMaxWidth(), horizontalAlignment = if (user) Alignment.End else Alignment.Start) {
         if (user) {
             if (message.text.isNotBlank()) Surface(shape = RoundedCornerShape(20.dp, 20.dp, 6.dp, 20.dp), color = c.s2, contentColor = c.text,
@@ -72,9 +73,9 @@ internal fun MessageRow(message: ConversationMessage, stacked: Boolean, showMeta
                 }
             }
         } else {
-            MarkdownContent(message.text, Modifier.fillMaxWidth())
+            MarkdownContent(message.text, Modifier.fillMaxWidth(), streaming = message.streaming)
         }
-        MessageFileCards(message, cardWidth)
+        MessageFileCards(message, cardWidth, excludePaths = inlineImagePaths)
         if (message.streaming) Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             WorkingSpinner(size = 14.dp)
             Text("Writing…", style = TrefoilType.meta, color = c.blue)
