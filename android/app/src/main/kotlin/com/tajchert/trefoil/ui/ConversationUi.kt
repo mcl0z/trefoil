@@ -993,7 +993,7 @@ internal fun ConversationComposer(
     /** Non-null holds every send (the primary button except Stop, steering and "Send now" of queued messages) and says why. */
     sendHeldNotice: String? = null,
     pendingAttachments: List<PendingComposerAttachment> = emptyList(),
-    uploadProgress: String? = null,
+    uploadProgress: AttachmentUploadProgress? = null,
     attachmentError: String? = null,
     onAddAttachmentUris: (List<Uri>) -> Unit = {},
     onRemoveAttachment: (String) -> Unit = {},
@@ -1174,7 +1174,7 @@ internal fun ConversationComposer(
     }
     ReadingDock(phoneHorizontal = 12.dp, top = if (compactHeight) 2.dp else 4.dp, bottom = if (compactHeight) 8.dp else 16.dp) {
         if (!state.canWrite) Text(tr("Read only · reconnect to continue", "只读 · 重新连接以继续"), Modifier.padding(start = 6.dp, bottom = 6.dp), style = noticeStyle)
-        if (uploadProgress != null) Text(uploadProgress, Modifier.padding(start = 6.dp, bottom = 6.dp).testTag("attachment-upload-progress"), style = noticeStyle)
+        if (uploadProgress != null) AttachmentUploadProgressBar(uploadProgress, Modifier.padding(bottom = 6.dp).testTag("attachment-upload-progress"))
         else if (waiting) Text(tr("Waiting for server confirmation…", "正在等待服务端确认…"), Modifier.padding(start = 6.dp, bottom = 6.dp), style = noticeStyle)
         if (sendHeldNotice != null && state.canWrite) Text(sendHeldNotice, Modifier.padding(start = 6.dp, bottom = 6.dp).testTag("send-held-notice"), style = noticeStyle.copy(color = c.amber))
         if (attachmentError != null) Text(attachmentError, Modifier.padding(start = 6.dp, bottom = 6.dp).testTag("attachment-error"), style = noticeStyle.copy(color = c.red))
@@ -1217,7 +1217,7 @@ internal fun ConversationComposer(
                 Column {
                     if (split.citations.isNotEmpty()) CitationChips(split.citations, { openCitation = it }, { onFullText(removeCitation(fullText, it)) })
                     if (split.references.isNotEmpty()) ThreadReferenceChips(split.references, { onFullText(removeThreadReference(fullText, it.contextId)) })
-                    if (pendingAttachments.isNotEmpty()) PendingAttachmentChips(pendingAttachments, enabled = !waiting, onRemove = onRemoveAttachment)
+                    if (pendingAttachments.isNotEmpty()) PendingAttachmentChips(pendingAttachments, enabled = !waiting, onRemove = onRemoveAttachment, uploadProgress = uploadProgress)
                     BasicTextField(
                         value = value, onValueChange = ::edited, maxLines = if (compactHeight) 2 else 6,
                         textStyle = MaterialTheme.typography.bodyLarge.copy(color = fieldColor), cursorBrush = SolidColor(c.accent),

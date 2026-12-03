@@ -5,9 +5,11 @@ import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.tajchert.trefoil.core.model.*
+import com.tajchert.trefoil.ui.AttachmentUploadProgress
 import com.tajchert.trefoil.ui.ComposerSubmission
 import com.tajchert.trefoil.ui.PendingComposerAttachment
 import com.tajchert.trefoil.ui.SendOutcome
+import com.tajchert.trefoil.ui.l10n
 import com.tajchert.trefoil.ui.readDocumentAttachment
 import com.tajchert.trefoil.ui.SideChatResult
 import com.tajchert.trefoil.ui.SideChatState
@@ -276,8 +278,8 @@ class TrefoilViewModel internal constructor(
     internal val composerAttachments: StateFlow<Map<String, List<PendingComposerAttachment>>> = _composerAttachments.asStateFlow()
     private val _attachmentUploading = MutableStateFlow(false)
     internal val attachmentUploading: StateFlow<Boolean> = _attachmentUploading.asStateFlow()
-    private val _attachmentUploadProgress = MutableStateFlow<String?>(null)
-    internal val attachmentUploadProgress: StateFlow<String?> = _attachmentUploadProgress.asStateFlow()
+    private val _attachmentUploadProgress = MutableStateFlow<AttachmentUploadProgress?>(null)
+    internal val attachmentUploadProgress: StateFlow<AttachmentUploadProgress?> = _attachmentUploadProgress.asStateFlow()
     private val _attachmentError = MutableStateFlow<String?>(null)
     internal val attachmentError: StateFlow<String?> = _attachmentError.asStateFlow()
     private val prefs = application.getSharedPreferences("trefoil.ui", android.content.Context.MODE_PRIVATE)
@@ -995,25 +997,50 @@ class TrefoilViewModel internal constructor(
         if (items.isEmpty()) return emptyList()
         val resolver = getApplication<Application>().contentResolver
         val uploaded = mutableListOf<UploadedAttachment>()
+        val completedIds = mutableSetOf<String>()
         _attachmentUploading.value = true
         try {
             items.forEachIndexed { index, item ->
-                val label = "Uploading ${index + 1}/${items.size}: ${item.spec.name}"
-                _attachmentUploadProgress.value = "$label…"
+                val isImage = item.spec.kind == OutgoingAttachmentKind.Image
+                var lastPct = -1L
+                _attachmentUploadProgress.value = AttachmentUploadProgress(
+                    activeLocalId = item.localId,
+                    fileName = item.spec.name,
+                    isImage = isImage,
+                    currentIndex = index + 1,
+                    totalCount = items.size,
+                    bytesUploaded = 0L,
+                    totalBytes = item.spec.sizeBytes,
+                    completedIds = completedIds.toSet(),
+                )
                 val result = client.uploadAttachment(
                     spec = item.spec,
                     openInput = {
                         resolver.openInputStream(android.net.Uri.parse(item.uriString))
-                            ?: throw IllegalStateException("Could not open ${item.spec.name}.")
+                            ?: throw IllegalStateException(l10n("Could not open ${item.spec.name}.", "无法读取 ${item.spec.name}。"))
                     },
                     environmentId = environmentId,
                     threadId = threadId,
                     onProgress = { p ->
-                        val pct = if (p.totalBytes > 0L) ((p.bytesUploaded * 100L) / p.totalBytes).coerceIn(0L, 100L) else 0L
-                        _attachmentUploadProgress.value = "$label ($pct%)…"
+                        val total = if (p.totalBytes > 0L) p.totalBytes else item.spec.sizeBytes
+                        val pct = if (total > 0L) ((p.bytesUploaded * 100L) / total).coerceIn(0L, 100L) else 0L
+                        if (pct != lastPct || (total > 0L && p.bytesUploaded >= total)) {
+                            lastPct = pct
+                            _attachmentUploadProgress.value = AttachmentUploadProgress(
+                                activeLocalId = item.localId,
+                                fileName = item.spec.name,
+                                isImage = isImage,
+                                currentIndex = index + 1,
+                                totalCount = items.size,
+                                bytesUploaded = p.bytesUploaded.coerceAtMost(total.coerceAtLeast(p.bytesUploaded)),
+                                totalBytes = total,
+                                completedIds = completedIds.toSet(),
+                            )
+                        }
                     },
                 )
                 uploaded += result
+                completedIds += item.localId
             }
             return uploaded
         } catch (error: Throwable) {
@@ -1035,14 +1062,14 @@ class TrefoilViewModel internal constructor(
             val current = client.state.value
             val environmentId = current.environment?.id
             if (environmentId == null) {
-                _notice.value = "Connect before sending attachments."
+                _notice.value = l10n("Connect before sending attachments.", "请先连接后再发送附件。")
                 return@launch
             }
             val uploaded = try {
                 uploadPendingAttachments(environmentId, threadId = if (draft.value != null) null else current.selectedThreadId, items = attachments)
             } catch (e: CancellationException) {
                 coroutineContext.ensureActive()
-                _notice.value = "File upload was cancelled."
+                _notice.value = l10n("File upload was cancelled.", "文件上传已取消。")
                 return@launch
             } catch (e: Exception) {
                 _notice.value = e.message ?: "Could not upload attachments."
