@@ -740,7 +740,15 @@ internal fun Conversation(
                                                 entry.stacked,
                                                 showMetadata = entry.message.id in metadataIds,
                                                 showStreamingIndicator = unifiedLiveStatus == null,
-                                                deliveryStatus = if (entry.message.role == "user") resolveUserMessageDeliveryStatus(entry.message, state.runs) else null,
+                                                deliveryStatus = if (entry.message.role == "user") {
+                                                    resolveUserMessageDeliveryStatus(
+                                                        message = entry.message,
+                                                        runs = state.runs,
+                                                        activeRunId = state.activeRunId,
+                                                        messages = state.messages,
+                                                        activities = state.activities,
+                                                    )
+                                                } else null,
                                             )
                                         }
                                     is ConversationEntry.Activities -> if (entry.activities.size == 1 && entry.activities[0].handoffRequest != null) ProseBlock { HandoffRequestCard(entry.activities[0].handoffRequest!!, if (readOnly) HandoffUi(machineNames = handoff.machineNames) else handoff) }
@@ -1459,7 +1467,7 @@ internal fun QueuedMessagesStrip(
             Column(Modifier.heightIn(max = QUEUE_STRIP_MAX_HEIGHT).verticalScroll(rememberScrollState())) {
                 state.queuedMessages.forEach { queued ->
                     Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(TfIcons.Queue, null, Modifier.size(16.dp), tint = c.muted)
+                        TelegramDeliveryTicks(UserMessageDeliveryStatus.SentToServer)
                         Text(assistantCitationsToPlainText(queued.text), Modifier.weight(1f).padding(horizontal = 8.dp), style = TrefoilType.preview, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         TextButton(onClick = { onSteer(queued.runId) }, enabled = canSendNow && queued.canSendNow) { Text(tr("Send now", "立即发送")) }
                         if (onEdit != null) {

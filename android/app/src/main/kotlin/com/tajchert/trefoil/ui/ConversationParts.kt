@@ -70,6 +70,9 @@ internal enum class UserMessageDeliveryStatus {
 internal fun resolveUserMessageDeliveryStatus(
     message: ConversationMessage,
     runs: List<ConversationRun>,
+    activeRunId: String? = null,
+    messages: List<ConversationMessage> = emptyList(),
+    activities: List<ToolActivity> = emptyList(),
 ): UserMessageDeliveryStatus {
     if (message.status == "pending" || message.status == "waiting") {
         return UserMessageDeliveryStatus.SentToServer
@@ -84,11 +87,36 @@ internal fun resolveUserMessageDeliveryStatus(
     if (run != null && (run.status in setOf("queued", "preparing", "starting") || run.providerStarting)) {
         return UserMessageDeliveryStatus.SentToServer
     }
+    // While the message's run is still active (e.g. mid-turn steer on Antigravity/Codex where the server
+    // does not emit `steer.updated("pending")`, or initial prompt waiting for the first model step),
+    // keep single check until the model actually emits a response/activity ordered AFTER this user message.
+    val isInActiveRun = activeRunId != null && (message.runId == activeRunId || run?.id == activeRunId)
+    if (isInActiveRun) {
+        val msgOrdinal = message.ordinal
+        val hasModelResponseAfter = if (msgOrdinal != null) {
+            messages.any { candidate ->
+                candidate.role != "user" &&
+                    (candidate.runId == activeRunId || candidate.runId == null) &&
+                    (candidate.ordinal ?: Int.MIN_VALUE) > msgOrdinal
+            } || activities.any { activity ->
+                (activity.runId == activeRunId || activity.runId == null) &&
+                    activity.kind != "user_message" &&
+                    activity.kind != "notification" &&
+                    (activity.ordinal ?: Int.MIN_VALUE) > msgOrdinal
+            }
+        } else {
+            val idx = messages.indexOfFirst { it.id == message.id }
+            idx >= 0 && messages.drop(idx + 1).any { it.role != "user" }
+        }
+        if (!hasModelResponseAfter) {
+            return UserMessageDeliveryStatus.SentToServer
+        }
+    }
     return UserMessageDeliveryStatus.ReceivedByModel
 }
 
 @Composable
-private fun TelegramDeliveryTicks(
+internal fun TelegramDeliveryTicks(
     status: UserMessageDeliveryStatus,
     modifier: Modifier = Modifier,
 ) {
