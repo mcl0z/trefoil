@@ -1260,7 +1260,6 @@ internal fun ConversationComposer(
             }
             Row(
                 modifier = Modifier.align(Alignment.TopStart).padding(start = 18.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 androidx.compose.animation.AnimatedVisibility(
@@ -1288,6 +1287,7 @@ internal fun ConversationComposer(
                             pill = activePill,
                             running = lastAgentsRunning,
                             onClick = openAction,
+                            modifier = Modifier.padding(start = if (showWorkTimerPill) 6.dp else 0.dp),
                         )
                     }
                 }

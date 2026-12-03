@@ -196,11 +196,16 @@ internal fun ComposerAgentsPill(
         pill.label
     }
     Surface(
-        onClick = onClick,
         modifier = modifier
             .testTag("composer-agents-pill")
             .focusRing(CircleShape)
             .handPointer()
+            .clip(CircleShape)
+            .clickable(
+                role = Role.Button,
+                onClickLabel = pill.accessibilityLabel,
+                onClick = onClick,
+            )
             .semantics(mergeDescendants = true) {
                 contentDescription = pill.accessibilityLabel
             },
