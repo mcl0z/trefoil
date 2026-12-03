@@ -1,7 +1,7 @@
 package com.tajchert.trefoil.ui
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -19,6 +19,10 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 
+/** Material 3 emphasized curves shared by composer collapse/expand and floating pill motions. */
+internal val ComposerEmphasizedDecelerate = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1.0f)
+internal val ComposerEmphasizedAccelerate = CubicBezierEasing(0.3f, 0.0f, 0.8f, 0.15f)
+
 /** Distance the user must scroll upward into history before the composer auto-collapses. */
 internal val COMPOSER_AUTO_HIDE_COLLAPSE_DP = 36.dp
 
@@ -30,6 +34,9 @@ internal data class ComposerAutoHideState(
     val collapsed: Boolean = false,
     val accumulatedDeltaPx: Float = 0f,
 )
+
+/** Entrance animation style for newly appended timeline messages. */
+internal enum class MessageEntranceStyle { UserSend, AssistantReply }
 
 /**
  * Auto-hiding is only offered when there is scrollable history and no active blocking prompt or queue
@@ -100,71 +107,117 @@ internal class ComposerAutoHideConnection(
 }
 
 /**
- * Returns keys of newly appended user messages near the tail of [entries] that should play the send
- * reveal animation. Initial thread loads and prepended earlier history are excluded.
+ * Returns keys and entrance styles for newly appended messages near the tail of [entries].
+ * Initial thread loads and prepended earlier history are excluded.
  */
-internal fun newlySentUserMessageKeys(
+internal fun newlyAppendedMessageStyles(
     previousKeys: Set<String>,
     entries: List<ConversationEntry>,
     hadInitialSnapshot: Boolean,
     expectingSend: Boolean,
-): Set<String> {
-    if (!hadInitialSnapshot && !expectingSend) return emptySet()
-    if (entries.isEmpty()) return emptySet()
+): Map<String, MessageEntranceStyle> {
+    if (!hadInitialSnapshot && !expectingSend) return emptyMap()
+    if (entries.isEmpty()) return emptyMap()
     val tailStart = (entries.size - 2).coerceAtLeast(0)
-    return buildSet {
+    return buildMap {
         for (i in tailStart until entries.size) {
             val entry = entries[i]
-            if (entry is ConversationEntry.Message && entry.message.role == "user" && entry.key !in previousKeys) {
-                add(entry.key)
+            if (entry is ConversationEntry.Message && entry.key !in previousKeys) {
+                when (entry.message.role) {
+                    "user" -> put(entry.key, MessageEntranceStyle.UserSend)
+                    "assistant" -> if (hadInitialSnapshot) put(entry.key, MessageEntranceStyle.AssistantReply)
+                }
             }
         }
     }
 }
 
-private val SEND_REVEAL_OFFSET_DP = 22.dp
-private const val SEND_REVEAL_START_SCALE = 0.94f
-private const val SEND_REVEAL_FADE_MS = 180
+/** Convenience helper returning newly appended user-message keys. */
+internal fun newlySentUserMessageKeys(
+    previousKeys: Set<String>,
+    entries: List<ConversationEntry>,
+    hadInitialSnapshot: Boolean,
+    expectingSend: Boolean,
+): Set<String> = newlyAppendedMessageStyles(previousKeys, entries, hadInitialSnapshot, expectingSend)
+    .filterValues { it == MessageEntranceStyle.UserSend }
+    .keys
+
+private val USER_SEND_OFFSET_Y_DP = 36.dp
+private val USER_SEND_OFFSET_X_DP = 12.dp
+private const val USER_SEND_START_SCALE = 0.86f
+private const val USER_SEND_FADE_MS = 160
+private val ASSISTANT_REPLY_OFFSET_Y_DP = 12.dp
+private const val ASSISTANT_REPLY_DURATION_MS = 220
 
 /**
- * Subtle GPU-layer entrance for a freshly sent user bubble: rises slightly from the composer side
- * with a gentle scale and fade-in, without disturbing LazyColumn measurement or layout bounds.
+ * GPU-layer entrance for freshly appended timeline messages:
+ * - [MessageEntranceStyle.UserSend]: lively spring toss from the bottom-right composer corner.
+ * - [MessageEntranceStyle.AssistantReply]: calm lift and fade-in as the assistant begins replying.
  */
 @Composable
 internal fun SentMessageReveal(
-    animate: Boolean,
+    style: MessageEntranceStyle?,
     reducedMotion: Boolean,
     content: @Composable () -> Unit,
 ) {
-    if (!animate || reducedMotion) {
+    if (style == null || reducedMotion) {
         content()
         return
     }
-    val offsetPx = with(LocalDensity.current) { SEND_REVEAL_OFFSET_DP.toPx() }
+    val density = LocalDensity.current
+    val userOffsetY = with(density) { USER_SEND_OFFSET_Y_DP.toPx() }
+    val userOffsetX = with(density) { USER_SEND_OFFSET_X_DP.toPx() }
+    val replyOffsetY = with(density) { ASSISTANT_REPLY_OFFSET_Y_DP.toPx() }
     val progress = remember { Animatable(0f) }
     val alpha = remember { Animatable(0f) }
     LaunchedEffect(Unit) {
-        launch {
-            progress.animateTo(
-                targetValue = 1f,
-                animationSpec = spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow),
-            )
-        }
-        launch {
-            alpha.animateTo(
-                targetValue = 1f,
-                animationSpec = tween(SEND_REVEAL_FADE_MS, easing = FastOutSlowInEasing),
-            )
+        when (style) {
+            MessageEntranceStyle.UserSend -> {
+                launch {
+                    progress.animateTo(
+                        targetValue = 1f,
+                        animationSpec = spring(dampingRatio = 0.74f, stiffness = 420f),
+                    )
+                }
+                launch {
+                    alpha.animateTo(
+                        targetValue = 1f,
+                        animationSpec = tween(USER_SEND_FADE_MS, easing = ComposerEmphasizedDecelerate),
+                    )
+                }
+            }
+            MessageEntranceStyle.AssistantReply -> {
+                launch {
+                    progress.animateTo(
+                        targetValue = 1f,
+                        animationSpec = tween(ASSISTANT_REPLY_DURATION_MS, easing = ComposerEmphasizedDecelerate),
+                    )
+                }
+                launch {
+                    alpha.animateTo(
+                        targetValue = 1f,
+                        animationSpec = tween(ASSISTANT_REPLY_DURATION_MS, easing = ComposerEmphasizedDecelerate),
+                    )
+                }
+            }
         }
     }
     Box(
         Modifier.graphicsLayer {
             val p = progress.value
-            translationY = (1f - p) * offsetPx
-            val s = SEND_REVEAL_START_SCALE + (1f - SEND_REVEAL_START_SCALE) * p
-            scaleX = s
-            scaleY = s
-            transformOrigin = TransformOrigin(1f, 1f)
+            when (style) {
+                MessageEntranceStyle.UserSend -> {
+                    translationY = (1f - p) * userOffsetY
+                    translationX = (1f - p) * userOffsetX
+                    val s = USER_SEND_START_SCALE + (1f - USER_SEND_START_SCALE) * p
+                    scaleX = s
+                    scaleY = s
+                    transformOrigin = TransformOrigin(0.95f, 1f)
+                }
+                MessageEntranceStyle.AssistantReply -> {
+                    translationY = (1f - p) * replyOffsetY
+                }
+            }
             this.alpha = alpha.value
         }
     ) {
