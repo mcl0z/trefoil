@@ -88,6 +88,8 @@ data class ConversationMessage(
     val attachments: List<RemoteFileReference> = emptyList(),
     /** User messages only: T3 `inputIntent` (`steer`, `promoted_queued_to_steer`, `queued_turn`, ...), when sent. */
     val inputIntent: String? = null,
+    /** User messages only: T3 turn item `status` (`pending`, `completed`, `waiting`, ...); `pending` means waiting for the model to read. */
+    val status: String? = null,
     /** T3 `linkedSender`: a message a linked environment's thread sent here (e.g. the one that opens a moved thread). */
     val linkedSender: Boolean = false,
     /** T3 `linkedSender.environmentId`: the linked environment that sent it. */

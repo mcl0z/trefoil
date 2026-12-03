@@ -41,25 +41,19 @@ internal val EmphasizedDecelerate = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1.0f)
 internal val EmphasizedAccelerate = CubicBezierEasing(0.3f, 0.0f, 0.8f, 0.15f)
 
 private const val PUSH_DURATION_MS = 300
-private const val PUSH_FADE_IN_MS = 130
-private const val PUSH_FADE_OUT_MS = 180
-private const val POP_DURATION_MS = 260
-private const val POP_FADE_IN_MS = 200
-private const val POP_FADE_OUT_MS = 170
+private const val POP_DURATION_MS = 280
 private const val LATERAL_FADE_IN_MS = 220
 private const val LATERAL_FADE_IN_DELAY_MS = 30
 private const val LATERAL_SCALE_IN_MS = 260
 private const val LATERAL_FADE_OUT_MS = 120
 private const val TAB_FADE_IN_MS = 180
 private const val TAB_FADE_OUT_MS = 100
-private const val THREAD_SLIDE_DURATION_MS = 220
-private const val THREAD_SLIDE_ENTER_FRACTION = 0.25f
-private const val THREAD_SLIDE_PARALLAX_FRACTION = 0.08f
+private const val THREAD_SLIDE_DURATION_MS = 240
+private const val THREAD_SLIDE_PARALLAX_FRACTION = 0.22f
 private const val SIDE_PANEL_EXPAND_MS = 220
 private const val SIDE_PANEL_SHRINK_MS = 200
-private const val FOREGROUND_SLIDE_FRACTION = 0.28f
-private const val BACKGROUND_SLIDE_FRACTION = 0.10f
-private const val BACKGROUND_DEPTH_SCALE = 0.97f
+private const val BACKGROUND_SLIDE_FRACTION = 0.22f
+private const val BACKGROUND_DIM_ALPHA = 0.72f
 
 /** Stable identity of the conversation pane so streaming content updates never retrigger thread transitions. */
 internal data class ConversationRouteKey(
@@ -173,21 +167,17 @@ internal fun contentTransformFor(motion: TransitionMotion, animationsOff: Boolea
     return when (motion) {
         TransitionMotion.None -> ContentTransform(EnterTransition.None, ExitTransition.None, sizeTransform = null)
         TransitionMotion.Push -> ContentTransform(
-            targetContentEnter = slideInHorizontally(tween(PUSH_DURATION_MS, easing = EmphasizedDecelerate)) { (it * FOREGROUND_SLIDE_FRACTION).roundToInt() } +
-                fadeIn(tween(PUSH_FADE_IN_MS, easing = EmphasizedDecelerate)),
+            targetContentEnter = slideInHorizontally(tween(PUSH_DURATION_MS, easing = EmphasizedDecelerate)) { it },
             initialContentExit = slideOutHorizontally(tween(PUSH_DURATION_MS, easing = EmphasizedDecelerate)) { -(it * BACKGROUND_SLIDE_FRACTION).roundToInt() } +
-                scaleOut(tween(PUSH_DURATION_MS, easing = EmphasizedDecelerate), targetScale = BACKGROUND_DEPTH_SCALE) +
-                fadeOut(tween(PUSH_FADE_OUT_MS, easing = FastOutLinearInEasing)),
+                fadeOut(tween(PUSH_DURATION_MS, easing = EmphasizedDecelerate), targetAlpha = BACKGROUND_DIM_ALPHA),
             targetContentZIndex = 1f,
             sizeTransform = null,
         )
         TransitionMotion.Pop -> ContentTransform(
             targetContentEnter = slideInHorizontally(tween(POP_DURATION_MS, easing = EmphasizedDecelerate)) { -(it * BACKGROUND_SLIDE_FRACTION).roundToInt() } +
-                scaleIn(tween(POP_DURATION_MS, easing = EmphasizedDecelerate), initialScale = BACKGROUND_DEPTH_SCALE) +
-                fadeIn(tween(POP_FADE_IN_MS, easing = EmphasizedDecelerate)),
-            initialContentExit = slideOutHorizontally(tween(POP_DURATION_MS, easing = EmphasizedDecelerate)) { (it * FOREGROUND_SLIDE_FRACTION).roundToInt() } +
-                fadeOut(tween(POP_FADE_OUT_MS, easing = EmphasizedAccelerate)),
-            targetContentZIndex = 0f,
+                fadeIn(tween(POP_DURATION_MS, easing = EmphasizedDecelerate), initialAlpha = BACKGROUND_DIM_ALPHA),
+            initialContentExit = slideOutHorizontally(tween(POP_DURATION_MS, easing = EmphasizedDecelerate)) { it },
+            targetContentZIndex = -1f,
             sizeTransform = null,
         )
         TransitionMotion.Lateral -> ContentTransform(
@@ -219,19 +209,17 @@ internal fun threadTransitionTransform(motion: TransitionMotion, animationsOff: 
     return when (motion) {
         TransitionMotion.None -> ContentTransform(EnterTransition.None, ExitTransition.None, sizeTransform = null)
         TransitionMotion.Push -> ContentTransform(
-            targetContentEnter = slideInHorizontally(tween(THREAD_SLIDE_DURATION_MS, easing = FastOutSlowInEasing)) { (it * THREAD_SLIDE_ENTER_FRACTION).roundToInt() } +
-                fadeIn(tween(THREAD_SLIDE_DURATION_MS, easing = FastOutSlowInEasing)),
+            targetContentEnter = slideInHorizontally(tween(THREAD_SLIDE_DURATION_MS, easing = FastOutSlowInEasing)) { it },
             initialContentExit = slideOutHorizontally(tween(THREAD_SLIDE_DURATION_MS, easing = FastOutSlowInEasing)) { -(it * THREAD_SLIDE_PARALLAX_FRACTION).roundToInt() } +
-                fadeOut(tween(180, easing = FastOutSlowInEasing)),
+                fadeOut(tween(THREAD_SLIDE_DURATION_MS, easing = FastOutSlowInEasing), targetAlpha = BACKGROUND_DIM_ALPHA),
             targetContentZIndex = 1f,
             sizeTransform = null,
         )
         TransitionMotion.Pop -> ContentTransform(
             targetContentEnter = slideInHorizontally(tween(THREAD_SLIDE_DURATION_MS, easing = FastOutSlowInEasing)) { -(it * THREAD_SLIDE_PARALLAX_FRACTION).roundToInt() } +
-                fadeIn(tween(200, easing = FastOutSlowInEasing)),
-            initialContentExit = slideOutHorizontally(tween(THREAD_SLIDE_DURATION_MS, easing = FastOutSlowInEasing)) { (it * THREAD_SLIDE_ENTER_FRACTION).roundToInt() } +
-                fadeOut(tween(THREAD_SLIDE_DURATION_MS, easing = FastOutSlowInEasing)),
-            targetContentZIndex = 0f,
+                fadeIn(tween(THREAD_SLIDE_DURATION_MS, easing = FastOutSlowInEasing), initialAlpha = BACKGROUND_DIM_ALPHA),
+            initialContentExit = slideOutHorizontally(tween(THREAD_SLIDE_DURATION_MS, easing = FastOutSlowInEasing)) { it },
+            targetContentZIndex = -1f,
             sizeTransform = null,
         )
         TransitionMotion.Lateral -> ContentTransform(

@@ -427,6 +427,7 @@ internal fun conversationMessages(projection: JsonObject, items: List<JsonObject
             nodeId = item?.optionalText("nodeId"), providerTurnId = item?.optionalText("providerTurnId"),
             runAttemptId = item?.let(resolveAttempt),
             inputIntent = message.optionalText("inputIntent") ?: item?.optionalText("inputIntent"),
+            status = item?.optionalText("status") ?: message.optionalText("status"),
             linkedSender = message["linkedSender"] is JsonObject || item?.get("linkedSender") is JsonObject,
             linkedSenderEnvironmentId = ((message["linkedSender"] ?: item?.get("linkedSender")) as? JsonObject)?.optionalText("environmentId"),
             attachments = ((message["attachments"] as? JsonArray) ?: (item?.get("attachments") as? JsonArray)).orEmpty().mapNotNull { element ->

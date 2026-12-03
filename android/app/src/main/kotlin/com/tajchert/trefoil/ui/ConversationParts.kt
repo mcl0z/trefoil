@@ -5,6 +5,7 @@ package com.tajchert.trefoil.ui
 
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -24,6 +25,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -42,6 +47,7 @@ import com.tajchert.trefoil.core.model.*
 import com.tajchert.trefoil.ui.diff.LocalChangesEntry
 import com.tajchert.trefoil.ui.diff.OpenInChangesButton
 import com.tajchert.trefoil.ui.adaptive.TfIconButton
+import com.tajchert.trefoil.ui.adaptive.TfTooltip
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
@@ -51,8 +57,92 @@ import com.tajchert.trefoil.ui.platform.rememberPlatformShareText
 
 /* ---------- Messages ---------- */
 
+/**
+ * Telegram-style delivery status for user messages:
+ * - [SentToServer] (single check): stored on T3 server/backend, waiting for the model to receive/read it.
+ * - [ReceivedByModel] (double check): delivered to and acknowledged/read by the model.
+ */
+internal enum class UserMessageDeliveryStatus {
+    SentToServer,
+    ReceivedByModel,
+}
+
+internal fun resolveUserMessageDeliveryStatus(
+    message: ConversationMessage,
+    runs: List<ConversationRun>,
+): UserMessageDeliveryStatus {
+    if (message.status == "pending" || message.status == "waiting") {
+        return UserMessageDeliveryStatus.SentToServer
+    }
+    if (message.inputIntent == "queued_turn" && message.status != "completed") {
+        return UserMessageDeliveryStatus.SentToServer
+    }
+    val run = runs.firstOrNull { candidate ->
+        (message.runId != null && candidate.id == message.runId) ||
+            candidate.userMessageId == message.id
+    }
+    if (run != null && (run.status in setOf("queued", "preparing", "starting") || run.providerStarting)) {
+        return UserMessageDeliveryStatus.SentToServer
+    }
+    return UserMessageDeliveryStatus.ReceivedByModel
+}
+
 @Composable
-internal fun MessageRow(message: ConversationMessage, stacked: Boolean, showMetadata: Boolean, showStreamingIndicator: Boolean = true) {
+private fun TelegramDeliveryTicks(
+    status: UserMessageDeliveryStatus,
+    modifier: Modifier = Modifier,
+) {
+    val c = Tf.colors
+    val delivered = status == UserMessageDeliveryStatus.ReceivedByModel
+    val tint = if (delivered) c.blue else c.muted.copy(alpha = 0.85f)
+    val description = if (delivered) {
+        tr("Delivered to model", "已送达模型，模型已知晓")
+    } else {
+        tr("Sent to T3 server, waiting for model", "已发送到 T3 服务端，等待模型读取")
+    }
+    TfTooltip(description) {
+        Canvas(
+            modifier = modifier
+                .size(width = if (delivered) 18.dp else 13.dp, height = 11.dp)
+                .testTag(if (delivered) "msg-delivery-double-check" else "msg-delivery-single-check")
+                .semantics { contentDescription = description },
+        ) {
+            val strokePx = 1.45.dp.toPx()
+            val stroke = Stroke(width = strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            val h = size.height
+            if (!delivered) {
+                val p = Path().apply {
+                    moveTo(size.width * 0.14f, h * 0.56f)
+                    lineTo(size.width * 0.42f, h * 0.84f)
+                    lineTo(size.width * 0.88f, h * 0.20f)
+                }
+                drawPath(p, color = tint, style = stroke)
+            } else {
+                val first = Path().apply {
+                    moveTo(size.width * 0.08f, h * 0.56f)
+                    lineTo(size.width * 0.29f, h * 0.84f)
+                    lineTo(size.width * 0.64f, h * 0.20f)
+                }
+                val second = Path().apply {
+                    moveTo(size.width * 0.42f, h * 0.66f)
+                    lineTo(size.width * 0.55f, h * 0.84f)
+                    lineTo(size.width * 0.92f, h * 0.20f)
+                }
+                drawPath(first, color = tint, style = stroke)
+                drawPath(second, color = tint, style = stroke)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun MessageRow(
+    message: ConversationMessage,
+    stacked: Boolean,
+    showMetadata: Boolean,
+    showStreamingIndicator: Boolean = true,
+    deliveryStatus: UserMessageDeliveryStatus? = null,
+) {
     val c = Tf.colors
     val user = message.role == "user"
     val clipboard = LocalClipboardManager.current
@@ -85,9 +175,9 @@ internal fun MessageRow(message: ConversationMessage, stacked: Boolean, showMeta
                 baseColor = c.blue,
                 leading = { WorkingSpinner(size = 14.dp, animated = !animationsOff) },
             )
-        } else if (!message.streaming && showMetadata) {
+        } else if (!message.streaming && (showMetadata || (user && deliveryStatus != null))) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (user) {
+                if (user && showMetadata) {
                     val onRewind = LocalMessageRewind.current
                     val canRewind = onRewind != null && LocalConversationExtras.current.resolveRollbackTarget?.invoke(message) != null
                     if (canRewind) {
@@ -102,10 +192,16 @@ internal fun MessageRow(message: ConversationMessage, stacked: Boolean, showMeta
                         )
                     }
                 }
-                val time = messageTime(message.updatedAt ?: message.createdAt)
+                val time = if (showMetadata) messageTime(message.updatedAt ?: message.createdAt) else null
                 time?.let { Text((if (!user) "T3 · " else "") + it, Modifier.padding(top = 6.dp, end = if (user) 4.dp else 0.dp), style = TrefoilType.meta.copy(fontSize = 12.sp), color = c.muted) }
+                if (user && deliveryStatus != null) {
+                    TelegramDeliveryTicks(
+                        status = deliveryStatus,
+                        modifier = Modifier.padding(top = 6.dp, end = 4.dp),
+                    )
+                }
                 // Wide column: with no timestamp in front, pull the 48dp button left so its glyph lines up with the prose edge (the hit area keeps its size).
-                if (!user) Box(if (layout.wide && time == null) Modifier.offset(x = (-16).dp) else Modifier) {
+                if (!user && showMetadata) Box(if (layout.wide && time == null) Modifier.offset(x = (-16).dp) else Modifier) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         TfIconButton(Icons.Default.ContentCopy, tr("Copy response", "复制回复"), { clipboard.setText(AnnotatedString(message.text)) }, iconSize = 15.dp, tint = c.muted)
                         if (message.text.isNotBlank()) {

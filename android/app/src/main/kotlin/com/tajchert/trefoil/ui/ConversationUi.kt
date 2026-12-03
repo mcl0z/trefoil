@@ -735,7 +735,13 @@ internal fun Conversation(
                                 when (entry) {
                                     is ConversationEntry.Message -> if (entry.message.role == "user" && isThreadMoveMessage(entry.message.id, entry.message.linkedSender)) ProseBlock { ThreadMovedDivider(entry.message.linkedSenderEnvironmentId?.let(handoff.machineNames::get)) }
                                         else SentMessageReveal(newlyAppendedStyles[entry.key] ?: animatedMessageStyles[entry.key], reducedMotion) {
-                                            MessageRow(entry.message, entry.stacked, showMetadata = entry.message.id in metadataIds, showStreamingIndicator = unifiedLiveStatus == null)
+                                            MessageRow(
+                                                entry.message,
+                                                entry.stacked,
+                                                showMetadata = entry.message.id in metadataIds,
+                                                showStreamingIndicator = unifiedLiveStatus == null,
+                                                deliveryStatus = if (entry.message.role == "user") resolveUserMessageDeliveryStatus(entry.message, state.runs) else null,
+                                            )
                                         }
                                     is ConversationEntry.Activities -> if (entry.activities.size == 1 && entry.activities[0].handoffRequest != null) ProseBlock { HandoffRequestCard(entry.activities[0].handoffRequest!!, if (readOnly) HandoffUi(machineNames = handoff.machineNames) else handoff) }
                                     else ProseBlock {
