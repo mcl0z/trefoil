@@ -61,7 +61,6 @@ import com.tajchert.trefoil.core.model.DiffDocument
 import com.tajchert.trefoil.core.model.DiffFile
 import com.tajchert.trefoil.core.model.DiffLineKind
 import com.tajchert.trefoil.core.model.DiffRow
-import com.tajchert.trefoil.ui.InterFamily
 import com.tajchert.trefoil.ui.Tf
 import com.tajchert.trefoil.ui.TfChip
 import com.tajchert.trefoil.ui.TfIcons
@@ -83,8 +82,8 @@ private val EdgePad = 8.dp
 private val GutterGap = 6.dp
 private const val MonoAdvance = 0.6f // JetBrains Mono advance width, in em
 
-private val CodeStyle = TrefoilType.mono.copy(fontWeight = FontWeight.Normal, fontSize = CodeSp, lineHeight = LineHeightSp)
-private val GutterStyle = TrefoilType.mono.copy(fontWeight = FontWeight.Normal, fontSize = GutterSp, lineHeight = LineHeightSp, textAlign = TextAlign.End)
+private val CodeStyle get() = TrefoilType.mono.copy(fontWeight = FontWeight.Normal, fontSize = CodeSp, lineHeight = LineHeightSp)
+private val GutterStyle get() = TrefoilType.mono.copy(fontWeight = FontWeight.Normal, fontSize = GutterSp, lineHeight = LineHeightSp, textAlign = TextAlign.End)
 
 /**
  * Which files the user has folded or unfolded, keyed by [DiffFile.index]. Starts from each file's `collapsedByDefault`.

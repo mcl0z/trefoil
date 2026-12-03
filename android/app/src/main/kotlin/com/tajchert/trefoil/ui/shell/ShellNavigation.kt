@@ -39,7 +39,6 @@ import androidx.compose.ui.unit.sp
 import com.tajchert.trefoil.core.model.ClientState
 import com.tajchert.trefoil.core.model.MachineProbe
 import com.tajchert.trefoil.core.model.SavedEnvironment
-import com.tajchert.trefoil.ui.InterFamily
 import com.tajchert.trefoil.ui.MachineStatusIndicator
 import com.tajchert.trefoil.ui.ShellActions
 import com.tajchert.trefoil.ui.ShellMenuItems
@@ -163,7 +162,7 @@ private fun RailLabel(text: String) {
     val density = LocalDensity.current
     val size = with(density) { minOf(11.sp.toDp(), 14.dp).toSp() }
     val line = with(density) { minOf(14.sp.toDp(), 20.dp).toSp() }
-    Text(text, Modifier.widthIn(max = 72.dp), fontFamily = InterFamily, fontWeight = FontWeight.SemiBold, fontSize = size, lineHeight = line, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    Text(text, Modifier.widthIn(max = 72.dp), fontFamily = TrefoilType.uiFontFamily, fontWeight = FontWeight.SemiBold, fontSize = size, lineHeight = line, maxLines = 1, overflow = TextOverflow.Ellipsis)
 }
 
 @Composable
@@ -194,7 +193,7 @@ private fun UsageIcon(percent: Int?, selected: Boolean) {
     val large = LocalDensity.current.fontScale >= 1.3f
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
         UsageRing(percent, color, c.line, if (large) 22.dp else 16.dp)
-        if (!large) Text("$percent%", fontFamily = InterFamily, fontWeight = FontWeight.SemiBold, fontSize = 11.sp, lineHeight = 14.sp,
+        if (!large) Text("$percent%", fontFamily = TrefoilType.uiFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 11.sp, lineHeight = 14.sp,
             color = if (selected) c.text else color, maxLines = 1)
     }
 }
@@ -237,7 +236,7 @@ private fun MachineSwitcher(model: ShellNavModel) {
                         MachineStatusIndicator(status, size = 8.dp)
                     }
                 }
-                if (fontScale < 2f) Text(environment.name.trim(), Modifier.padding(top = 2.dp, start = 4.dp, end = 4.dp), fontFamily = InterFamily, fontWeight = FontWeight.SemiBold,
+                if (fontScale < 2f) Text(environment.name.trim(), Modifier.padding(top = 2.dp, start = 4.dp, end = 4.dp), fontFamily = TrefoilType.uiFontFamily, fontWeight = FontWeight.SemiBold,
                     fontSize = 11.sp, lineHeight = 13.sp, color = c.text, textAlign = TextAlign.Center, maxLines = if (fontScale >= 1.5f) 1 else 2, overflow = TextOverflow.Ellipsis)
             }
         }

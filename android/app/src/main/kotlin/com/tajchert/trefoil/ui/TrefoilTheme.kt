@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import com.tajchert.trefoil.ui.platform.platformComicBoldFontFamily
 import com.tajchert.trefoil.ui.platform.platformComicFontFamily
 import com.tajchert.trefoil.ui.platform.platformInterFontFamily
 import com.tajchert.trefoil.ui.platform.platformMonoFontFamily
@@ -83,6 +84,7 @@ val LocalTrefoilColors = staticCompositionLocalOf { TrefoilDark }
 val InterFamily: FontFamily = platformInterFontFamily()
 val MonoFamily: FontFamily = platformMonoFontFamily()
 val ComicFamily: FontFamily = platformComicFontFamily()
+val ComicBoldFamily: FontFamily = platformComicBoldFontFamily()
 
 val LocalCodeFontFamily = staticCompositionLocalOf { MonoFamily }
 val LocalCodeFontSizeSp = staticCompositionLocalOf { 13 }
@@ -102,6 +104,10 @@ object TrefoilType {
     private val baseMessage = TextStyle(fontFamily = InterFamily, fontWeight = FontWeight.Normal, fontSize = 15.sp, lineHeight = 23.sp)
     private val baseDisplay = TextStyle(fontFamily = InterFamily, fontWeight = FontWeight.Bold, fontSize = 32.sp, lineHeight = 38.sp, letterSpacing = (-0.02).em)
 
+    /** Active UI font family following user appearance preference. */
+    val uiFontFamily: FontFamily get() = activeUiFontFamily
+    /** Active code/mono font family following user appearance preference. */
+    val codeFontFamily: FontFamily get() = activeCodeFontFamily
     /** Uppercase section label, e.g. NEEDS YOU / WORKING / SAVED. Uppercase the string yourself. */
     val section: TextStyle get() = baseSection.copy(fontFamily = activeUiFontFamily)
     /** Branch names, paths, commands: 12sp monospace medium. */
@@ -166,11 +172,14 @@ internal fun resolveUiFontFamily(uiFont: AppUiFont): FontFamily = when (uiFont) 
     AppUiFont.Serif -> FontFamily.Serif
     AppUiFont.Monospace -> MonoFamily
     AppUiFont.ComicSans -> ComicFamily
+    AppUiFont.ComicSansBold -> ComicBoldFamily
 }
 
 internal fun resolveCodeFontFamily(codeFont: AppCodeFont): FontFamily = when (codeFont) {
     AppCodeFont.JetBrainsMono -> MonoFamily
     AppCodeFont.SystemMono -> FontFamily.Monospace
+    AppCodeFont.ComicSans -> ComicFamily
+    AppCodeFont.ComicSansBold -> ComicBoldFamily
 }
 
 @Composable

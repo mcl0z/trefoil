@@ -33,6 +33,7 @@ import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -342,46 +343,46 @@ private val pascalTypePattern = Regex("""^[A-Z][a-z0-9]+(?:[A-Z][a-zA-Z0-9]*)+$"
  * - PascalCase types -> soft teal
  * - Other identifiers -> subtle tinted neutral
  */
-private fun inlineCodeSpanStyle(token: String, c: TrefoilColors, codeSize: TextUnit, defaultBg: Color): SpanStyle {
+private fun inlineCodeSpanStyle(token: String, c: TrefoilColors, codeSize: TextUnit, defaultBg: Color, codeFont: FontFamily = TrefoilType.codeFontFamily): SpanStyle {
     val t = token.trim()
     val hasExplicitBg = defaultBg != Color.Transparent
     fun bg(dark: Long, light: Long): Color = if (!hasExplicitBg) Color.Transparent else Color(if (c.isDark) dark else light)
     fun fg(dark: Long, light: Long): Color = Color(if (c.isDark) dark else light)
     return when {
         fileExtensionPattern.matches(t) || pathLikePattern.matches(t) -> SpanStyle(
-            fontFamily = MonoFamily,
+            fontFamily = codeFont,
             fontSize = codeSize,
             fontWeight = FontWeight.Medium,
             color = fg(0xFF7DD3FC, 0xFF0369A1),
             background = bg(0xFF152534, 0xFFE5F2FA),
         )
         dottedSymbolPattern.matches(t) || functionCallPattern.matches(t) -> SpanStyle(
-            fontFamily = MonoFamily,
+            fontFamily = codeFont,
             fontSize = codeSize,
             color = fg(0xFFC4B5FD, 0xFF6D28D9),
             background = bg(0xFF221D33, 0xFFF0EBFA),
         )
         badgeCodePattern.matches(t) -> SpanStyle(
-            fontFamily = MonoFamily,
+            fontFamily = codeFont,
             fontSize = codeSize,
             fontWeight = FontWeight.Medium,
             color = fg(0xFFF5C26B, 0xFFB45309),
             background = bg(0xFF2B2214, 0xFFFAF0DE),
         )
         queryOrFlagPattern.matches(t) -> SpanStyle(
-            fontFamily = MonoFamily,
+            fontFamily = codeFont,
             fontSize = codeSize,
             color = fg(0xFF7AD8A8, 0xFF047857),
             background = bg(0xFF152820, 0xFFE3F4EC),
         )
         pascalTypePattern.matches(t) -> SpanStyle(
-            fontFamily = MonoFamily,
+            fontFamily = codeFont,
             fontSize = codeSize,
             color = fg(0xFF7DD8D8, 0xFF0E7490),
             background = defaultBg,
         )
         else -> SpanStyle(
-            fontFamily = MonoFamily,
+            fontFamily = codeFont,
             fontSize = codeSize,
             color = fg(0xFFE6C8A8, 0xFF334155),
             background = defaultBg,
@@ -443,22 +444,22 @@ private fun highlightCodeBlock(code: String, language: String, c: TrefoilColors)
     }
 }
 
-private fun AnnotatedString.Builder.appendInline(text: String, c: TrefoilColors, codeSize: TextUnit, codeBg: Color, onLink: (String) -> Unit) {
+private fun AnnotatedString.Builder.appendInline(text: String, c: TrefoilColors, codeSize: TextUnit, codeBg: Color, codeFont: FontFamily = TrefoilType.codeFontFamily, onLink: (String) -> Unit) {
     var cursor = 0
     inlineRegex.findAll(text).forEach { m ->
         append(text.substring(cursor, m.range.first))
         val g = m.groups
-        fun inner(s: String) = appendInline(s, c, codeSize, codeBg, onLink)
+        fun inner(s: String) = appendInline(s, c, codeSize, codeBg, codeFont, onLink)
         when {
             g[1] != null -> append(g[1]!!.value)
-            g[2] != null -> withStyle(inlineCodeSpanStyle(g[2]!!.value, c, codeSize, codeBg)) { append(g[2]!!.value) }
+            g[2] != null -> withStyle(inlineCodeSpanStyle(g[2]!!.value, c, codeSize, codeBg, codeFont)) { append(g[2]!!.value) }
             g[3] != null -> {
                 val label = g[3]!!.value
                 val url = (g[4] ?: g[5])!!.value
                 if (isSafeLink(url)) {
                     appendLink(url, c, onLink) { inner(label) }
                 } else if (url.startsWith("/") || url.startsWith("file://", true) || fileExtensionPattern.matches(label.trim())) {
-                    withStyle(inlineCodeSpanStyle(label, c, codeSize, codeBg)) { append(label) }
+                    withStyle(inlineCodeSpanStyle(label, c, codeSize, codeBg, codeFont)) { append(label) }
                 } else inner(label)
             }
             g[6] != null -> g[6]!!.value.let { url -> appendLink(url, c, onLink) { append(url) } }
@@ -483,10 +484,11 @@ private fun AnnotatedString.Builder.appendInline(text: String, c: TrefoilColors,
 internal fun inlinePlainText(text: String): String = buildAnnotatedString { appendInline(text, TrefoilLight, 13.sp, Color.Transparent) {} }.text
 
 @Composable
-private fun rememberInline(text: String, codeSize: TextUnit = 13.sp, codeBg: Color = Tf.colors.s2): AnnotatedString {
+private fun rememberInline(text: String, codeSize: TextUnit = LocalCodeFontSizeSp.current.sp, codeBg: Color = Tf.colors.s2): AnnotatedString {
     val c = Tf.colors
+    val codeFont = LocalCodeFontFamily.current
     val uri = LocalUriHandler.current
-    return remember(text, c, codeSize, codeBg) { buildAnnotatedString { appendInline(text, c, codeSize, codeBg) { runCatching { uri.openUri(it) } } } }
+    return remember(text, c, codeSize, codeBg, codeFont) { buildAnnotatedString { appendInline(text, c, codeSize, codeBg, codeFont) { runCatching { uri.openUri(it) } } } }
 }
 
 @Composable

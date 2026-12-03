@@ -272,6 +272,13 @@ internal fun platformComicFontFamily(): FontFamily = FontFamily(
     Font(R.font.comic_neue_bold, FontWeight.Bold),
 )
 
+internal fun platformComicBoldFontFamily(): FontFamily = FontFamily(
+    Font(R.font.comic_neue_bold, FontWeight.Normal),
+    Font(R.font.comic_neue_bold, FontWeight.Medium),
+    Font(R.font.comic_neue_bold, FontWeight.SemiBold),
+    Font(R.font.comic_neue_bold, FontWeight.Bold),
+)
+
 @Composable
 internal fun platformProviderColorPainter(driver: String): Painter? = when (driver) {
     "antigravity" -> painterResource(R.drawable.ic_provider_antigravity)

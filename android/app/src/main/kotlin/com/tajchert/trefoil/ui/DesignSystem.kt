@@ -226,7 +226,7 @@ fun ProjectTile(title: String, modifier: Modifier = Modifier, size: Dp = 40.dp, 
     val base = when { size >= 36.dp -> 13.sp; size >= 24.dp -> 10.sp; else -> 9.sp }
     val fontSize = if (capFontScale) with(LocalDensity.current) { minOf(base.toDp(), 14.dp).toSp() } else base
     Box(modifier.size(size).background(Color(bg), RoundedCornerShape(radius)), contentAlignment = Alignment.Center) {
-        Text(projectInitials(title), color = Color(fg), fontSize = fontSize, fontWeight = FontWeight.Bold, fontFamily = InterFamily, letterSpacing = 0.02.sp, maxLines = 1, softWrap = !capFontScale)
+        Text(projectInitials(title), color = Color(fg), fontSize = fontSize, fontWeight = FontWeight.Bold, fontFamily = TrefoilType.uiFontFamily, letterSpacing = 0.02.sp, maxLines = 1, softWrap = !capFontScale)
     }
 }
 
@@ -270,8 +270,8 @@ fun TfChip(
         Row(Modifier.height(36.dp).padding(horizontal = if (dense) 10.dp else 14.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(if (dense) 5.dp else 8.dp)) {
             leading?.invoke()
-            Text(label, fontFamily = InterFamily, fontWeight = FontWeight.Medium, fontSize = 14.sp, maxLines = 1)
-            if (count != null) Text(count.toString(), fontFamily = InterFamily, fontWeight = FontWeight.SemiBold, fontSize = 12.sp,
+            Text(label, fontFamily = TrefoilType.uiFontFamily, fontWeight = FontWeight.Medium, fontSize = 14.sp, maxLines = 1)
+            if (count != null) Text(count.toString(), fontFamily = TrefoilType.uiFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 12.sp,
                 color = LocalContentColor.current.copy(alpha = .72f))
             trailing?.invoke()
         }

@@ -860,6 +860,7 @@ private fun AppearanceSettingsSection(
                 AppUiFont.Serif to tr("Serif", "衬线体"),
                 AppUiFont.Monospace to tr("Monospace", "等宽"),
                 AppUiFont.ComicSans to "Comic Sans",
+                AppUiFont.ComicSansBold to tr("Comic Sans Bold", "Comic Sans 粗体"),
             )
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 uiFonts.chunked(2).forEach { rowFonts ->
@@ -916,43 +917,52 @@ private fun AppearanceSettingsSection(
             val codeFonts = listOf(
                 AppCodeFont.JetBrainsMono to "JetBrains Mono",
                 AppCodeFont.SystemMono to tr("System Mono", "系统等宽"),
+                AppCodeFont.ComicSans to "Comic Sans",
+                AppCodeFont.ComicSansBold to tr("Comic Sans Bold", "Comic Sans 粗体"),
             )
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                codeFonts.forEach { (font, label) ->
-                    val isSelected = appearance.codeFont == font
-                    val family = resolveCodeFontFamily(font)
-                    Surface(
-                        onClick = { actions.onUpdateAppearance(appearance.copy(codeFont = font)) },
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (isSelected) c.accentSoft else c.s2,
-                        border = BorderStroke(1.dp, if (isSelected) c.accent else c.line),
-                        modifier = Modifier.weight(1f).focusRing(RoundedCornerShape(12.dp)).handPointer(),
-                    ) {
-                        Column(
-                            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Row(
-                                Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                codeFonts.chunked(2).forEach { rowFonts ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        rowFonts.forEach { (font, label) ->
+                            val isSelected = appearance.codeFont == font
+                            val family = resolveCodeFontFamily(font)
+                            Surface(
+                                onClick = { actions.onUpdateAppearance(appearance.copy(codeFont = font)) },
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (isSelected) c.accentSoft else c.s2,
+                                border = BorderStroke(1.dp, if (isSelected) c.accent else c.line),
+                                modifier = Modifier.weight(1f).focusRing(RoundedCornerShape(12.dp)).handPointer(),
                             ) {
-                                Text(
-                                    label,
-                                    style = TextStyle(fontFamily = family, fontWeight = FontWeight.Medium, fontSize = 13.sp),
-                                    color = c.text,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                if (isSelected) {
-                                    Icon(TfIcons.Check, null, Modifier.size(16.dp), tint = c.accent)
+                                Column(
+                                    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Row(
+                                        Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            label,
+                                            style = TextStyle(fontFamily = family, fontWeight = FontWeight.Medium, fontSize = 13.sp),
+                                            color = c.text,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        if (isSelected) {
+                                            Icon(TfIcons.Check, null, Modifier.size(16.dp), tint = c.accent)
+                                        }
+                                    }
+                                    Text(
+                                        "val n = 42",
+                                        style = TextStyle(fontFamily = family, fontSize = 12.sp),
+                                        color = c.muted,
+                                    )
                                 }
                             }
-                            Text(
-                                "val n = 42",
-                                style = TextStyle(fontFamily = family, fontSize = 12.sp),
-                                color = c.muted,
-                            )
+                        }
+                        if (rowFonts.size == 1) {
+                            Spacer(Modifier.weight(1f))
                         }
                     }
                 }

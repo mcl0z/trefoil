@@ -240,9 +240,21 @@ private val desktopComicFamily by lazy {
     }.getOrDefault(FontFamily.Cursive)
 }
 
+private val desktopComicBoldFamily by lazy {
+    runCatching {
+        FontFamily(
+            Font("font/comic_neue_bold.ttf", FontWeight.Normal),
+            Font("font/comic_neue_bold.ttf", FontWeight.Medium),
+            Font("font/comic_neue_bold.ttf", FontWeight.SemiBold),
+            Font("font/comic_neue_bold.ttf", FontWeight.Bold),
+        )
+    }.getOrDefault(FontFamily.Cursive)
+}
+
 internal fun platformInterFontFamily(): FontFamily = desktopInterFamily
 internal fun platformMonoFontFamily(): FontFamily = desktopMonoFamily
 internal fun platformComicFontFamily(): FontFamily = desktopComicFamily
+internal fun platformComicBoldFontFamily(): FontFamily = desktopComicBoldFamily
 
 @Composable
 internal fun platformProviderColorPainter(driver: String): Painter? = null

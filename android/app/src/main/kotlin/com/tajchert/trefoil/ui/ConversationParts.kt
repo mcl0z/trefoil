@@ -134,7 +134,7 @@ private fun Modifier.maxWidthFraction(fraction: Float): Modifier = layout { meas
 
 /* ---------- Work log: flat, muted rows (after T3 Code's TimelineWorkGroupRows) ---------- */
 
-internal val WorkRowText = TrefoilType.meta.copy(fontSize = 14.sp, fontWeight = FontWeight.Normal)
+internal val WorkRowText: androidx.compose.ui.text.TextStyle get() = TrefoilType.meta.copy(fontSize = 14.sp, fontWeight = FontWeight.Normal)
 
 private val WorkIcon.vector: ImageVector get() = when (this) {
     WorkIcon.Read -> TfIcons.File

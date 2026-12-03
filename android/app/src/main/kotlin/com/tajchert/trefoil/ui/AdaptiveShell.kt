@@ -160,6 +160,6 @@ internal fun ConnectionBanner(state: ClientState, reconnect: () -> Unit, modifie
         if (connecting) WorkingSpinner(size = 16.dp, color = tone) else StatusDot(tone)
         Text(message, Modifier.weight(1f).padding(vertical = 8.dp), style = TrefoilType.meta, color = c.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
         if (state.environment != null) TextButton(onClick = reconnect, enabled = !connecting && !state.busy, colors = ButtonDefaults.textButtonColors(contentColor = tone),
-            contentPadding = PaddingValues(horizontal = 12.dp)) { Text("Reconnect", fontFamily = InterFamily, fontWeight = FontWeight.SemiBold, fontSize = 14.sp) }
+            contentPadding = PaddingValues(horizontal = 12.dp)) { Text("Reconnect", fontFamily = TrefoilType.uiFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 14.sp) }
     }
 }

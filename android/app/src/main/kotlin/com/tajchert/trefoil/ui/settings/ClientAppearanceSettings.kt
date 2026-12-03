@@ -31,7 +31,8 @@ enum class AppUiFont(val wire: String) {
     SystemSans("system"),
     Serif("serif"),
     Monospace("mono"),
-    ComicSans("comic_sans");
+    ComicSans("comic_sans"),
+    ComicSansBold("comic_sans_bold");
 
     companion object {
         fun fromWire(value: String?): AppUiFont =
@@ -41,7 +42,9 @@ enum class AppUiFont(val wire: String) {
 
 enum class AppCodeFont(val wire: String) {
     JetBrainsMono("jetbrains"),
-    SystemMono("system");
+    SystemMono("system"),
+    ComicSans("comic_sans"),
+    ComicSansBold("comic_sans_bold");
 
     companion object {
         fun fromWire(value: String?): AppCodeFont =
