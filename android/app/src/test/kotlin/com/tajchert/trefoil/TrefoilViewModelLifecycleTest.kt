@@ -48,10 +48,18 @@ class TrefoilViewModelLifecycleTest {
             when (method.returnType) { java.lang.Boolean.TYPE -> true; java.lang.Long.TYPE -> 0L; else -> null }
         }
         T3Client::class.java.getDeclaredField("socket").apply { isAccessible = true }.set(client, socket)
+        // Reconnects run real HTTP on Dispatchers.IO; a fast DNS failure for the fixture host could otherwise finish an attempt
+        // inside a virtual-time step. Every request instead stays in flight until teardown, so phases follow virtual time only.
+        val http = T3Client::class.java.getDeclaredField("http").apply { isAccessible = true }
+        http.set(client, (http.get(client) as okhttp3.OkHttpClient).newBuilder()
+            .addInterceptor { offline.await(); throw java.io.IOException("Fixture network is unreachable") }.build())
         setPongAge(0)
     }
 
-    @After fun tearDown() { model.viewModelScope.cancel(); client.close() }
+    @After fun tearDown() { model.viewModelScope.cancel(); client.close(); offline.countDown() }
+
+    /** Released at teardown; until then no request of the client gets an answer or an error. */
+    private val offline = java.util.concurrent.CountDownLatch(1)
 
     private fun advance(ms: Long) = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms))
     /** When set, the fake socket answers every ping with a pong, as a healthy server does. Off by default for link-check tests. */
