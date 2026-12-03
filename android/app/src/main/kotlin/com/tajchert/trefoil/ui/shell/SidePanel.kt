@@ -1,5 +1,6 @@
 package com.tajchert.trefoil.ui.shell
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -52,6 +53,8 @@ import com.tajchert.trefoil.ui.adaptive.ShellPolicy
 import com.tajchert.trefoil.ui.adaptive.SidePanelMode
 import com.tajchert.trefoil.ui.adaptive.TfIconButton
 import com.tajchert.trefoil.ui.agentRows
+import com.tajchert.trefoil.ui.rememberAnimationsOff
+import com.tajchert.trefoil.ui.sidePanelTabTransform
 import kotlinx.coroutines.delay
 import com.tajchert.trefoil.ui.adaptive.handPointer
 import com.tajchert.trefoil.ui.adaptive.focusRing
@@ -145,6 +148,7 @@ internal fun SidePanel(
     content: @Composable (SidePanelTab) -> Unit,
 ) {
     val c = Tf.colors
+    val animationsOff = rememberAnimationsOff()
     fun labelOf(tab: SidePanelTab) = if (tab == SidePanelTab.Thread) threadLabel else tab.label
     Column(modifier.fillMaxSize().background(c.bg).paneGroup("${labelOf(selected)} side panel", PaneOrder.SidePanel)) {
         Row(Modifier.fillMaxWidth().height(64.dp).background(c.s1).padding(start = 8.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -158,7 +162,14 @@ internal fun SidePanel(
             TfIconButton(TfIcons.Close, "Close side panel", onClose, Modifier.size(48.dp), iconSize = 22.dp)
         }
         HorizontalDivider(color = c.line)
-        Box(Modifier.weight(1f).fillMaxWidth()) { content(selected) }
+        AnimatedContent(
+            targetState = selected,
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            transitionSpec = { sidePanelTabTransform(animationsOff) },
+            label = "sidePanelTabTransition",
+        ) { tab ->
+            Box(Modifier.fillMaxSize()) { content(tab) }
+        }
     }
 }
 

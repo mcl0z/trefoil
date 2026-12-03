@@ -2,6 +2,8 @@ package com.tajchert.trefoil.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -830,14 +832,31 @@ fun TrefoilApp(
                     if (issueOpen) IssueDetailContent(issues.detail, issueDetailActions { if (issuesTwoPane) navigate(ShellDestination.Threads) else { issueDetailOpen = false; if (issueFromPanel) closePanel() } }, m, issueLinkExtras)
                     else Box(m, contentAlignment = Alignment.Center) { Text("Select an issue", style = TrefoilType.preview, color = Tf.colors.muted) }
                 }
+                val animationsOff = rememberAnimationsOff()
+                val secondaryRoute = resolveSecondaryRoute(
+                    showUsage = showUsage,
+                    machines = machines,
+                    showDevServers = browserHosted || (showPorts && portsAvailable),
+                    showIssues = showIssues,
+                    showScreens = showScreens,
+                )
+                val shellRoute = resolveShellRoute(
+                    issuesTwoPane = issuesTwoPane,
+                    secondaryRoute = secondaryRoute,
+                    split = split,
+                    fullscreenViewer = fullscreenViewer,
+                    changesRoute = presentation.changesRoute && panelTab == SidePanelTab.Changes,
+                    twoPane = twoPane,
+                    showConversation = showThread && (state.selectedThreadId != null || draft != null),
+                )
                 // Every destination but the thread list and the conversation; each fills the modifier it is given.
-                val secondary: @Composable (Modifier) -> Unit = { m ->
-                    when {
-                        showUsage -> key(usageOpenRequest?.first) {
+                val secondary: @Composable (Modifier, SecondaryRoute) -> Unit = { m, route ->
+                    when (route) {
+                        SecondaryRoute.Usage -> key(usageOpenRequest?.first) {
                             UsageScreen(state, usage, if (besideRail) null else ({ navigate(ShellDestination.Threads) }), onRefreshUsage, onUsageRange, onRetryUsage,
                                 m.windowInsetsPadding(WindowInsets.systemBars), initialTab = usageTab, onAnswerAccess = onAnswerUsageAccess)
                         }
-                        machines -> Column(m.statusBarsPadding()) {
+                        SecondaryRoute.Machines -> Column(m.statusBarsPadding()) {
                             ConnectionBanner(state, onReconnect)
                             MachinesScreen(state, savedEnvironments, { navigate(ShellDestination.Threads); onConnect(it) }, onForget, { pairing = true }, { sshConnecting = true },
                                 { onDisconnect(); navigate(ShellDestination.Machines); showThread = false },
@@ -846,40 +865,50 @@ fun TrefoilApp(
                                 onAllowLocalHttp = { environment, allowed -> onAllowLocalNetworkHttp(environment.id, allowed) }, onOpenUsage = shell.onUsage)
                         }
                         // The browser page, or the server list: one surface shared with the side panel's Preview tab.
-                        browserHosted || (showPorts && portsAvailable) -> Column(m.windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Vertical))) {
+                        SecondaryRoute.DevServers -> Column(m.windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Vertical))) {
                             ConnectionBanner(state, onReconnect)
                             devServersSurface(Modifier.weight(1f))
                         }
                         // One pane: the list, or on a phone the opened detail in its place.
-                        showIssues -> Column(m.windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Vertical))) {
+                        SecondaryRoute.Issues -> Column(m.windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Vertical))) {
                             ConnectionBanner(state, onReconnect)
-                            if (issueOpen) issueDetail(Modifier.weight(1f)) else issueList(Modifier.weight(1f))
+                            AnimatedContent(
+                                targetState = issueOpen,
+                                modifier = Modifier.weight(1f).fillMaxWidth(),
+                                transitionSpec = {
+                                    contentTransformFor(if (targetState) TransitionMotion.Push else TransitionMotion.Pop, animationsOff)
+                                },
+                                label = "issueDetailTransition",
+                            ) { open ->
+                                Box(Modifier.fillMaxSize().background(c.bg)) {
+                                    if (open) issueDetail(Modifier.fillMaxSize()) else issueList(Modifier.fillMaxSize())
+                                }
+                            }
                         }
-                        showScreens -> Column(m.then(if (screenFullscreen) Modifier else Modifier.windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Vertical)))) {
+                        SecondaryRoute.Screens -> Column(m.then(if (screenFullscreen) Modifier else Modifier.windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Vertical)))) {
                             if (!screenFullscreen) ConnectionBanner(state, onReconnect)
                             screensSurface(Modifier.weight(1f))
                         }
-                        else -> Unit
                     }
                 }
                 // A destination beside the rail is the detail pane of the TalkBack order, named after the destination.
                 val secondaryModifier = Modifier.fillMaxSize().then(if (twoPane) Modifier.paneGroup(detailPaneTitle(destination, null), PaneOrder.Detail) else Modifier)
-                val content: @Composable (Modifier) -> Unit = { modifier -> Box(modifier) { shellContentState.SaveableStateProvider("shell-content") {
-                    when {
+                val renderRoute: @Composable (ShellRoute) -> Unit = { target ->
+                    when (target) {
                         // A separating hinge splits every destination: Threads' start region on the left (a brand panel without a machine), the destination on the right.
                         // Issues beside the rail or drawer: the list and the opened issue side by side, with a width of their own (not the thread list's).
-                        issuesTwoPane -> ShellPanes(policy.copy(listCollapsible = false), panes, issuesPaneState, banner = { ConnectionBanner(state, onReconnect) },
+                        ShellRoute.IssuesTwoPane -> ShellPanes(policy.copy(listCollapsible = false), panes, issuesPaneState, banner = { ConnectionBanner(state, onReconnect) },
                             list = { issueList(Modifier.fillMaxSize().statusBarsPadding().paneGroup("Issues", PaneOrder.List)) },
                             detail = { issueDetail(Modifier.fillMaxSize().statusBarsPadding().windowInsetsPadding(BottomBarsAndIme).paneGroup(detailPaneTitle(destination, null), PaneOrder.Detail)) })
-                        secondaryHosted && split && !fullscreenViewer -> ShellPanes(policy, panes, listState, banner = {},
-                            list = { if (connected) list(Modifier.fillMaxSize()) else BrandPanel(Modifier.fillMaxSize()) }, detail = { secondary(secondaryModifier) })
-                        secondaryHosted -> secondary(secondaryModifier)
+                        is ShellRoute.SecondarySplit -> ShellPanes(policy, panes, listState, banner = {},
+                            list = { if (connected) list(Modifier.fillMaxSize()) else BrandPanel(Modifier.fillMaxSize()) }, detail = { secondary(secondaryModifier, target.route) })
+                        is ShellRoute.Secondary -> secondary(secondaryModifier, target.route)
                         // Narrow windows: Changes is a full-screen route over the conversation, with a back arrow.
-                        presentation.changesRoute && panelTab == SidePanelTab.Changes -> Column(Modifier.fillMaxSize().statusBarsPadding().windowInsetsPadding(BottomBarsAndIme)) {
+                        ShellRoute.Changes -> Column(Modifier.fillMaxSize().statusBarsPadding().windowInsetsPadding(BottomBarsAndIme)) {
                             ConnectionBanner(state, onReconnect)
                             changesSurface(Modifier.weight(1f), closePanel)
                         }
-                        twoPane -> ShellPanes(policy, panes, listState, banner = { ConnectionBanner(state, onReconnect) },
+                        ShellRoute.TwoPane -> ShellPanes(policy, panes, listState, banner = { ConnectionBanner(state, onReconnect) },
                             list = { list(Modifier.fillMaxSize()) }, detail = { detail(Modifier.fillMaxSize()) }, transient = transient,
                             sidePanel = if (docked && panelTab != null) ({
                                 SidePanel(panelTabs, panelTab, panelDisabled, openPanelTab, closePanelToToggle, panelTabsFocus,
@@ -892,7 +921,7 @@ fun TrefoilApp(
                                         // The read-only inspector of a subagent or side chat; its header actions are offered to the tab bar while it shows.
                                         SidePanelTab.Thread -> inspectorThreadId?.let { id ->
                                             val addToChat = addToChatReference(state, id)
-                                            PanelActionsEffect(panelHost, true, listOfNotNull(PanelAction(InspectorIcons.Maximize, "Maximize thread", true) { maximizeInspector(id) },
+                                            PanelActionsEffect(panelHost, panelTab == SidePanelTab.Thread, listOfNotNull(PanelAction(InspectorIcons.Maximize, "Maximize thread", true) { maximizeInspector(id) },
                                                 addToChat?.let { insert -> PanelAction(TfIcons.Link, "Add to chat", true) { referenceInsert = insert } }))
                                             InspectorThreadPane(state, id, inspectorKind, onRetry = { onOpenInspector(id) }, onMaximize = { maximizeInspector(id) }, onClose = leaveInspector, modifier = Modifier.fillMaxSize())
                                         }
@@ -902,8 +931,25 @@ fun TrefoilApp(
                                     }
                                 }
                             }) else null)
-                        showThread && (state.selectedThreadId != null || draft != null) -> detail(Modifier.fillMaxSize())
-                        else -> list(Modifier.fillMaxSize())
+                        ShellRoute.Conversation -> detail(Modifier.fillMaxSize())
+                        ShellRoute.ThreadList -> list(Modifier.fillMaxSize())
+                    }
+                }
+                val content: @Composable (Modifier) -> Unit = { modifier -> Box(modifier) { shellContentState.SaveableStateProvider("shell-content") {
+                    // A separating hinge splits the window into two regions; avoid wrapping both sides in an outer AnimatedContent whose bounds span the hinge.
+                    if (split) {
+                        renderRoute(shellRoute)
+                    } else {
+                        AnimatedContent(
+                            targetState = shellRoute,
+                            modifier = Modifier.fillMaxSize(),
+                            transitionSpec = {
+                                contentTransformFor(shellTransitionMotion(initialState, targetState, besideRail), animationsOff)
+                            },
+                            label = "shellRouteTransition",
+                        ) { target ->
+                            Box(Modifier.fillMaxSize().background(c.bg)) { renderRoute(target) }
+                        }
                     }
                 } } }
                 CompositionLocalProvider(LocalCompactHeight provides policy.compactHeight) {
