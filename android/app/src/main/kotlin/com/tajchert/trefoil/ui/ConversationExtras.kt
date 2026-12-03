@@ -11,6 +11,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import com.tajchert.trefoil.core.model.ConversationMessage
+import com.tajchert.trefoil.core.model.RuntimeMode
 import com.tajchert.trefoil.core.model.ThreadSummary
 import com.tajchert.trefoil.core.session.ProjectEntryMatch
 import com.tajchert.trefoil.core.session.RollbackTarget
@@ -25,6 +26,7 @@ import kotlinx.coroutines.launch
  * cleanly without breaking existing composable signatures or tests.
  */
 data class ConversationExtrasUi(
+    val onSetRuntimeMode: ((RuntimeMode) -> Unit)? = null,
     val onSetInteractionMode: ((String) -> Unit)? = null,
     val onApproveProposedPlan: ((planId: String?, planMarkdown: String) -> Unit)? = null,
     val resolveRollbackTarget: ((ConversationMessage) -> RollbackTarget?)? = null,

@@ -5,11 +5,15 @@ package com.tajchert.trefoil.ui
 
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
@@ -76,6 +80,7 @@ internal fun ThreadActionsDropdown(
         var rename by rememberSaveable { mutableStateOf(false) }
         var title by rememberSaveable(thread.title) { mutableStateOf(thread.title) }
         var snooze by rememberSaveable { mutableStateOf(false) }
+        var runtimeModeOpen by rememberSaveable { mutableStateOf(false) }
         var confirmDelete by rememberSaveable { mutableStateOf(false) }
         val clipboard = LocalClipboardManager.current
         val context = LocalContext.current
@@ -99,7 +104,28 @@ internal fun ThreadActionsDropdown(
             if (onChangeProject != null) {
                 DropdownMenuItem(text = { Text(tr("Change project…", "更换项目…")) }, leadingIcon = { Icon(TfIcons.File, null, Modifier.size(18.dp)) }, onClick = { close(); onChangeProject() })
             }
-            val onSetInteractionMode = LocalConversationExtras.current.onSetInteractionMode
+            val extras = LocalConversationExtras.current
+            val onSetRuntimeMode = extras.onSetRuntimeMode
+            val canSetRuntimeMode = onSetRuntimeMode != null && thread.id == state.selectedThreadId
+            if (canSetRuntimeMode) {
+                val currentRuntimeMode = state.selectedRuntimeMode
+                DropdownMenuItem(
+                    text = {
+                        Column {
+                            Text(tr("Permissions", "运行权限"))
+                            Text(
+                                currentRuntimeMode?.label ?: tr("Not set", "未设置"),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Tf.colors.muted,
+                            )
+                        }
+                    },
+                    leadingIcon = { Icon(currentRuntimeMode?.icon ?: TfIcons.Shield, null, Modifier.size(18.dp), tint = Tf.colors.muted) },
+                    enabled = writable && state.canWrite,
+                    onClick = { close(); runtimeModeOpen = true },
+                )
+            }
+            val onSetInteractionMode = extras.onSetInteractionMode
             val canTogglePlan = onSetInteractionMode != null && thread.id == state.selectedThreadId
             if (canTogglePlan) {
                 val isPlan = parseInteractionMode(thread.interactionMode) == ThreadInteractionMode.Plan
@@ -118,10 +144,10 @@ internal fun ThreadActionsDropdown(
                     leadingIcon = { Icon(TfIcons.Reasoning, null, Modifier.size(18.dp), tint = if (isPlan) Tf.colors.accent else Tf.colors.muted) },
                     trailingIcon = if (isPlan) ({ Icon(TfIcons.Check, tr("Enabled", "已开启"), Modifier.size(18.dp), tint = Tf.colors.accent) }) else null,
                     enabled = writable && state.canWrite,
-                    onClick = { close(); onSetInteractionMode?.invoke(nextMode.wire) },
+                    onClick = { close(); onSetInteractionMode.invoke(nextMode.wire) },
                 )
             }
-            if (onOpenAgents != null || onOpenChanges != null || onContinueElsewhere != null || onChangeProject != null || canTogglePlan) HorizontalDivider()
+            if (onOpenAgents != null || onOpenChanges != null || onContinueElsewhere != null || onChangeProject != null || canSetRuntimeMode || canTogglePlan) HorizontalDivider()
             DropdownMenuItem(text = { Text(if (thread.settledOverride == "settled") tr("Un-settle", "恢复对话") else tr("Settle", "结束对话")) }, enabled = writable,
                 onClick = { act(if (thread.settledOverride == "settled") ThreadAction.Unsettle else ThreadAction.Settle) })
             DropdownMenuItem(text = { Text(if (thread.pinnedAt != null) tr("Unpin", "取消置顶") else tr("Pin", "置顶")) }, enabled = configured,
@@ -144,6 +170,42 @@ internal fun ThreadActionsDropdown(
                 text = { Text(tr("Delete thread…", "删除对话…"), color = Tf.colors.red) },
                 enabled = canManageDeleted,
                 onClick = { close(); confirmDelete = true },
+            )
+        }
+        if (runtimeModeOpen && LocalConversationExtras.current.onSetRuntimeMode != null) {
+            val currentMode = state.selectedRuntimeMode
+            val setRuntime = LocalConversationExtras.current.onSetRuntimeMode
+            AlertDialog(
+                onDismissRequest = { runtimeModeOpen = false },
+                title = { Text(tr("Permissions", "运行权限")) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        allowedRuntimeModes(state.selectedModel).forEach { option ->
+                            val selected = option == currentMode
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable(enabled = writable && state.canWrite) {
+                                        runtimeModeOpen = false
+                                        setRuntime?.invoke(option)
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Icon(option.icon, null, Modifier.size(18.dp), tint = if (selected) Tf.colors.accent else Tf.colors.muted)
+                                Column(Modifier.weight(1f)) {
+                                    Text(option.label, style = MaterialTheme.typography.bodyMedium, color = Tf.colors.text)
+                                    Text(option.description, style = MaterialTheme.typography.labelSmall, color = Tf.colors.muted)
+                                }
+                                if (selected) Icon(TfIcons.Check, tr("Selected", "已选择"), Modifier.size(18.dp), tint = Tf.colors.accent)
+                            }
+                        }
+                    }
+                },
+                confirmButton = {},
+                dismissButton = { TextButton(onClick = { runtimeModeOpen = false }) { Text(tr("Cancel", "取消")) } },
             )
         }
         if (confirmDelete) DeleteThreadConfirmDialog(

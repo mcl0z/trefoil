@@ -292,6 +292,7 @@ class MainActivity : ComponentActivity() {
             }
             val conversationExtrasUi = remember(model) {
                 ConversationExtrasUi(
+                    onSetRuntimeMode = model::setRuntimeMode,
                     onSetInteractionMode = model::setInteractionMode,
                     onApproveProposedPlan = model::approveProposedPlan,
                     resolveRollbackTarget = model::resolveRollbackTarget,

@@ -1497,14 +1497,16 @@ private fun ComposerPickers(
             TfIconPill(TfIcons.effort(effortBarCount(choices.indexOfFirst { it.id == effort.id }, choices.size)), { onModelOpenChange(true) },
                 enabled = enabled && state.models.isNotEmpty(), contentDescription = "${reasoning.label.ifBlank { fallbackReasoning }}$effortSeparator${effort.label}")
         }
-        Box {
-            TfIconPill(mode?.icon ?: TfIcons.Shield, { modeOpen = true }, enabled = enabled, contentDescription = tr("Runtime mode: ${mode?.label ?: "not set"}", "运行模式：${mode?.label ?: "未设置"}"))
-            DropdownMenu(modeOpen, { modeOpen = false }) {
-                allowedRuntimeModes(model).forEach { option ->
-                    DropdownMenuItem(text = { Column { Text(option.label); Text(option.description, style = MaterialTheme.typography.labelSmall, color = c.muted) } },
-                        leadingIcon = { Icon(option.icon, null, Modifier.size(18.dp), tint = c.muted) },
-                        onClick = { modeOpen = false; onSetRuntimeMode(option) },
-                        trailingIcon = { if (option == mode) Icon(TfIcons.Check, tr("Selected", "已选择"), Modifier.size(18.dp)) })
+        if (draft != null) {
+            Box {
+                TfIconPill(mode?.icon ?: TfIcons.Shield, { modeOpen = true }, enabled = enabled, contentDescription = tr("Runtime mode: ${mode?.label ?: "not set"}", "运行模式：${mode?.label ?: "未设置"}"))
+                DropdownMenu(modeOpen, { modeOpen = false }) {
+                    allowedRuntimeModes(model).forEach { option ->
+                        DropdownMenuItem(text = { Column { Text(option.label); Text(option.description, style = MaterialTheme.typography.labelSmall, color = c.muted) } },
+                            leadingIcon = { Icon(option.icon, null, Modifier.size(18.dp), tint = c.muted) },
+                            onClick = { modeOpen = false; onSetRuntimeMode(option) },
+                            trailingIcon = { if (option == mode) Icon(TfIcons.Check, tr("Selected", "已选择"), Modifier.size(18.dp)) })
+                    }
                 }
             }
         }
