@@ -777,7 +777,7 @@ fun TrefoilApp(
                                     },
                                     actions = {
                                         if (selectedThreadActionsVisible(twoPane, showThread, draft, state.selectedThreadId)) {
-                                            if (pill != null && budget.agentsChip) AgentsChip(pill, openAgents)
+                                            if (twoPane && pill != null && budget.agentsChip) AgentsChip(pill, openAgents)
                                             if (portsAvailable && budget.serversChip) ThreadPortsChip(threadServers, onClick = openServers)
                                             if (prChipInHeader) PullRequestChip(state.threadPullRequests, live, pullRequests, openPullRequest)
                                             if (budget.issuesChip) ThreadIssueChip(issueLinks, onClick = { showIssueLinks = true })

@@ -165,6 +165,52 @@ internal fun liveWorkLabel(activity: ToolActivity): String {
     return workEntryLabel(activity)
 }
 
+private val liveStatusFilePathRegex = Regex("""(?i)"(?:path|file_path|filePath|target_file|targetFile)"\s*:\s*"([^"]+)"""")
+
+private fun conciseFileBasename(raw: String?): String? {
+    val trimmed = raw?.trim()?.trim('"', '\'', '`')?.substringBefore('#')?.substringBefore('?')?.trim()
+        ?.takeIf { it.isNotEmpty() } ?: return null
+    val base = trimmed.substringAfterLast('/').substringAfterLast('\\').trim()
+    return base.takeIf { it.isNotEmpty() }
+}
+
+private fun ToolActivity.conciseTargetFileName(): String? =
+    conciseFileBasename(fileName)
+        ?: conciseFileBasename(readPath)
+        ?: input?.let { liveStatusFilePathRegex.find(it)?.groupValues?.getOrNull(1) }?.let(::conciseFileBasename)
+
+/**
+ * Concise status label for the unified bottom live-shimmer row:
+ * - Commands omit long arguments ("Running command…" / "执行命令中…").
+ * - File writes/edits/reads append only the short filename (basename), never full paths.
+ */
+internal fun conciseLiveToolStatusLabel(activity: ToolActivity): String {
+    val file = activity.conciseTargetFileName()
+    return when (workEntryIcon(activity)) {
+        WorkIcon.Command -> l10n("Running command…", "执行命令中…")
+        WorkIcon.Edit -> {
+            val isWrite = activity.title.contains("write", ignoreCase = true) ||
+                activity.title.contains("create", ignoreCase = true) ||
+                activity.detail.contains("create", ignoreCase = true)
+            when {
+                isWrite && file != null -> l10n("Writing $file", "正在写文件 $file")
+                isWrite -> l10n("Writing file…", "正在写文件…")
+                file != null -> l10n("Editing $file", "正在改文件 $file")
+                else -> l10n("Editing file…", "正在改文件…")
+            }
+        }
+        WorkIcon.Read -> if (file != null) l10n("Reading $file", "读取文件 $file") else l10n("Reading file…", "读取文件中…")
+        WorkIcon.CodeSearch -> l10n("Searching code…", "搜索代码中…")
+        WorkIcon.WebSearch -> l10n("Searching web…", "搜索网页中…")
+        WorkIcon.Browser -> l10n("Browsing…", "浏览网页中…")
+        WorkIcon.Device -> l10n("Checking device…", "操作设备中…")
+        WorkIcon.Agent -> l10n("Running agent…", "运行子代理中…")
+        WorkIcon.Html -> l10n("Rendering preview…", "渲染预览中…")
+        WorkIcon.Reasoning -> l10n("Thinking", "思考中")
+        WorkIcon.Other, WorkIcon.Mixed, WorkIcon.Error -> l10n("Running tool…", "运行工具中…")
+    }
+}
+
 /** Port of T3 `liveThoughtLine`: a leading **Heading** line wins, else the first sentence; markdown markers are stripped. */
 internal fun thoughtPreview(markdown: String): String {
     val source = markdown.take(maxThoughtSource)

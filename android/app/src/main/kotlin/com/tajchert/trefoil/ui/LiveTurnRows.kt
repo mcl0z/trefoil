@@ -164,6 +164,87 @@ internal fun ComposerWorkTimerPill(
 }
 
 /**
+ * Compact clickable pill perched next to [ComposerWorkTimerPill] on the top-left composer border,
+ * showing the live/settled subagent count and opening the Agents sheet on tap.
+ */
+@Composable
+internal fun ComposerAgentsPill(
+    pill: SubagentPill,
+    running: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val c = Tf.colors
+    val animationsOff = rememberAnimationsOff()
+    val dotAlpha = if (!running || animationsOff) {
+        0.9f
+    } else {
+        val pulse by rememberInfiniteTransition(label = "composer-agents-pulse").animateFloat(
+            initialValue = 0.42f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1000, easing = LinearEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "composer-agents-dot",
+        )
+        pulse
+    }
+    val displayLabel = if (pill.label.endsWith(" done")) {
+        tr(pill.label, "${pill.label.removeSuffix(" done")} 已完成")
+    } else {
+        pill.label
+    }
+    Surface(
+        onClick = onClick,
+        modifier = modifier
+            .testTag("composer-agents-pill")
+            .focusRing(CircleShape)
+            .handPointer()
+            .semantics(mergeDescendants = true) {
+                contentDescription = pill.accessibilityLabel
+            },
+        shape = CircleShape,
+        color = c.s2,
+        contentColor = c.text,
+        border = BorderStroke(1.dp, if (running) c.blue.copy(alpha = 0.45f) else c.line),
+        shadowElevation = 1.dp,
+    ) {
+        Row(
+            Modifier.height(20.dp).padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            if (running) {
+                Box(
+                    Modifier
+                        .size(5.dp)
+                        .graphicsLayer { alpha = dotAlpha }
+                        .clip(CircleShape)
+                        .background(c.blue),
+                )
+            }
+            Icon(
+                TfIcons.Agents,
+                contentDescription = null,
+                modifier = Modifier.size(12.dp),
+                tint = if (running) c.blue else c.muted,
+            )
+            Text(
+                text = displayLabel,
+                style = TrefoilType.meta.copy(
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    fontFeatureSettings = "tnum",
+                ),
+                color = c.text.copy(alpha = 0.86f),
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+/**
  * Work that outlives the parent's turn (T3 mobile background status): its title, one line per task, and Details for the
  * Agents sheet. Subagent lines mirror T3 Code's SubagentTimelineLink (avatar + status dot + live progress + tabular timer)
  * and open their child thread. Stop stays per agent in the sheet.

@@ -698,23 +698,26 @@ internal fun Conversation(
                         val unifiedLiveStatus = when {
                             state.activeRunId == null || turnEnded || state.requests.isNotEmpty() -> null
                             streaming -> LiveStatusSnapshot(label = l10n("Writing…", "正在回复…"), icon = TfIcons.Edit)
-                            activeTailTool != null -> LiveStatusSnapshot(
-                                label = liveWorkLabel(activeTailTool),
-                                icon = when (workEntryIcon(activeTailTool)) {
-                                    WorkIcon.Read -> TfIcons.File
-                                    WorkIcon.Edit -> TfIcons.Edit
-                                    WorkIcon.Command -> TfIcons.Terminal
-                                    WorkIcon.CodeSearch -> TfIcons.Search
-                                    WorkIcon.WebSearch, WorkIcon.Browser -> TfIcons.Globe
-                                    WorkIcon.Device -> TfIcons.Screens
-                                    WorkIcon.Agent -> TfIcons.Agents
-                                    WorkIcon.Html -> TfIcons.Scan
-                                    WorkIcon.Other -> TfIcons.Wrench
-                                    WorkIcon.Mixed -> TfIcons.Hammer
-                                    WorkIcon.Reasoning -> TfIcons.Reasoning
-                                    WorkIcon.Error -> TfIcons.Alert
-                                },
-                            )
+                            activeTailTool != null -> {
+                                val toolIconKind = workEntryIcon(activeTailTool)
+                                LiveStatusSnapshot(
+                                    label = conciseLiveToolStatusLabel(activeTailTool),
+                                    icon = when (toolIconKind) {
+                                        WorkIcon.Read -> TfIcons.File
+                                        WorkIcon.Edit -> TfIcons.Edit
+                                        WorkIcon.Command -> TfIcons.Terminal
+                                        WorkIcon.CodeSearch -> TfIcons.Search
+                                        WorkIcon.WebSearch, WorkIcon.Browser -> TfIcons.Globe
+                                        WorkIcon.Device -> TfIcons.Screens
+                                        WorkIcon.Agent -> TfIcons.Agents
+                                        WorkIcon.Html -> TfIcons.Scan
+                                        WorkIcon.Other -> TfIcons.Wrench
+                                        WorkIcon.Mixed -> TfIcons.Hammer
+                                        WorkIcon.Reasoning -> TfIcons.Reasoning
+                                        WorkIcon.Error -> TfIcons.Alert
+                                    },
+                                )
+                            }
                             else -> liveTurn.thinkingLabel?.let { LiveStatusSnapshot(label = it, icon = TfIcons.Reasoning) }
                         }
                         val entryRow: @Composable (ConversationEntry, Dp) -> Unit = { entry, topSpacing ->
@@ -870,14 +873,21 @@ internal fun Conversation(
                         Column {
                             if (!providerSubagent && onOpenThread != null && sideChats.isNotEmpty()) ReadingDock(phoneHorizontal = 12.dp, top = 4.dp) { SideChatsRow(sideChats, onOpenThread, onDelete = deleteSideChat) }
                             if (providerSubagent) ReadOnlySubagentBar(thread!!, clock, onOpenParent)
-                            else ConversationComposer(state, draft, text, ::editText, submitted != null || composerAttachments.uploading, stopPending, onSetRuntimeMode, onSetModel, onSetModelOption, onSetModelFavorite,
-                                stop = interrupt, onSend = { mode -> submit(text, mode) }, canWriteNow = rawState.canWrite, queueBusy = stopKey(state.environment?.id, state.selectedThreadId) in queueOperationKeys, onCancelQueued = onCancelQueued, onSteerQueued = onSteerQueued, onResumeQueue = onResumeQueue, promptSuggestions = promptSuggestions,
-                                sideInFlight = sideChat.inFlight, sideNotice = sideNotice, onStartSideChat = ::startSideChat, sendHeldNotice = WORKSPACE_MISSING_SEND_NOTICE.takeIf { workspaceHold },
-                                pendingAttachments = pendingAttachments, uploadProgress = composerAttachments.uploadProgress, attachmentError = composerAttachments.error,
-                                onAddAttachmentUris = { uris -> composerAttachments.onAddUris(attachmentKey, uris) },
-                                onRemoveAttachment = { id -> composerAttachments.onRemove(attachmentKey, id) },
-                                requestFocusOnExpand = pendingComposerFocus, onFocusRequestConsumed = { pendingComposerFocus = false },
-                                activeWorkStartedAt = if (state.activeRunId != null && !turnEnded && draft == null) turnStartedAt else null)
+                            else {
+                                val composerRoster = remember(state.runs, state.subagents) { subagentRoster(state.runs, state.subagents) }
+                                val composerAgentsPill = remember(composerRoster) { subagentPill(composerRoster) }
+                                ConversationComposer(state, draft, text, ::editText, submitted != null || composerAttachments.uploading, stopPending, onSetRuntimeMode, onSetModel, onSetModelOption, onSetModelFavorite,
+                                    stop = interrupt, onSend = { mode -> submit(text, mode) }, canWriteNow = rawState.canWrite, queueBusy = stopKey(state.environment?.id, state.selectedThreadId) in queueOperationKeys, onCancelQueued = onCancelQueued, onSteerQueued = onSteerQueued, onResumeQueue = onResumeQueue, promptSuggestions = promptSuggestions,
+                                    sideInFlight = sideChat.inFlight, sideNotice = sideNotice, onStartSideChat = ::startSideChat, sendHeldNotice = WORKSPACE_MISSING_SEND_NOTICE.takeIf { workspaceHold },
+                                    pendingAttachments = pendingAttachments, uploadProgress = composerAttachments.uploadProgress, attachmentError = composerAttachments.error,
+                                    onAddAttachmentUris = { uris -> composerAttachments.onAddUris(attachmentKey, uris) },
+                                    onRemoveAttachment = { id -> composerAttachments.onRemove(attachmentKey, id) },
+                                    requestFocusOnExpand = pendingComposerFocus, onFocusRequestConsumed = { pendingComposerFocus = false },
+                                    activeWorkStartedAt = if (state.activeRunId != null && !turnEnded && draft == null) turnStartedAt else null,
+                                    agentsPill = if (draft == null && onOpenAgents != null) composerAgentsPill else null,
+                                    agentsRunning = (composerRoster?.liveCount ?: 0) > 0,
+                                    onOpenAgents = onOpenAgents)
+                            }
                         }
                     }
                 }
@@ -994,6 +1004,10 @@ internal fun ConversationComposer(
     onFocusRequestConsumed: () -> Unit = {},
     /** Non-null while the active turn is running: shows a compact elapsed timer pill perched on the top-left composer border. */
     activeWorkStartedAt: Long? = null,
+    /** Non-null when subagents exist for this turn: shows a clickable subagent count pill next to the work timer pill. */
+    agentsPill: SubagentPill? = null,
+    agentsRunning: Boolean = false,
+    onOpenAgents: (() -> Unit)? = null,
 ) {
     val c = Tf.colors
     val compactHeight = LocalCompactHeight.current
@@ -1172,18 +1186,24 @@ internal fun ConversationComposer(
         if (slashMenuVisible) SlashCommandMenu(slashItems, ::selectSlashItem)
         ComposerMentionHost(activeMentionTrigger, activeProjectPath, state.threads, state.selectedThreadId, ::selectMentionItem)
         val showWorkTimerPill = activeWorkStartedAt != null
+        val showAgentsPill = agentsPill != null && onOpenAgents != null
+        val showAnyBorderPill = showWorkTimerPill || showAgentsPill
         var lastWorkStartedAt by remember { mutableStateOf(activeWorkStartedAt) }
         if (activeWorkStartedAt != null) lastWorkStartedAt = activeWorkStartedAt
+        var lastAgentsPill by remember { mutableStateOf(agentsPill) }
+        if (agentsPill != null) lastAgentsPill = agentsPill
+        var lastAgentsRunning by remember { mutableStateOf(agentsRunning) }
+        if (agentsPill != null) lastAgentsRunning = agentsRunning
         val pillTopOverhang by animateDpAsState(
-            targetValue = if (showWorkTimerPill) 10.dp else 0.dp,
+            targetValue = if (showAnyBorderPill) 10.dp else 0.dp,
             animationSpec = tween(if (reducedMotion) 0 else 180, easing = ComposerEmphasizedDecelerate),
             label = "work-timer-overhang",
         )
         val hasTopChips = split.citations.isNotEmpty() || split.references.isNotEmpty() || pendingAttachments.isNotEmpty()
         val fieldTopPadding by animateDpAsState(
             targetValue = when {
-                compactHeight -> if (showWorkTimerPill && !hasTopChips) 12.dp else 10.dp
-                else -> if (showWorkTimerPill && !hasTopChips) 16.dp else 14.dp
+                compactHeight -> if (showAnyBorderPill && !hasTopChips) 12.dp else 10.dp
+                else -> if (showAnyBorderPill && !hasTopChips) 16.dp else 14.dp
             },
             animationSpec = tween(if (reducedMotion) 0 else 180, easing = ComposerEmphasizedDecelerate),
             label = "composer-field-top-padding",
@@ -1238,16 +1258,38 @@ internal fun ConversationComposer(
                     }
                 }
             }
-            androidx.compose.animation.AnimatedVisibility(
-                visible = showWorkTimerPill,
+            Row(
                 modifier = Modifier.align(Alignment.TopStart).padding(start = 18.dp),
-                enter = if (reducedMotion) EnterTransition.None else fadeIn(tween(180, easing = ComposerEmphasizedDecelerate)) +
-                    scaleIn(spring(dampingRatio = 0.78f, stiffness = 480f), initialScale = 0.86f),
-                exit = if (reducedMotion) ExitTransition.None else fadeOut(tween(120, easing = ComposerEmphasizedAccelerate)) +
-                    scaleOut(tween(130, easing = ComposerEmphasizedAccelerate), targetScale = 0.88f),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                lastWorkStartedAt?.let { startedAt ->
-                    ComposerWorkTimerPill(startedAt = startedAt)
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = showWorkTimerPill,
+                    enter = if (reducedMotion) EnterTransition.None else fadeIn(tween(180, easing = ComposerEmphasizedDecelerate)) +
+                        scaleIn(spring(dampingRatio = 0.78f, stiffness = 480f), initialScale = 0.86f),
+                    exit = if (reducedMotion) ExitTransition.None else fadeOut(tween(120, easing = ComposerEmphasizedAccelerate)) +
+                        scaleOut(tween(130, easing = ComposerEmphasizedAccelerate), targetScale = 0.88f),
+                ) {
+                    lastWorkStartedAt?.let { startedAt ->
+                        ComposerWorkTimerPill(startedAt = startedAt)
+                    }
+                }
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = showAgentsPill,
+                    enter = if (reducedMotion) EnterTransition.None else fadeIn(tween(180, easing = ComposerEmphasizedDecelerate)) +
+                        scaleIn(spring(dampingRatio = 0.78f, stiffness = 480f), initialScale = 0.86f),
+                    exit = if (reducedMotion) ExitTransition.None else fadeOut(tween(120, easing = ComposerEmphasizedAccelerate)) +
+                        scaleOut(tween(130, easing = ComposerEmphasizedAccelerate), targetScale = 0.88f),
+                ) {
+                    val activePill = lastAgentsPill
+                    val openAction = onOpenAgents
+                    if (activePill != null && openAction != null) {
+                        ComposerAgentsPill(
+                            pill = activePill,
+                            running = lastAgentsRunning,
+                            onClick = openAction,
+                        )
+                    }
                 }
             }
         }
