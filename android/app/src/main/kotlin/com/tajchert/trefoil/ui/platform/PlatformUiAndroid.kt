@@ -265,6 +265,13 @@ internal fun platformMonoFontFamily(): FontFamily = FontFamily(
     Font(R.font.jetbrains_mono, FontWeight.SemiBold, variationSettings = FontVariation.Settings(FontVariation.weight(600))),
 )
 
+internal fun platformComicFontFamily(): FontFamily = FontFamily(
+    Font(R.font.comic_neue, FontWeight.Normal),
+    Font(R.font.comic_neue, FontWeight.Medium),
+    Font(R.font.comic_neue_bold, FontWeight.SemiBold),
+    Font(R.font.comic_neue_bold, FontWeight.Bold),
+)
+
 @Composable
 internal fun platformProviderColorPainter(driver: String): Painter? = when (driver) {
     "antigravity" -> painterResource(R.drawable.ic_provider_antigravity)

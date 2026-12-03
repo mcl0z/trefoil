@@ -84,34 +84,71 @@ internal fun providerInstances(providers: List<JsonObject>): List<ProviderInstan
 }
 
 private val ACTIVITY_RUN_STATUSES = setOf("preparing", "starting", "running", "waiting")
+private val PROVIDER_STARTING_RUN_STATUSES = setOf("starting", "running")
 
 internal fun conversationRuns(projection: JsonObject): List<ConversationRun> {
     val turns = projection.objects("providerTurns")
+    val sessions = projection.objects("providerSessions")
+    val turnItems = projection.objects("turnItems")
+    val threadId = projection.obj("thread").optionalText("id")
     val runs = projection.objects("runs")
-    val presentedLatestId = usageLimitRunPresentedAsLatest(runs, projection.objects("turnItems"), providerSessionError(projection))?.string("id")
-    return runs.map { run -> conversationRun(run, turns).copy(presentedAsLatest = run.string("id") == presentedLatestId) }
+    val presentedLatestId = usageLimitRunPresentedAsLatest(runs, turnItems, providerSessionError(projection))?.string("id")
+    return runs.map { run ->
+        conversationRun(run, turns, sessions, turnItems, threadId)
+            .copy(presentedAsLatest = run.string("id") == presentedLatestId)
+    }
 }
 
-/** T3 `summarizeThreadRun.turnEnded` via `latestProviderTurnForAttempt`: an activity run whose latest turn settled. */
-private fun runTurnEnded(run: JsonObject, turns: List<JsonObject>): Boolean {
-    if (run.string("status") !in ACTIVITY_RUN_STATUSES) return false
-    val attemptId = run.optionalText("activeAttemptId") ?: return false
-    val latest = turns.filter { it.string("runAttemptId") == attemptId }.maxByOrNull { it.ordinal() ?: 0 } ?: return false
-    return latest.string("status") != "pending" && latest.string("status") != "running"
+/** T3 `latestProviderTurnForAttempt`: the active attempt's latest provider turn status. */
+private fun latestRunTurnStatus(run: JsonObject, turns: List<JsonObject>): String? {
+    if (run.string("status") !in ACTIVITY_RUN_STATUSES) return null
+    val attemptId = run.optionalText("activeAttemptId") ?: return null
+    return turns.filter { it.string("runAttemptId") == attemptId }.maxByOrNull { it.ordinal() ?: 0 }?.optionalText("status")
 }
 
-private fun conversationRun(run: JsonObject, turns: List<JsonObject>) =
-    ConversationRun(
-        id = run.string("id"), status = run.string("status"), ordinal = run.ordinal(),
+private fun conversationRun(
+    run: JsonObject,
+    turns: List<JsonObject>,
+    sessions: List<JsonObject>,
+    turnItems: List<JsonObject>,
+    threadId: String?,
+): ConversationRun {
+    val runId = run.string("id")
+    val runStatus = run.string("status")
+    val providerInstanceId = run.optionalText("providerInstanceId")
+    val turnStatus = latestRunTurnStatus(run, turns)
+    val turnEnded = turnStatus != null && turnStatus != "pending" && turnStatus != "running"
+    val session = providerInstanceId?.let { instanceId ->
+        sessions.lastOrNull { it.optionalText("providerInstanceId") == instanceId }
+    }
+    val startupPhase = session?.let { candidate ->
+        val phaseThreadId = candidate.optionalText("startupPhaseThreadId")
+        if (phaseThreadId == null || phaseThreadId == threadId) candidate.optionalText("startupPhase") else null
+    }
+    val isProviderStarting = when {
+        turnStatus == null -> runStatus in PROVIDER_STARTING_RUN_STATUSES
+        turnStatus == "pending" || turnStatus == "running" -> startupPhase != null && turnItems.none { item ->
+            item.optionalText("runId") == runId &&
+                item.optionalText("providerTurnId") != null &&
+                item.string("type") != "user_message"
+        }
+        else -> false
+    }
+    return ConversationRun(
+        id = runId, status = runStatus, ordinal = run.ordinal(),
         requestedAt = run.optionalText("requestedAt"), startedAt = run.optionalText("startedAt"),
         completedAt = run.optionalText("completedAt"), workStartedAt = run.optionalText("workStartedAt"),
         activeAttemptId = run.optionalText("activeAttemptId"), userMessageId = run.optionalText("userMessageId"),
-        providerInstanceId = run.optionalText("providerInstanceId"),
+        providerInstanceId = providerInstanceId,
         modelInstanceId = run.obj("modelSelection").optionalText("instanceId") ?: run.obj("modelSelection").optionalText("provider"),
         model = run.obj("modelSelection").optionalText("model"),
-        turnEnded = runTurnEnded(run, turns),
+        turnEnded = turnEnded,
         queueHeld = (run["queueHeld"] as? JsonPrimitive)?.booleanOrNull == true,
+        providerStarting = isProviderStarting,
+        providerStartupPhase = if (isProviderStarting) startupPhase else null,
+        providerStartingDriver = if (isProviderStarting) session?.optionalText("driver") else null,
     )
+}
 
 internal fun runAttempts(projection: JsonObject): List<RunAttempt> = projection.objects("attempts").map { attempt ->
     RunAttempt(

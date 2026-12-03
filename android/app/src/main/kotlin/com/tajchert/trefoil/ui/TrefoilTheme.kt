@@ -11,6 +11,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
@@ -21,6 +25,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import com.tajchert.trefoil.ui.platform.platformComicFontFamily
 import com.tajchert.trefoil.ui.platform.platformInterFontFamily
 import com.tajchert.trefoil.ui.platform.platformMonoFontFamily
 import com.tajchert.trefoil.ui.settings.AppCodeFont
@@ -74,31 +79,45 @@ val TrefoilLight = TrefoilColors(
 
 val LocalTrefoilColors = staticCompositionLocalOf { TrefoilDark }
 
-/** Inter for UI copy, JetBrains Mono for branches, paths, commands and code. Both bundled (OFL-1.1). */
+/** Inter for UI copy, JetBrains Mono for branches, paths, commands and code, Comic Neue for playful Comic Sans. All bundled (OFL). */
 val InterFamily: FontFamily = platformInterFontFamily()
 val MonoFamily: FontFamily = platformMonoFontFamily()
+val ComicFamily: FontFamily = platformComicFontFamily()
 
 val LocalCodeFontFamily = staticCompositionLocalOf { MonoFamily }
 val LocalCodeFontSizeSp = staticCompositionLocalOf { 13 }
 
-/** Extra text roles from the design that Material's scale doesn't name. */
+private var activeUiFontFamily by mutableStateOf(InterFamily)
+private var activeCodeFontFamily by mutableStateOf(MonoFamily)
+private var activeCodeFontSizeSp by mutableIntStateOf(13)
+
+/** Extra text roles from the design that Material's scale doesn't name. Dynamically follow user typography preferences. */
 object TrefoilType {
+    private val baseSection = TextStyle(fontFamily = InterFamily, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, lineHeight = 16.sp, letterSpacing = 0.06.em)
+    private val baseMono = TextStyle(fontFamily = MonoFamily, fontWeight = FontWeight.Medium, fontSize = 12.sp, lineHeight = 16.sp)
+    private val baseCode = TextStyle(fontFamily = MonoFamily, fontWeight = FontWeight.Normal, fontSize = 13.sp, lineHeight = 19.sp)
+    private val baseRowTitle = TextStyle(fontFamily = InterFamily, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, lineHeight = 22.sp)
+    private val basePreview = TextStyle(fontFamily = InterFamily, fontWeight = FontWeight.Normal, fontSize = 14.sp, lineHeight = 20.sp)
+    private val baseMeta = TextStyle(fontFamily = InterFamily, fontWeight = FontWeight.Medium, fontSize = 13.sp, lineHeight = 18.sp)
+    private val baseMessage = TextStyle(fontFamily = InterFamily, fontWeight = FontWeight.Normal, fontSize = 15.sp, lineHeight = 23.sp)
+    private val baseDisplay = TextStyle(fontFamily = InterFamily, fontWeight = FontWeight.Bold, fontSize = 32.sp, lineHeight = 38.sp, letterSpacing = (-0.02).em)
+
     /** Uppercase section label, e.g. NEEDS YOU / WORKING / SAVED. Uppercase the string yourself. */
-    val section = TextStyle(fontFamily = InterFamily, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, lineHeight = 16.sp, letterSpacing = 0.06.em)
-    /** Branch names, paths, commands: 12sp JetBrains Mono medium. */
-    val mono = TextStyle(fontFamily = MonoFamily, fontWeight = FontWeight.Medium, fontSize = 12.sp, lineHeight = 16.sp)
+    val section: TextStyle get() = baseSection.copy(fontFamily = activeUiFontFamily)
+    /** Branch names, paths, commands: 12sp monospace medium. */
+    val mono: TextStyle get() = baseMono.copy(fontFamily = activeCodeFontFamily)
     /** Code blocks and inline code inside messages. */
-    val code = TextStyle(fontFamily = MonoFamily, fontWeight = FontWeight.Normal, fontSize = 13.sp, lineHeight = 19.sp)
+    val code: TextStyle get() = baseCode.copy(fontFamily = activeCodeFontFamily, fontSize = activeCodeFontSizeSp.sp, lineHeight = (activeCodeFontSizeSp + 6).sp)
     /** Row title: 16/22 semibold. */
-    val rowTitle = TextStyle(fontFamily = InterFamily, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, lineHeight = 22.sp)
+    val rowTitle: TextStyle get() = baseRowTitle.copy(fontFamily = activeUiFontFamily)
     /** Row preview: 14/20 regular, muted. */
-    val preview = TextStyle(fontFamily = InterFamily, fontWeight = FontWeight.Normal, fontSize = 14.sp, lineHeight = 20.sp)
+    val preview: TextStyle get() = basePreview.copy(fontFamily = activeUiFontFamily)
     /** Row meta line and timestamps: 13/18 medium, muted. */
-    val meta = TextStyle(fontFamily = InterFamily, fontWeight = FontWeight.Medium, fontSize = 13.sp, lineHeight = 18.sp)
+    val meta: TextStyle get() = baseMeta.copy(fontFamily = activeUiFontFamily)
     /** Assistant message body: 15/23. */
-    val message = TextStyle(fontFamily = InterFamily, fontWeight = FontWeight.Normal, fontSize = 15.sp, lineHeight = 23.sp)
+    val message: TextStyle get() = baseMessage.copy(fontFamily = activeUiFontFamily)
     /** Big screen title such as "Machines": 32/38 bold, tight tracking. */
-    val display = TextStyle(fontFamily = InterFamily, fontWeight = FontWeight.Bold, fontSize = 32.sp, lineHeight = 38.sp, letterSpacing = (-0.02).em)
+    val display: TextStyle get() = baseDisplay.copy(fontFamily = activeUiFontFamily)
 }
 
 private fun trefoilTypography(uiFontFamily: FontFamily): Typography {
@@ -146,6 +165,7 @@ internal fun resolveUiFontFamily(uiFont: AppUiFont): FontFamily = when (uiFont) 
     AppUiFont.SystemSans -> FontFamily.SansSerif
     AppUiFont.Serif -> FontFamily.Serif
     AppUiFont.Monospace -> MonoFamily
+    AppUiFont.ComicSans -> ComicFamily
 }
 
 internal fun resolveCodeFontFamily(codeFont: AppCodeFont): FontFamily = when (codeFont) {
@@ -171,6 +191,9 @@ fun TrefoilTheme(
     val uiFontFamily = resolveUiFontFamily(appearance.uiFont)
     val codeFontFamily = resolveCodeFontFamily(appearance.codeFont)
     val codeFontSize = appearance.codeFontSizeSp.coerceIn(MIN_CODE_FONT_SIZE_SP, MAX_CODE_FONT_SIZE_SP)
+    if (activeUiFontFamily != uiFontFamily) activeUiFontFamily = uiFontFamily
+    if (activeCodeFontFamily != codeFontFamily) activeCodeFontFamily = codeFontFamily
+    if (activeCodeFontSizeSp != codeFontSize) activeCodeFontSizeSp = codeFontSize
     val uiScale = appearance.fontScale.coerceIn(MIN_UI_FONT_SCALE, MAX_UI_FONT_SCALE)
     val baseDensity = LocalDensity.current
     val scaledDensity = Density(density = baseDensity.density, fontScale = baseDensity.fontScale * uiScale)

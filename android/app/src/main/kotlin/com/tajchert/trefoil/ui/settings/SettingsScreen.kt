@@ -859,6 +859,7 @@ private fun AppearanceSettingsSection(
                 AppUiFont.SystemSans to tr("System Sans", "系统无衬线"),
                 AppUiFont.Serif to tr("Serif", "衬线体"),
                 AppUiFont.Monospace to tr("Monospace", "等宽"),
+                AppUiFont.ComicSans to "Comic Sans",
             )
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 uiFonts.chunked(2).forEach { rowFonts ->
@@ -901,6 +902,9 @@ private fun AppearanceSettingsSection(
                                     )
                                 }
                             }
+                        }
+                        if (rowFonts.size == 1) {
+                            Spacer(Modifier.weight(1f))
                         }
                     }
                 }

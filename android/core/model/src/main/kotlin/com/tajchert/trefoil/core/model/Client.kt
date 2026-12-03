@@ -153,6 +153,12 @@ data class ConversationRun(
     val queueHeld: Boolean = false,
     /** T3 `usageLimitRunPresentedAsLatest`: this usage-limited run stays the thread's latest run. */
     val presentedAsLatest: Boolean = false,
+    /** T3 `providerStarting`: the run is active while its provider is still launching or running a startup phase. */
+    val providerStarting: Boolean = false,
+    /** T3 `providerSession.startupPhase`: plugins / mcp / hooks / skills / resume / connecting. */
+    val providerStartupPhase: String? = null,
+    /** Resolved driver kind for the starting provider session, if already known from the projection. */
+    val providerStartingDriver: String? = null,
 )
 data class RunAttempt(
     val id: String, val runId: String, val status: String,

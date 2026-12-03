@@ -45,6 +45,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.tajchert.trefoil.core.model.ConversationRun
 import com.tajchert.trefoil.core.model.ProviderInstance
 import com.tajchert.trefoil.core.model.Subagent
 import com.tajchert.trefoil.core.model.ToolActivity
@@ -68,19 +69,102 @@ private fun rememberWorkingPulseAlphaState(active: Boolean): State<Float>? {
     )
 }
 
+/** T3 `providerStarting` 展示信息：启动阶段文案 + 对应供应商驱动标识（用于展示品牌图标）。 */
+internal data class ProviderStartingUi(
+    val label: String,
+    val driver: String?,
+)
+
+/** T3 `PROVIDER_DISPLAY_NAMES` 映射：将 driver 标识转换为原版一致的品牌名。 */
+internal fun providerStartingDisplayName(driver: String?, fallbackDisplayName: String? = null): String? {
+    val normalized = driver?.trim()?.takeIf { it.isNotEmpty() }
+    return when (normalized?.lowercase()) {
+        "antigravity" -> "Antigravity"
+        "codex" -> "Codex"
+        "claude", "claudeagent" -> "Claude"
+        "cursor" -> "Cursor"
+        "grok" -> "Grok"
+        "fx" -> "fx"
+        "kiro" -> "Kiro"
+        "muse" -> "Muse Code"
+        "acpregistry", "acp-registry" -> "ACP Registry"
+        "pi" -> "Pi"
+        "opencode" -> "OpenCode"
+        null -> fallbackDisplayName?.trim()?.takeIf { it.isNotEmpty() }
+        else -> fallbackDisplayName?.trim()?.takeIf { it.isNotEmpty() }
+            ?: normalized.replaceFirstChar { it.uppercaseChar() }
+    }
+}
+
+/** T3 `providerStartingPhase`: 1:1 复刻原版 7 种启动阶段文案。 */
+internal fun providerStartingLabel(phase: String?, driverName: String?): String {
+    if (driverName.isNullOrBlank()) return l10n("Starting…", "正在启动…")
+    return when (phase) {
+        "plugins" -> l10n("Loading $driverName plugins", "正在加载 $driverName 插件")
+        "mcp" -> l10n("Starting $driverName MCP servers", "正在启动 $driverName MCP 服务器")
+        "hooks" -> l10n("Loading $driverName hooks", "正在加载 $driverName 钩子")
+        "skills" -> l10n("Loading $driverName rules and skills", "正在加载 $driverName 规则与技能")
+        "resume" -> l10n("Resuming $driverName session", "正在恢复 $driverName 会话")
+        "connecting" -> l10n("Connecting to $driverName", "正在连接 $driverName")
+        else -> l10n("Starting $driverName", "正在启动 $driverName")
+    }
+}
+
+/**
+ * 解析当前轮次是否处于原版 `providerStarting` 阶段：
+ * 1) 服务端 `activeRun.providerStarting == true`（尚未开启 providerTurn，或处于插件/MCP/钩子等启动阶段且未产出输出）；
+ * 2) 客户端刚点发送（[sendBusy] == true）但服务端尚未下发活跃 run，此时立即展示即将启动的供应商而非“处理中”。
+ */
+internal fun resolveProviderStartingUi(
+    activeRun: ConversationRun?,
+    sendBusy: Boolean,
+    fallbackInstanceId: String?,
+    providers: List<ProviderInstance>,
+): ProviderStartingUi? {
+    fun buildUi(instanceId: String?, explicitDriver: String?, phase: String?): ProviderStartingUi {
+        val matched = instanceId?.let { id -> providers.firstOrNull { it.instanceId == id } }
+        val driver = explicitDriver?.takeIf { it.isNotBlank() } ?: matched?.driver
+        val name = providerStartingDisplayName(driver, matched?.displayName)
+        return ProviderStartingUi(
+            label = providerStartingLabel(phase, name),
+            driver = driver,
+        )
+    }
+    if (activeRun != null && activeRun.providerStarting) {
+        return buildUi(
+            instanceId = activeRun.providerInstanceId ?: activeRun.modelInstanceId ?: fallbackInstanceId,
+            explicitDriver = activeRun.providerStartingDriver,
+            phase = activeRun.providerStartupPhase,
+        )
+    }
+    if (sendBusy && activeRun == null) {
+        return buildUi(
+            instanceId = fallbackInstanceId,
+            explicitDriver = null,
+            phase = null,
+        )
+    }
+    return null
+}
+
 /**
  * "Working for 1m 11s" at the top of the active turn: the same quiet row and divider as the "Worked for" fold it becomes
- * once the turn settles, ticking each second. Without a start time it reads "Working…".
+ * once the turn settles, ticking each second. While the provider has not started timing yet, shows [startingLabel] instead
+ * of a generic "Working…".
  */
 @Composable
-internal fun WorkingTurnHeader(startedAt: Long?) {
+internal fun WorkingTurnHeader(startedAt: Long?, startingLabel: String? = null) {
     val c = Tf.colors
     val now = rememberThreadWorkClock(startedAt != null)
-    val enLabel = if (startedAt != null) "Working for ${workingTimerLabel(now - startedAt)}" else "Working…"
-    val label = if (startedAt != null) {
-        tr(enLabel, "处理中 ${workingTimerLabel(now - startedAt)}")
-    } else {
-        tr(enLabel, "处理中…")
+    val enLabel = when {
+        startedAt != null -> "Working for ${workingTimerLabel(now - startedAt)}"
+        !startingLabel.isNullOrBlank() -> startingLabel
+        else -> "Working…"
+    }
+    val label = when {
+        startedAt != null -> tr(enLabel, "处理中 ${workingTimerLabel(now - startedAt)}")
+        !startingLabel.isNullOrBlank() -> startingLabel
+        else -> tr(enLabel, "处理中…")
     }
     Column(Modifier.fillMaxWidth().testTag("working-header")) {
         Row(Modifier.fillMaxWidth().heightIn(min = 32.dp).padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -97,30 +181,40 @@ internal fun WorkingTurnHeader(startedAt: Long?) {
 }
 
 /**
- * Trailing live indicator: icon + liquid-shimmer status text that wipes left-to-right with the shimmer
- * beam whenever the active phase changes.
+ * Trailing live indicator: icon (or starting provider logo) + liquid-shimmer status text that wipes left-to-right with
+ * the shimmer beam whenever the active phase changes.
  */
 @Composable
 internal fun ThinkingRow(
     label: String,
     icon: androidx.compose.ui.graphics.vector.ImageVector = TfIcons.Reasoning,
     accent: Boolean = false,
+    providerDriver: String? = null,
 ) {
     val c = Tf.colors
     val baseColor = if (accent) c.text.copy(alpha = 0.78f) else c.muted
     val highlightColor = if (c.isDark) androidx.compose.ui.graphics.Color.White else c.text
+    val tint = if (accent) c.accent else c.muted.copy(alpha = 0.78f)
     Row(
         Modifier.fillMaxWidth().heightIn(min = 32.dp).testTag("thinking-row").semantics(mergeDescendants = true) {}.padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         LiveStatusShimmerRow(
-            snapshot = LiveStatusSnapshot(label = label, icon = icon),
+            snapshot = LiveStatusSnapshot(label = label, icon = icon, providerDriver = providerDriver),
             modifier = Modifier.weight(1f, fill = false),
             style = WorkRowText.copy(fontWeight = if (accent) FontWeight.Medium else FontWeight.Normal),
             baseColor = baseColor,
             highlightColor = highlightColor,
-            iconTint = if (accent) c.accent else c.muted.copy(alpha = 0.78f),
+            iconTint = tint,
+            leading = { snap ->
+                val driver = snap.providerDriver
+                if (driver != null) {
+                    ProviderMark(driver, null, Modifier.size(16.dp))
+                } else if (snap.icon != null) {
+                    Icon(snap.icon, null, Modifier.size(16.dp), tint = tint)
+                }
+            },
         )
     }
 }

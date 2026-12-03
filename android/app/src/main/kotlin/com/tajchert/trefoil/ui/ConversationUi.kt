@@ -439,7 +439,19 @@ internal fun Conversation(
         snapshotFlow { list.isScrollInProgress to nearBottom }.collect { (scrolling, bottom) -> if (scrolling) following = bottom }
     }
     // Keyed on the full timeline, not the window: revealing earlier turns must not yank the list to the bottom.
-    LaunchedEffect(entries, state.requests, state.activeRunId, liveTurn, backgroundWork) {
+    val thread = if (draft != null) null else state.threads.find { it.id == state.selectedThreadId }
+    val project = state.projects.find { it.id == (draft?.projectId ?: thread?.projectId) }
+    // Detail reads need the fresh projection (canRead), not only a live socket: a stale one would read the wrong revision.
+    val canLoadActivity = state.connection == ConnectionStatus.Connected && state.canRead && !state.busy
+    val workStartedAt = thread?.let(::threadWorkStartedAt)?.let(::validThreadInstant)
+    val activeRun = state.runs.firstOrNull { it.id == state.activeRunId }
+    val turnStartedAt = workStartedAt ?: validThreadInstant(activeRun?.workStartedAt ?: activeRun?.startedAt)
+    val fallbackInstanceId = draft?.model?.instanceId ?: state.selectedModel?.instanceId ?: thread?.providerInstanceId ?: thread?.modelInstanceId
+    val sendStarting = submitted != null && state.activeRunId == null && state.requests.isEmpty()
+    val providerStartingUi = remember(activeRun, sendStarting, fallbackInstanceId, state.providers) {
+        resolveProviderStartingUi(activeRun, sendStarting, fallbackInstanceId, state.providers)
+    }
+    LaunchedEffect(entries, state.requests, state.activeRunId, liveTurn, backgroundWork, providerStartingUi) {
         if (following) {
             // Let LazyColumn measure new rows before scrolling to the trailing anchor.
             withFrameNanos { }
@@ -460,13 +472,6 @@ internal fun Conversation(
             lastHeight = height
         }
     }
-    val thread = if (draft != null) null else state.threads.find { it.id == state.selectedThreadId }
-    val project = state.projects.find { it.id == (draft?.projectId ?: thread?.projectId) }
-    // Detail reads need the fresh projection (canRead), not only a live socket: a stale one would read the wrong revision.
-    val canLoadActivity = state.connection == ConnectionStatus.Connected && state.canRead && !state.busy
-    val workStartedAt = thread?.let(::threadWorkStartedAt)?.let(::validThreadInstant)
-    val activeRun = state.runs.firstOrNull { it.id == state.activeRunId }
-    val turnStartedAt = workStartedAt ?: validThreadInstant(activeRun?.workStartedAt ?: activeRun?.startedAt)
     // Once per timeline change instead of a scan of every row for each composed message row.
     val metadataIds = remember(entries, state.messages, state.activeRunId) { messageMetadataIds(entries, state.messages, state.activeRunId) }
     /** Reveals [TURN_WINDOW_PAGE] more turns and keeps the entry the reader was looking at in place (prepend anchoring). */
@@ -628,7 +633,8 @@ internal fun Conversation(
                 ConversationHeader(
                     title = if (draft != null) tr("New thread", "新建对话") else thread?.title?.ifBlank { tr("Untitled conversation", "无标题对话") } ?: tr("Conversation", "对话"),
                     projectTitle = project?.title, branch = thread?.branch?.takeIf { it.isNotBlank() },
-                    working = state.activeRunId != null, workStartedAt = workStartedAt, onBack = onBack,
+                    working = state.activeRunId != null || providerStartingUi != null, workStartedAt = workStartedAt,
+                    startingLabel = providerStartingUi?.label, onBack = onBack,
                     actions = {
                         if (draft == null && state.messages.isNotEmpty()) {
                             TfIconButton(
@@ -663,7 +669,7 @@ internal fun Conversation(
                     val sidePadding = if (layout.wide) layout.contentPadding.dp else 16.dp
                     LazyColumn(Modifier.fillMaxSize().nestedScroll(autoHideConnection), state = list, contentPadding = PaddingValues(start = sidePadding, end = sidePadding, top = if (compactHeight) 8.dp else 16.dp, bottom = 8.dp)) {
                         if (state.busy && entries.isEmpty()) item { LinearProgressIndicator(Modifier.fillMaxWidth(), color = c.accent, trackColor = c.s2) }
-                        if (!state.busy && entries.isEmpty() && state.activeRunId == null) item {
+                        if (!state.busy && entries.isEmpty() && state.activeRunId == null && providerStartingUi == null) item {
                             Column(Modifier.fillMaxWidth().padding(vertical = 56.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                                 TrefoilMark(Modifier.size(40.dp))
                                 Text(
@@ -691,7 +697,10 @@ internal fun Conversation(
                             else last.activities.lastOrNull { it.visibleInGroup() && it.isRunning }
                         }
                         val unifiedLiveStatus = when {
-                            state.activeRunId == null || turnEnded || state.requests.isNotEmpty() -> null
+                            turnEnded || state.requests.isNotEmpty() -> null
+                            state.activeRunId == null -> providerStartingUi?.let {
+                                LiveStatusSnapshot(label = it.label, icon = TfIcons.Reasoning, providerDriver = it.driver)
+                            }
                             streaming -> LiveStatusSnapshot(label = l10n("Writing…", "正在回复…"), icon = TfIcons.Edit)
                             activeTailTool != null -> {
                                 val toolIconKind = workEntryIcon(activeTailTool)
@@ -713,6 +722,11 @@ internal fun Conversation(
                                     },
                                 )
                             }
+                            providerStartingUi != null -> LiveStatusSnapshot(
+                                label = providerStartingUi.label,
+                                icon = TfIcons.Reasoning,
+                                providerDriver = providerStartingUi.driver,
+                            )
                             else -> liveTurn.thinkingLabel?.let { LiveStatusSnapshot(label = it, icon = TfIcons.Reasoning) }
                         }
                         val entryRow: @Composable (ConversationEntry, Dp) -> Unit = { entry, topSpacing ->
@@ -748,7 +762,7 @@ internal fun Conversation(
                             val headerKey = state.activeRunId?.let(::workingHeaderKey)?.takeIf { key -> entries.none { it.key == key } } ?: "working-header"
                             val headerTop = if (shownBefore.any { !it.isInvisibleEmptyWorkGroup() }) 14.dp else 0.dp
                             val headerBottom = if (shownAfter.any { !it.isInvisibleEmptyWorkGroup() } || liveTurn.orphanSubagents.isNotEmpty() || liveTurn.thinkingLabel != null || backgroundWork != null || state.requests.isNotEmpty()) 10.dp else 0.dp
-                            item(key = headerKey) { Box(Modifier.padding(top = headerTop, bottom = headerBottom)) { ProseBlock { WorkingTurnHeader(turnStartedAt) } } }
+                            item(key = headerKey) { Box(Modifier.padding(top = headerTop, bottom = headerBottom)) { ProseBlock { WorkingTurnHeader(turnStartedAt, startingLabel = providerStartingUi?.label) } } }
                             itemsIndexed(shownAfter, key = { _, it -> it.key }, contentType = { _, it -> timelineContentType(it) }) { index, entry ->
                                 val previous = (index - 1 downTo 0).firstNotNullOfOrNull { i -> shownAfter[i].takeUnless { it.isInvisibleEmptyWorkGroup() } }
                                 entryRow(entry, timelineItemTopSpacingDp(previous, entry))
@@ -778,7 +792,7 @@ internal fun Conversation(
                             }
                             item(key = "thinking") {
                                 Box(if (thinkingTop > 0.dp) Modifier.padding(top = thinkingTop) else Modifier) {
-                                    ProseBlock { ThinkingRow(status.label, icon = status.icon ?: TfIcons.Reasoning, accent = streaming) }
+                                    ProseBlock { ThinkingRow(status.label, icon = status.icon ?: TfIcons.Reasoning, accent = streaming, providerDriver = status.providerDriver) }
                                 }
                             }
                         }
@@ -898,7 +912,7 @@ internal fun HtmlRenderRow(activity: ToolActivity) {
 }
 
 @Composable
-private fun ConversationHeader(title: String, projectTitle: String?, branch: String?, working: Boolean, workStartedAt: Long?, onBack: (() -> Unit)?, actions: @Composable RowScope.() -> Unit, subtitle: String? = null, otherNeedsYou: Int = 0, navigationIcon: (@Composable () -> Unit)? = null, compact: Boolean = false) {
+private fun ConversationHeader(title: String, projectTitle: String?, branch: String?, working: Boolean, workStartedAt: Long?, startingLabel: String? = null, onBack: (() -> Unit)?, actions: @Composable RowScope.() -> Unit, subtitle: String? = null, otherNeedsYou: Int = 0, navigationIcon: (@Composable () -> Unit)? = null, compact: Boolean = false) {
     val c = Tf.colors
     val leading = onBack != null || navigationIcon != null
     // Wide pane: a 64dp header like the thread list's, and a 48dp Back target (its start inset shrinks so the glyph and the title stay put).
@@ -926,7 +940,7 @@ private fun ConversationHeader(title: String, projectTitle: String?, branch: Str
                         if (projectTitle != null) Text(projectTitle, Modifier.widthIn(max = 120.dp), style = TrefoilType.meta, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         if (working) {
                             WorkingSpinner(size = 14.dp)
-                            ConversationHeaderWorkLabel(workStartedAt)
+                            ConversationHeaderWorkLabel(workStartedAt, startingLabel)
                         }
                     }
                 } else {
@@ -940,7 +954,7 @@ private fun ConversationHeader(title: String, projectTitle: String?, branch: Str
                         }
                         if (working) {
                             WorkingSpinner(size = 14.dp)
-                            ConversationHeaderWorkLabel(workStartedAt)
+                            ConversationHeaderWorkLabel(workStartedAt, startingLabel)
                         }
                     }
                 }

@@ -53,11 +53,12 @@ internal const val LIVE_STATUS_WIPE_DURATION_MS = 680
 /** 常态循环中光带实际扫过内容的占比，末尾留出短暂停歇以保持自然呼吸节奏。 */
 private const val SHIMMER_ACTIVE_FRACTION = 0.80f
 
-/** 活跃工作态行快照：包含展示文案与可选前置图标。 */
+/** 活跃工作态行快照：包含展示文案、可选矢量图标，以及可选启动中供应商驱动标识（优先展示供应商 Logo）。 */
 @Immutable
 internal data class LiveStatusSnapshot(
     val label: String,
     val icon: ImageVector? = null,
+    val providerDriver: String? = null,
 )
 
 /** 状态流光切换状态机：持有当前态、待擦除旧态、分类键与过渡代数。 */

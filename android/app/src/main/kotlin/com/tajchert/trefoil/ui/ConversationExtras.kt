@@ -182,15 +182,21 @@ internal fun ComposerMentionHost(
  * never the surrounding Conversation() screen.
  */
 @Composable
-internal fun ConversationHeaderWorkLabel(workStartedAt: Long?) {
+internal fun ConversationHeaderWorkLabel(workStartedAt: Long?, startingLabel: String? = null) {
     val c = Tf.colors
-    val label = if (workStartedAt != null) {
-        val clock = rememberThreadWorkClock(true)
-        tr("Working", "处理中") + " ${formatWorkDuration(clock - workStartedAt)}"
-    } else {
-        tr("Working", "处理中")
+    val label = when {
+        !startingLabel.isNullOrBlank() && workStartedAt != null -> {
+            val clock = rememberThreadWorkClock(true)
+            "$startingLabel ${formatWorkDuration(clock - workStartedAt)}"
+        }
+        !startingLabel.isNullOrBlank() -> startingLabel
+        workStartedAt != null -> {
+            val clock = rememberThreadWorkClock(true)
+            tr("Working", "处理中") + " ${formatWorkDuration(clock - workStartedAt)}"
+        }
+        else -> tr("Working", "处理中")
     }
-    Text(label, style = TrefoilType.meta, color = c.blue, maxLines = 1)
+    Text(label, style = TrefoilType.meta, color = c.blue, maxLines = 1, overflow = TextOverflow.Ellipsis)
 }
 
 /**
