@@ -3,12 +3,13 @@ package com.tajchert.trefoil.ui
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutLinearInEasing
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
@@ -31,20 +32,25 @@ internal sealed interface ShellRoute {
 /** Motion style chosen between two routes. */
 internal enum class TransitionMotion { None, Push, Pop, Lateral }
 
-private const val PUSH_SLIDE_MS = 240
-private const val PUSH_FADE_IN_MS = 200
-private const val PUSH_FADE_OUT_MS = 150
-private const val POP_SLIDE_MS = 220
-private const val POP_FADE_IN_MS = 190
-private const val POP_FADE_OUT_MS = 150
-private const val LATERAL_FADE_IN_MS = 190
-private const val LATERAL_FADE_IN_DELAY_MS = 35
-private const val LATERAL_SCALE_IN_MS = 210
+// Material 3 emphasized decelerate / accelerate curves for responsive start and silkier settle.
+internal val EmphasizedDecelerate = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1.0f)
+internal val EmphasizedAccelerate = CubicBezierEasing(0.3f, 0.0f, 0.8f, 0.15f)
+
+private const val PUSH_DURATION_MS = 300
+private const val PUSH_FADE_IN_MS = 130
+private const val PUSH_FADE_OUT_MS = 180
+private const val POP_DURATION_MS = 260
+private const val POP_FADE_IN_MS = 200
+private const val POP_FADE_OUT_MS = 170
+private const val LATERAL_FADE_IN_MS = 220
+private const val LATERAL_FADE_IN_DELAY_MS = 30
+private const val LATERAL_SCALE_IN_MS = 260
 private const val LATERAL_FADE_OUT_MS = 120
-private const val TAB_FADE_IN_MS = 150
+private const val TAB_FADE_IN_MS = 180
 private const val TAB_FADE_OUT_MS = 100
-private const val FORWARD_SLIDE_FRACTION = 0.16f
-private const val BACKGROUND_SLIDE_FRACTION = 0.08f
+private const val FOREGROUND_SLIDE_FRACTION = 0.28f
+private const val BACKGROUND_SLIDE_FRACTION = 0.10f
+private const val BACKGROUND_DEPTH_SCALE = 0.97f
 
 /** Resolves which secondary destination is active, matching the priority order in [TrefoilApp]. */
 internal fun resolveSecondaryRoute(
@@ -130,37 +136,40 @@ internal fun contentTransformFor(motion: TransitionMotion, animationsOff: Boolea
     return when (motion) {
         TransitionMotion.None -> ContentTransform(EnterTransition.None, ExitTransition.None, sizeTransform = null)
         TransitionMotion.Push -> ContentTransform(
-            targetContentEnter = slideInHorizontally(tween(PUSH_SLIDE_MS, easing = FastOutSlowInEasing)) { (it * FORWARD_SLIDE_FRACTION).roundToInt() } +
-                fadeIn(tween(PUSH_FADE_IN_MS, easing = FastOutSlowInEasing)),
-            initialContentExit = slideOutHorizontally(tween(PUSH_SLIDE_MS, easing = FastOutSlowInEasing)) { -(it * BACKGROUND_SLIDE_FRACTION).roundToInt() } +
+            targetContentEnter = slideInHorizontally(tween(PUSH_DURATION_MS, easing = EmphasizedDecelerate)) { (it * FOREGROUND_SLIDE_FRACTION).roundToInt() } +
+                fadeIn(tween(PUSH_FADE_IN_MS, easing = EmphasizedDecelerate)),
+            initialContentExit = slideOutHorizontally(tween(PUSH_DURATION_MS, easing = EmphasizedDecelerate)) { -(it * BACKGROUND_SLIDE_FRACTION).roundToInt() } +
+                scaleOut(tween(PUSH_DURATION_MS, easing = EmphasizedDecelerate), targetScale = BACKGROUND_DEPTH_SCALE) +
                 fadeOut(tween(PUSH_FADE_OUT_MS, easing = FastOutLinearInEasing)),
             targetContentZIndex = 1f,
             sizeTransform = null,
         )
         TransitionMotion.Pop -> ContentTransform(
-            targetContentEnter = slideInHorizontally(tween(POP_SLIDE_MS, easing = FastOutSlowInEasing)) { -(it * BACKGROUND_SLIDE_FRACTION).roundToInt() } +
-                fadeIn(tween(POP_FADE_IN_MS, easing = FastOutSlowInEasing)),
-            initialContentExit = slideOutHorizontally(tween(POP_SLIDE_MS, easing = FastOutSlowInEasing)) { (it * FORWARD_SLIDE_FRACTION).roundToInt() } +
-                fadeOut(tween(POP_FADE_OUT_MS, easing = FastOutLinearInEasing)),
+            targetContentEnter = slideInHorizontally(tween(POP_DURATION_MS, easing = EmphasizedDecelerate)) { -(it * BACKGROUND_SLIDE_FRACTION).roundToInt() } +
+                scaleIn(tween(POP_DURATION_MS, easing = EmphasizedDecelerate), initialScale = BACKGROUND_DEPTH_SCALE) +
+                fadeIn(tween(POP_FADE_IN_MS, easing = EmphasizedDecelerate)),
+            initialContentExit = slideOutHorizontally(tween(POP_DURATION_MS, easing = EmphasizedDecelerate)) { (it * FOREGROUND_SLIDE_FRACTION).roundToInt() } +
+                fadeOut(tween(POP_FADE_OUT_MS, easing = EmphasizedAccelerate)),
             targetContentZIndex = 0f,
             sizeTransform = null,
         )
         TransitionMotion.Lateral -> ContentTransform(
-            targetContentEnter = fadeIn(tween(LATERAL_FADE_IN_MS, delayMillis = LATERAL_FADE_IN_DELAY_MS, easing = FastOutSlowInEasing)) +
-                scaleIn(tween(LATERAL_SCALE_IN_MS, easing = FastOutSlowInEasing), initialScale = 0.985f),
-            initialContentExit = fadeOut(tween(LATERAL_FADE_OUT_MS, easing = FastOutLinearInEasing)),
+            targetContentEnter = fadeIn(tween(LATERAL_FADE_IN_MS, delayMillis = LATERAL_FADE_IN_DELAY_MS, easing = EmphasizedDecelerate)) +
+                scaleIn(tween(LATERAL_SCALE_IN_MS, easing = EmphasizedDecelerate), initialScale = 0.975f),
+            initialContentExit = fadeOut(tween(LATERAL_FADE_OUT_MS, easing = EmphasizedAccelerate)),
             targetContentZIndex = 0f,
             sizeTransform = null,
         )
     }
 }
 
-/** Lightweight crossfade for switching tabs inside the docked side panel. */
+/** Lightweight crossfade with subtle lift for switching tabs inside the docked side panel. */
 internal fun sidePanelTabTransform(animationsOff: Boolean): ContentTransform {
     if (animationsOff) return EnterTransition.None togetherWith ExitTransition.None
     return ContentTransform(
-        targetContentEnter = fadeIn(tween(TAB_FADE_IN_MS, easing = FastOutSlowInEasing)),
-        initialContentExit = fadeOut(tween(TAB_FADE_OUT_MS, easing = FastOutLinearInEasing)),
+        targetContentEnter = fadeIn(tween(TAB_FADE_IN_MS, easing = EmphasizedDecelerate)) +
+            scaleIn(tween(TAB_FADE_IN_MS, easing = EmphasizedDecelerate), initialScale = 0.985f),
+        initialContentExit = fadeOut(tween(TAB_FADE_OUT_MS, easing = EmphasizedAccelerate)),
         sizeTransform = null,
     )
 }
