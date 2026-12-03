@@ -1121,72 +1121,89 @@ private fun ProvidersSettingsSection(
 ) {
     val c = Tf.colors
     val connected = state.connection == ConnectionStatus.Connected
-    val refreshing = "refresh" in actions.providerActionBusy || "all" in actions.providerActionBusy
-    val updatingAll = "updateAll" in actions.providerActionBusy
+    val refreshing = "refresh_all" in actions.providerActionBusy || "refresh" in actions.providerActionBusy || "all" in actions.providerActionBusy
+    val updatingAll = "update_all" in actions.providerActionBusy || "updateAll" in actions.providerActionBusy
     val anyUpdateAvailable = state.providers.any {
         val flag: Boolean? = it.updateAvailable
         flag == true
     }
 
     SettingsCard {
-        Row(
-            Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    state.environment?.name ?: tr("No environment selected", "未选择环境"),
-                    style = TrefoilType.rowTitle.copy(fontSize = 15.sp),
-                    color = c.text,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    StatusDot(if (connected) c.green else c.amber, size = 7.dp)
-                    Text(
-                        if (connected) {
-                            tr("${state.providers.size} providers configured", "已配置 ${state.providers.size} 个供应商")
-                        } else {
-                            tr("Connect to manage providers", "连接环境后可管理供应商")
-                        },
-                        style = TrefoilType.meta,
-                        color = c.muted,
-                    )
-                }
-            }
-            OutlinedButton(
-                onClick = actions.onRefreshProviders,
-                enabled = connected && !refreshing,
-                shape = RoundedCornerShape(10.dp),
-                border = BorderStroke(1.dp, c.line),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                if (refreshing) {
-                    WorkingSpinner(size = 14.dp, color = c.accent)
-                    Spacer(Modifier.width(6.dp))
-                } else {
-                    Icon(TfIcons.Refresh, null, Modifier.size(14.dp), tint = c.text)
-                    Spacer(Modifier.width(6.dp))
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(
+                        state.environment?.name ?: tr("No environment selected", "未选择环境"),
+                        style = TrefoilType.rowTitle.copy(fontSize = 15.sp),
+                        color = c.text,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        StatusDot(if (connected) c.green else c.amber, size = 7.dp)
+                        Text(
+                            if (connected) {
+                                tr("${state.providers.size} providers configured", "已配置 ${state.providers.size} 个供应商")
+                            } else {
+                                tr("Connect to manage providers", "连接环境后可管理供应商")
+                            },
+                            style = TrefoilType.meta,
+                            color = c.muted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
-                Text(tr("Refresh", "刷新状态"), style = TrefoilType.meta, color = c.text)
             }
-            if (anyUpdateAvailable && state.canManageProviders) {
-                Button(
-                    onClick = actions.onUpdateAllProviders,
-                    enabled = connected && !updatingAll,
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OutlinedButton(
+                    onClick = actions.onRefreshProviders,
+                    enabled = connected && !refreshing,
                     shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = c.accent, contentColor = c.onAccent),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    border = BorderStroke(1.dp, c.line),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    modifier = Modifier.height(34.dp),
                 ) {
-                    if (updatingAll) {
-                        WorkingSpinner(size = 14.dp, color = c.onAccent)
+                    if (refreshing) {
+                        WorkingSpinner(size = 13.dp, color = c.accent)
+                        Spacer(Modifier.width(6.dp))
+                    } else {
+                        Icon(TfIcons.Refresh, null, Modifier.size(14.dp), tint = c.text)
                         Spacer(Modifier.width(6.dp))
                     }
-                    Text(tr("Update all", "全部更新"), style = TrefoilType.meta.copy(fontWeight = FontWeight.SemiBold))
+                    Text(tr("Refresh", "刷新状态"), style = TrefoilType.meta, color = c.text, maxLines = 1, softWrap = false)
+                }
+                if (anyUpdateAvailable && state.canManageProviders) {
+                    Button(
+                        onClick = actions.onUpdateAllProviders,
+                        enabled = connected && !updatingAll,
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = c.accent, contentColor = c.onAccent),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                        modifier = Modifier.height(34.dp),
+                    ) {
+                        if (updatingAll) {
+                            WorkingSpinner(size = 13.dp, color = c.onAccent)
+                            Spacer(Modifier.width(6.dp))
+                        }
+                        Text(
+                            tr("Update all", "全部更新"),
+                            style = TrefoilType.meta.copy(fontWeight = FontWeight.SemiBold),
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
                 }
             }
         }
@@ -1303,12 +1320,21 @@ private fun ProviderInstanceCard(
         pStatus.equals("warning", ignoreCase = true) || pStatus.equals("degraded", ignoreCase = true) -> c.amber
         else -> c.blue
     }
+    val driverBadge = provider.driver.takeIf { it.isNotBlank() && !it.equals(displayName, ignoreCase = true) }
     val summaryParts = listOfNotNull(
         pStatus?.takeIf { it.isNotBlank() }?.let { localizedProviderStatus(it) },
+        driverBadge,
         pAuthLabel?.takeIf { it.isNotBlank() },
         pMessage?.takeIf { it.isNotBlank() },
     )
     val accentParsed = provider.accentColor?.trim()?.let(::parsePlatformHexColor)
+    val localizedUpdateMessage = when {
+        pUpdateMessage.isNullOrBlank() -> null
+        pUpdateMessage.equals("Provider updated.", ignoreCase = true) -> tr("Provider updated.", "供应商已更新完成")
+        else -> pUpdateMessage
+    }
+    val showUpdateBar = pUpdateAvailable == true || isUpdating || !localizedUpdateMessage.isNullOrBlank() ||
+        (!pUpdateStatus.isNullOrBlank() && !pUpdateStatus.equals("idle", ignoreCase = true))
 
     SettingsCard {
         Row(
@@ -1318,8 +1344,13 @@ private fun ProviderInstanceCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Box(Modifier.size(34.dp), contentAlignment = Alignment.Center) {
-                ProviderMark(provider.driver, displayName, Modifier.size(26.dp))
+            Box(Modifier.size(36.dp), contentAlignment = Alignment.Center) {
+                Box(
+                    Modifier.size(34.dp).background(c.s2, CircleShape).border(1.dp, c.line, CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    ProviderMark(provider.driver, displayName, Modifier.size(21.dp))
+                }
                 if (accentParsed != null) {
                     Box(
                         Modifier.align(Alignment.BottomEnd)
@@ -1331,36 +1362,33 @@ private fun ProviderInstanceCard(
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Row(
+                    Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Text(
                         displayName,
+                        modifier = Modifier.weight(1f, fill = false),
                         style = TrefoilType.rowTitle.copy(fontSize = 15.sp),
                         color = c.text,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    Surface(shape = RoundedCornerShape(6.dp), color = c.s2) {
-                        Text(
-                            provider.driver,
-                            style = TrefoilType.mono.copy(fontSize = 11.sp),
-                            color = c.muted,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                        )
-                    }
                     if (!pVersion.isNullOrBlank()) {
                         Surface(shape = RoundedCornerShape(6.dp), color = c.s2) {
                             Text(
                                 pVersion,
                                 style = TrefoilType.mono.copy(fontSize = 11.sp),
-                                color = c.text,
+                                color = c.muted,
+                                maxLines = 1,
+                                softWrap = false,
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                             )
                         }
                     }
                 }
                 Row(
+                    Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
@@ -1371,32 +1399,9 @@ private fun ProviderInstanceCard(
                         },
                         style = TrefoilType.meta,
                         color = c.muted,
-                        maxLines = 2,
+                        maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                }
-            }
-            if (pUpdateAvailable == true || !pUpdateStatus.isNullOrBlank()) {
-                OutlinedButton(
-                    onClick = { actions.onUpdateProvider(provider.driver, provider.instanceId, pLatestVersion) },
-                    enabled = connected && state.canManageProviders && !isUpdating,
-                    shape = RoundedCornerShape(8.dp),
-                    border = BorderStroke(1.dp, c.accent.copy(alpha = 0.6f)),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                    modifier = Modifier.height(32.dp),
-                ) {
-                    if (isUpdating) {
-                        WorkingSpinner(size = 13.dp, color = c.accent)
-                        Spacer(Modifier.width(5.dp))
-                        Text(tr("Updating", "更新中"), style = TrefoilType.meta, color = c.accent)
-                    } else {
-                        val updateText = if (!pLatestVersion.isNullOrBlank()) {
-                            tr("Update -> $pLatestVersion", "更新至 $pLatestVersion")
-                        } else {
-                            tr("Update", "更新")
-                        }
-                        Text(updateText, style = TrefoilType.meta, color = c.accent)
-                    }
                 }
             }
             Switch(
@@ -1421,18 +1426,68 @@ private fun ProviderInstanceCard(
             )
         }
 
-        if (!pUpdateMessage.isNullOrBlank()) {
+        if (showUpdateBar) {
+            val isSuccess = pUpdateStatus.equals("succeeded", ignoreCase = true) ||
+                pUpdateMessage.equals("Provider updated.", ignoreCase = true)
+            val isFailed = pUpdateStatus.equals("failed", ignoreCase = true)
+            val barText = when {
+                isUpdating -> tr("Updating provider…", "正在更新供应商…")
+                !localizedUpdateMessage.isNullOrBlank() && pUpdateAvailable != true -> localizedUpdateMessage
+                !pLatestVersion.isNullOrBlank() -> tr("Update available · $pLatestVersion", "可更新至 $pLatestVersion")
+                !localizedUpdateMessage.isNullOrBlank() -> localizedUpdateMessage
+                else -> tr("Update available", "有可用更新")
+            }
+            val barTextColor = when {
+                isFailed -> c.red
+                isSuccess && pUpdateAvailable != true -> c.green
+                pUpdateAvailable == true -> c.text
+                else -> c.muted
+            }
             Surface(
-                shape = RoundedCornerShape(8.dp),
+                shape = RoundedCornerShape(10.dp),
                 color = c.s2,
+                border = BorderStroke(1.dp, if (pUpdateAvailable == true) c.accent.copy(alpha = 0.28f) else c.line),
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Text(
-                    pUpdateMessage,
-                    style = TrefoilType.meta,
-                    color = c.muted,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                )
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (isUpdating) {
+                        WorkingSpinner(size = 13.dp, color = c.accent)
+                    } else if (isSuccess && pUpdateAvailable != true) {
+                        Icon(TfIcons.Check, null, Modifier.size(14.dp), tint = c.green)
+                    } else {
+                        StatusDot(if (isFailed) c.red else c.accent, size = 7.dp)
+                    }
+                    Text(
+                        text = barText,
+                        modifier = Modifier.weight(1f),
+                        style = TrefoilType.meta,
+                        color = barTextColor,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (pUpdateAvailable == true || isUpdating) {
+                        OutlinedButton(
+                            onClick = { actions.onUpdateProvider(provider.driver, provider.instanceId, pLatestVersion) },
+                            enabled = connected && state.canManageProviders && !isUpdating,
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(1.dp, c.accent.copy(alpha = 0.6f)),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                            modifier = Modifier.height(28.dp),
+                        ) {
+                            Text(
+                                text = if (isUpdating) tr("Updating", "更新中") else tr("Update", "立即更新"),
+                                style = TrefoilType.meta.copy(fontSize = 12.sp, fontWeight = FontWeight.Medium),
+                                color = c.accent,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+                    }
+                }
             }
         }
 
