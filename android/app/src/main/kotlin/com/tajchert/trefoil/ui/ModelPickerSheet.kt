@@ -45,8 +45,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalDensity
@@ -64,7 +62,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import android.provider.Settings
+import com.tajchert.trefoil.ui.platform.platformReducedMotion
+import com.tajchert.trefoil.ui.platform.platformScreenHeightDp
+import com.tajchert.trefoil.ui.platform.platformScreenWidthDp
 import com.tajchert.trefoil.core.model.ConnectionStatus
 import com.tajchert.trefoil.core.model.ModelKey
 import com.tajchert.trefoil.core.model.ModelOption
@@ -208,7 +208,7 @@ internal fun ModelPickerContent(
     )
     // Two panes once the window is 600 dp wide (the sheet is at most 680 dp); the phone layout below that. Read from the configuration, like the
     // height cap, rather than BoxWithConstraints: a subcompose layout would change how the phone body is measured.
-    if (LocalConfiguration.current.screenWidthDp >= TABLET_MIN_WIDTH.value) TabletPickerBody(ui, closeSheet, loading, modifier) { tab = it; query = "" }
+    if (platformScreenWidthDp() >= TABLET_MIN_WIDTH.value) TabletPickerBody(ui, closeSheet, loading, modifier) { tab = it; query = "" }
     else PhonePickerBody(ui, closeSheet, loading, modifier) { tab = it }
 }
 
@@ -242,7 +242,7 @@ internal class PickerUi(
 
 @Composable
 private fun PhonePickerBody(ui: PickerUi, closeSheet: () -> Unit, loading: Boolean, modifier: Modifier, onTab: (String) -> Unit) {
-    val maxHeight = (LocalConfiguration.current.screenHeightDp * 0.88f).dp
+    val maxHeight = (platformScreenHeightDp() * 0.88f).dp
     Column(modifier.fillMaxWidth().heightIn(max = maxHeight)) {
         PickerTitleRow(closeSheet)
         Crossfade(loading && ui.models.isEmpty(), label = "modelPickerBody") { skeleton ->
@@ -369,12 +369,7 @@ private fun PickerHeader(text: String, top: Dp) {
 
 /** True when the system animator duration scale is 0 (animations off). */
 @Composable
-internal fun rememberAnimationsOff(): Boolean {
-    val context = LocalContext.current
-    return remember(context) {
-        runCatching { Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }.getOrDefault(false)
-    }
-}
+internal fun rememberAnimationsOff(): Boolean = platformReducedMotion()
 
 /** Pulsing alpha for placeholder bars (0.55..1.0), read lazily from a graphics layer; static when animations are off. */
 @Composable

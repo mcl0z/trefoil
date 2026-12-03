@@ -3,8 +3,6 @@
  */
 package com.tajchert.trefoil.ui
 
-import android.app.DatePickerDialog
-import android.app.TimePickerDialog
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -15,7 +13,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
@@ -25,6 +22,7 @@ import com.tajchert.trefoil.core.session.ThreadInteractionMode
 import com.tajchert.trefoil.core.session.canSnoozeThread
 import com.tajchert.trefoil.core.session.parseInteractionMode
 import com.tajchert.trefoil.ui.adaptive.TfIconButton
+import com.tajchert.trefoil.ui.platform.PlatformSnoozeDateTimeDialog
 import java.net.URLEncoder
 import java.time.*
 
@@ -80,10 +78,10 @@ internal fun ThreadActionsDropdown(
         var rename by rememberSaveable { mutableStateOf(false) }
         var title by rememberSaveable(thread.title) { mutableStateOf(thread.title) }
         var snooze by rememberSaveable { mutableStateOf(false) }
+        var customSnooze by rememberSaveable { mutableStateOf(false) }
         var runtimeModeOpen by rememberSaveable { mutableStateOf(false) }
         var confirmDelete by rememberSaveable { mutableStateOf(false) }
         val clipboard = LocalClipboardManager.current
-        val context = LocalContext.current
         val isArchived = thread.archived || thread.archivedAt != null
         val canManageDeleted = state.canWriteThreads && state.connection == ConnectionStatus.Connected && !state.busy && thread.deletedAt == null
         val writable = canManageDeleted && !isArchived
@@ -230,15 +228,21 @@ internal fun ThreadActionsDropdown(
                 TextButton(enabled = configured, onClick = { snooze = false; act(ThreadAction.Snooze, INDEFINITE_SNOOZE_UNTIL) }) { Text(tr("Indefinitely", "无限期")) }
                 TextButton(enabled = configured, onClick = {
                     snooze = false
-                    val now = LocalDateTime.now()
-                    DatePickerDialog(context, { _, year, month, day ->
-                        TimePickerDialog(context, { _, hour, minute ->
-                            val time = LocalDate.of(year, month + 1, day).atTime(hour, minute).atZone(ZoneId.systemDefault()).toInstant()
-                            act(ThreadAction.Snooze, time.toString())
-                        }, now.hour, now.minute, android.text.format.DateFormat.is24HourFormat(context)).show()
-                    }, now.year, now.monthValue - 1, now.dayOfMonth).apply { datePicker.minDate = System.currentTimeMillis() }.show()
+                    customSnooze = true
                 }) { Text(tr("Custom date and time…", "自定义日期和时间…")) }
             }
         }, confirmButton = {}, dismissButton = { TextButton(onClick = { snooze = false }) { Text(tr("Cancel", "取消")) } })
+        if (customSnooze) {
+            val nowMillis = remember(customSnooze) { System.currentTimeMillis() }
+            PlatformSnoozeDateTimeDialog(
+                initialMillis = nowMillis,
+                minMillis = nowMillis,
+                onDismiss = { customSnooze = false },
+                onConfirm = { millis ->
+                    customSnooze = false
+                    act(ThreadAction.Snooze, Instant.ofEpochMilli(millis).toString())
+                },
+            )
+        }
     }
 }

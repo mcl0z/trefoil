@@ -16,7 +16,7 @@ internal object AdaptiveSpec {
 
     /** Two panes need width >= [TwoPaneMinWidth] and either a non-compact height or width >= [TwoPaneCompactHeightMinWidth]. */
     const val TwoPaneMinWidth = 600f
-    const val TwoPaneCompactHeightMinWidth = 720f
+    const val TwoPaneCompactHeightMinWidth = 700f
 
     /** Rail needs a non-compact height and width >= [RailMinWidth]. */
     const val RailMinWidth = 780f
@@ -54,11 +54,13 @@ internal object AdaptiveSpec {
      */
     const val TwoPaneEndMinWidth = 280f
 
-    /** Side panel (ports, screens, …): third pane at ExtraLarge, replaces the list at Expanded..Large, full window below. */
+    /** Side panel (ports, screens, …): third pane at ExtraLarge, replaces the list from [SidePanelReplacesListMinWidth], full window below. */
+    const val SidePanelReplacesListMinWidth = 700f
     const val SidePanelWidth = 520f
     /** While the panel replaces the list its default width is this share of the space beside the rail, within min..[SidePanelWidth]. */
     const val SidePanelFraction = 0.45f
     const val SidePanelMinWidth = 360f
+    const val SidePanelCompactMinWidth = 320f
     const val SidePanelMaxWidth = 640f
 
     /** Reading widths inside the conversation. */

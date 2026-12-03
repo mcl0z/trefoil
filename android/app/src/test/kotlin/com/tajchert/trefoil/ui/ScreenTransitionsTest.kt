@@ -107,6 +107,37 @@ class ScreenTransitionsTest {
         assertNotEquals(EnterTransition.None, push.targetContentEnter)
         assertEquals(1f, push.targetContentZIndex)
         assertEquals(0f, pop.targetContentZIndex)
+
+        val threadDisabled = threadTransitionTransform(TransitionMotion.Push, animationsOff = true)
+        assertEquals(EnterTransition.None, threadDisabled.targetContentEnter)
+        assertEquals(ExitTransition.None, threadDisabled.initialContentExit)
+        assertEquals(EnterTransition.None, sidePanelExpandEnter(animationsOff = true))
+        assertEquals(ExitTransition.None, sidePanelShrinkExit(animationsOff = true))
+
+        val threadPush = threadTransitionTransform(TransitionMotion.Push, animationsOff = false)
+        val threadPop = threadTransitionTransform(TransitionMotion.Pop, animationsOff = false)
+        assertNotEquals(EnterTransition.None, threadPush.targetContentEnter)
+        assertEquals(1f, threadPush.targetContentZIndex)
+        assertEquals(0f, threadPop.targetContentZIndex)
+        assertNotEquals(EnterTransition.None, sidePanelExpandEnter(animationsOff = false))
+        assertNotEquals(ExitTransition.None, sidePanelShrinkExit(animationsOff = false))
+    }
+
+    @Test fun threadTransitionMotionFollowsParentChildHierarchy() {
+        val parent = ConversationRouteKey("env", "parent", null)
+        val child = ConversationRouteKey("env", "child", null)
+        val sibling = ConversationRouteKey("env", "sibling", null)
+        val other = ConversationRouteKey("env", "other", null)
+        val parentLookup: (String) -> String? = { id -> if (id == "child" || id == "sibling") "parent" else null }
+
+        assertEquals(TransitionMotion.Push, threadTransitionMotion(parent, child, parentLookup))
+        assertEquals(TransitionMotion.Pop, threadTransitionMotion(child, parent, parentLookup))
+        assertEquals(TransitionMotion.Lateral, threadTransitionMotion(child, sibling, parentLookup))
+        assertEquals(TransitionMotion.None, threadTransitionMotion(parent, other, parentLookup))
+        assertEquals(TransitionMotion.None, threadTransitionMotion(parent, parent, parentLookup))
+        assertEquals(TransitionMotion.None, threadTransitionMotion(parent, child.copy(environmentId = "other-env"), parentLookup))
+        // Fallback pushedChild hint enables Push even before the threads projection includes parentThreadId.
+        assertEquals(TransitionMotion.Push, threadTransitionMotion(parent, other, parentLookup, pushedChild = "parent" to "other"))
     }
 
     @Test fun phoneNavigatesBetweenListAndConversationWithTransitions() {

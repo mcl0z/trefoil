@@ -40,7 +40,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -48,7 +47,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.tajchert.trefoil.R
 import com.tajchert.trefoil.core.model.AssistantCitation
 import com.tajchert.trefoil.core.model.ClientState
 import com.tajchert.trefoil.core.model.SideThreadKind
@@ -205,7 +203,7 @@ internal fun sideChatMark(thread: ThreadSummary): SideChatMark = when (threadInd
 /** The side chats of the open thread, newest first: one chip each, with an approval or input dot while it waits for the user. */
 @Composable
 internal fun SideChatsRow(chats: List<ThreadSummary>, onOpen: (String) -> Unit, modifier: Modifier = Modifier, onDelete: ((ThreadSummary) -> Unit)? = null) {
-    val description = stringResource(R.string.side_chats_row_description)
+    val description = tr("Side chats", "旁支对话")
     Row(
         modifier.fillMaxWidth().testTag("side-chats-row").horizontalScroll(rememberScrollState()).semantics { contentDescription = description },
         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
@@ -218,7 +216,7 @@ internal fun SideChatsRow(chats: List<ThreadSummary>, onOpen: (String) -> Unit, 
 private fun SideChatChip(chat: ThreadSummary, onDelete: (() -> Unit)?, onClick: () -> Unit) {
     val c = Tf.colors
     val mark = sideChatMark(chat)
-    val title = chat.title.ifBlank { stringResource(R.string.side_chat_untitled) }
+    val title = chat.title.ifBlank { tr("Side chat", "旁支对话") }
     val status = when (mark) {
         SideChatMark.Approval -> threadIndicator(chat).label
         SideChatMark.Input -> threadIndicator(chat).label
@@ -226,17 +224,17 @@ private fun SideChatChip(chat: ThreadSummary, onDelete: (() -> Unit)?, onClick: 
         SideChatMark.Error -> threadIndicator(chat).label
         SideChatMark.None -> null
     }
-    val description = if (status == null) stringResource(R.string.side_chat_chip_description, title) else stringResource(R.string.side_chat_chip_description_status, title, status)
+    val description = if (status == null) tr("Side chat: $title", "旁支对话：$title") else tr("Side chat: $title, $status", "旁支对话：$title，$status")
     val shape = RoundedCornerShape(16.dp)
     var menu by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf(false) }
-    val actionsLabel = stringResource(R.string.side_chat_actions, title)
-    val deleteLabel = stringResource(R.string.side_chat_delete)
+    val actionsLabel = tr("Side chat actions for $title", "$title 的旁支对话操作")
+    val deleteLabel = tr("Delete side chat", "删除旁支对话")
     Box {
     Row(
         Modifier.heightIn(min = 40.dp).clip(shape).background(c.s2).border(BorderStroke(1.dp, c.line), shape)
             .focusRing(shape).handPointer()
-            .combinedClickable(role = Role.Button, onClickLabel = stringResource(R.string.side_chat_open), onClick = onClick,
+            .combinedClickable(role = Role.Button, onClickLabel = tr("Open side chat", "打开旁支对话"), onClick = onClick,
                 onLongClick = onDelete?.let { { menu = true } }, onLongClickLabel = onDelete?.let { actionsLabel })
             .padding(horizontal = 12.dp, vertical = 6.dp)
             .semantics(mergeDescendants = true) {
@@ -260,10 +258,10 @@ private fun SideChatChip(chat: ThreadSummary, onDelete: (() -> Unit)?, onClick: 
             onClick = { menu = false; confirm = true })
     }
     }
-    if (confirm && onDelete != null) AlertDialog(onDismissRequest = { confirm = false }, title = { Text(stringResource(R.string.side_chat_delete_title)) },
-        text = { Text(stringResource(R.string.side_chat_delete_body, title)) },
+    if (confirm && onDelete != null) AlertDialog(onDismissRequest = { confirm = false }, title = { Text(tr("Delete this side chat?", "删除此旁支对话？")) },
+        text = { Text(tr("“$title” and its messages are removed from this machine. This cannot be undone.", "“$title”及其消息将从此设备中移除，且无法撤销。")) },
         confirmButton = { TextButton(onClick = { confirm = false; onDelete() }) { Text(deleteLabel, color = c.red) } },
-        dismissButton = { TextButton(onClick = { confirm = false }) { Text(stringResource(R.string.side_chat_delete_cancel)) } })
+        dismissButton = { TextButton(onClick = { confirm = false }) { Text(tr("Cancel", "取消")) } })
 }
 
 /* ---------- Reference chips in the composer ---------- */
@@ -285,18 +283,19 @@ internal fun ThreadReferenceChips(references: List<ThreadReference>, onRemove: (
 private fun ThreadReferenceChip(label: String, onOpen: (() -> Unit)?, onRemove: () -> Unit) {
     val c = Tf.colors
     val shape = RoundedCornerShape(14.dp)
-    val description = stringResource(R.string.thread_reference_description, label)
+    val description = tr("Thread: $label", "对话：$label")
+    val openLabel = tr("Open side chat", "打开旁支对话")
     Row(Modifier.heightIn(min = 40.dp).clip(shape).background(c.s2).border(BorderStroke(1.dp, c.line), shape).testTag("thread-reference-chip"), verticalAlignment = Alignment.CenterVertically) {
         Row(
             Modifier.widthIn(max = 220.dp)
-                .then(if (onOpen != null) Modifier.handPointer().clickable(role = Role.Button, onClickLabel = stringResource(R.string.side_chat_open), onClick = onOpen) else Modifier)
+                .then(if (onOpen != null) Modifier.handPointer().clickable(role = Role.Button, onClickLabel = openLabel, onClick = onOpen) else Modifier)
                 .padding(start = 10.dp, top = 6.dp, bottom = 6.dp).semantics(mergeDescendants = true) { contentDescription = description },
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Icon(TfIcons.Link, null, Modifier.size(14.dp), tint = c.muted)
             Text(label, style = TrefoilType.meta.copy(fontSize = 13.sp), color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        TfIconButton(TfIcons.Close, stringResource(R.string.thread_reference_remove), onRemove, Modifier.size(40.dp), iconSize = 14.dp, tint = c.muted)
+        TfIconButton(TfIcons.Close, tr("Remove thread reference", "移除对话引用"), onRemove, Modifier.size(40.dp), iconSize = 14.dp, tint = c.muted)
     }
 }
 
@@ -369,7 +368,7 @@ private fun contextKindIcon(kind: String) = when (kind) {
 private fun SentContextChip(kind: String, label: String) {
     val c = Tf.colors
     val shape = RoundedCornerShape(12.dp)
-    val description = stringResource(R.string.context_reference_description, label)
+    val description = tr("Attached context: $label", "已附加上下文：$label")
     Row(
         Modifier.heightIn(min = 32.dp).clip(shape).background(c.s1).border(BorderStroke(1.dp, c.line), shape).testTag("context-reference-bubble-chip")
             .padding(horizontal = 10.dp, vertical = 4.dp).semantics(mergeDescendants = true) { contentDescription = description },
@@ -384,10 +383,11 @@ private fun SentContextChip(kind: String, label: String) {
 private fun SentReferenceChip(label: String, onOpen: (() -> Unit)?) {
     val c = Tf.colors
     val shape = RoundedCornerShape(12.dp)
-    val description = stringResource(R.string.thread_reference_description, label)
+    val description = tr("Thread: $label", "对话：$label")
+    val openLabel = tr("Open side chat", "打开旁支对话")
     Row(
         Modifier.heightIn(min = 32.dp).clip(shape).background(c.s1).border(BorderStroke(1.dp, c.line), shape).testTag("thread-reference-bubble-chip")
-            .then(if (onOpen != null) Modifier.handPointer().clickable(role = Role.Button, onClickLabel = stringResource(R.string.side_chat_open), onClick = onOpen) else Modifier)
+            .then(if (onOpen != null) Modifier.handPointer().clickable(role = Role.Button, onClickLabel = openLabel, onClick = onOpen) else Modifier)
             .padding(horizontal = 10.dp, vertical = 4.dp).semantics(mergeDescendants = true) { contentDescription = description },
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {

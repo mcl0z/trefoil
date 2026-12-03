@@ -49,6 +49,7 @@ import com.tajchert.trefoil.ui.Tf
 import com.tajchert.trefoil.ui.TfIcons
 import com.tajchert.trefoil.ui.ThreadAgentsSheetContent
 import com.tajchert.trefoil.ui.TrefoilType
+import com.tajchert.trefoil.ui.adaptive.LocalCompactHeight
 import com.tajchert.trefoil.ui.adaptive.ShellPolicy
 import com.tajchert.trefoil.ui.adaptive.SidePanelMode
 import com.tajchert.trefoil.ui.adaptive.TfIconButton
@@ -116,11 +117,11 @@ internal fun sidePanelOpenTarget(last: SidePanelTab?, available: List<SidePanelT
     last?.takeIf { it in available && it !in disabled } ?: available.firstOrNull { it !in disabled }
 
 /**
- * The side panel mode the shell actually uses: the policy's, except that compact height (where the keyboard layout lives) never docks a
- * panel, so the panel and the keyboard's temporary layout never meet.
+ * The side panel mode the shell actually uses: single-pane windows show panels full-screen; two-pane windows (including phone
+ * landscape >= 700dp) follow [ShellPolicy.sidePanelMode] so subagents and tabs dock cleanly beside the conversation.
  */
 internal fun effectiveSidePanelMode(policy: ShellPolicy): SidePanelMode =
-    if (policy.compactHeight || !policy.twoPane) SidePanelMode.FullScreen else policy.sidePanelMode
+    if (!policy.twoPane) SidePanelMode.FullScreen else policy.sidePanelMode
 
 /**
  * How an open tab is presented: [docked] beside the conversation, or (window too narrow) mapped onto a destination, the agents sheet
@@ -165,10 +166,11 @@ internal fun SidePanel(
 ) {
     val c = Tf.colors
     val animationsOff = rememberAnimationsOff()
+    val headerHeight = if (LocalCompactHeight.current) 48.dp else 64.dp
     fun labelOf(tab: SidePanelTab) = if (tab == SidePanelTab.Thread) threadLabel else tab.label
     val selectedLabel = labelOf(selected)
     Column(modifier.fillMaxSize().background(c.bg).paneGroup(tr("$selectedLabel side panel", "${selectedLabel}侧边栏"), PaneOrder.SidePanel)) {
-        Row(Modifier.fillMaxWidth().height(64.dp).background(c.s1).padding(start = 8.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().height(headerHeight).background(c.s1).padding(start = 8.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()).focusRequester(tabsFocus).selectableGroup(), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                 tabs.forEach { tab -> SidePanelTabPill(labelOf(tab), tab == selected, tab !in disabled) { onSelect(tab) } }
             }

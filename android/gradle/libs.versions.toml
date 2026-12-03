@@ -7,6 +7,8 @@ serialization = "1.12.0"
 okhttp = "4.12.0"
 junit = "4.13.2"
 composeBom = "2026.09.00"
+composeMultiplatform = "1.13.0"
+composeIconsDesktop = "1.7.3"
 activity = "1.13.0"
 lifecycle = "2.11.0"
 glance = "1.2.0"
@@ -56,5 +58,6 @@ android-application = { id = "com.android.application", version.ref = "agp" }
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
 kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
 compose-compiler = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
+compose-multiplatform = { id = "org.jetbrains.compose", version.ref = "composeMultiplatform" }
 android-test = { id = "com.android.test", version.ref = "agp" }
 baselineprofile = { id = "androidx.baselineprofile", version.ref = "benchmark" }

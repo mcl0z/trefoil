@@ -18,9 +18,10 @@ class WindowLayoutTest {
 
     @Test fun phoneLandscape() = with(policy(880f, 400f)) {
         assertEquals(WidthClass.Expanded, widthClass); assertTrue(compactHeight); assertTrue(twoPane); assertFalse(rail)
-        assertEquals(SidePanelMode.FullScreen, sidePanelMode)
+        assertEquals(SidePanelMode.ReplacesList, sidePanelMode)
         assertEquals(420f, defaultListWidth); assertEquals(280f, minListWidth); assertEquals(480f, maxListWidth)
         assertEquals(PaneWidths(0f, 420f, 0f, 460f, 0f), resolvePanes(this, defaultListWidth, false, false))
+        assertEquals(PaneWidths(0f, 0f, 0f, 484f, 396f), resolvePanes(this, defaultListWidth, false, true))
     }
 
     @Test fun foldPortrait() = with(policy(673f, 841f)) {
@@ -37,7 +38,7 @@ class WindowLayoutTest {
 
     @Test fun tabletPortrait() = with(policy(800f, 1280f)) {
         assertEquals(WidthClass.Medium, widthClass); assertTrue(rail); assertEquals(300f, defaultListWidth); assertEquals(360f, maxListWidth)
-        assertEquals(SidePanelMode.FullScreen, sidePanelMode)
+        assertEquals(SidePanelMode.ReplacesList, sidePanelMode)
     }
 
     @Test fun tabletLandscape() = with(policy(1280f, 800f)) {
@@ -59,7 +60,7 @@ class WindowLayoutTest {
 
     @Test fun twoPaneAndRailBoundaries() {
         assertFalse(policy(599f, 800f).twoPane); assertTrue(policy(600f, 800f).twoPane)
-        assertFalse(policy(719f, 400f).twoPane); assertTrue(policy(720f, 400f).twoPane)
+        assertFalse(policy(699f, 400f).twoPane); assertTrue(policy(700f, 400f).twoPane)
         assertFalse(policy(779f, 800f).rail); assertTrue(policy(780f, 800f).rail)
         assertTrue(policy(1000f, 479f).compactHeight); assertFalse(policy(1000f, 479f).rail)
         assertFalse(policy(1000f, 480f).compactHeight); assertTrue(policy(1000f, 480f).rail)
@@ -71,7 +72,7 @@ class WindowLayoutTest {
         assertEquals(300f, policy(780f, 800f).defaultListWidth); assertEquals(300f, policy(839f, 800f).defaultListWidth)
         assertEquals(340f, policy(840f, 800f).defaultListWidth); assertEquals(340f, policy(1599f, 900f).defaultListWidth)
         assertEquals(380f, policy(1600f, 900f).defaultListWidth)
-        assertEquals(SidePanelMode.FullScreen, policy(839f, 800f).sidePanelMode); assertEquals(SidePanelMode.ReplacesList, policy(840f, 800f).sidePanelMode)
+        assertEquals(SidePanelMode.FullScreen, policy(699f, 800f).sidePanelMode); assertEquals(SidePanelMode.ReplacesList, policy(700f, 800f).sidePanelMode)
         assertEquals(SidePanelMode.ReplacesList, policy(1599f, 800f).sidePanelMode); assertEquals(SidePanelMode.ThirdPane, policy(1600f, 800f).sidePanelMode)
     }
 
@@ -162,8 +163,14 @@ class WindowLayoutTest {
         assertEquals(PaneWidths(80f, 0f, 0f, 580f, 640f), panes); assertSums(narrow, panes)
     }
 
-    @Test fun phoneSizedSidePanelCoversTheWindow() = with(policy(800f, 1280f)) {
-        assertEquals(PaneWidths(0f, 0f, 0f, 0f, 800f), resolvePanes(this, 300f, false, true))
+    @Test fun phoneSizedSidePanelCoversTheWindow() = with(policy(673f, 841f)) {
+        assertEquals(PaneWidths(0f, 0f, 0f, 0f, 673f), resolvePanes(this, 300f, false, true))
+    }
+
+    @Test fun phoneLandscape700DocksBesideConversation() = with(policy(700f, 400f)) {
+        assertEquals(SidePanelMode.ReplacesList, sidePanelMode)
+        val panes = resolvePanes(this, defaultListWidth, false, true)
+        assertEquals(PaneWidths(0f, 0f, 0f, 380f, 320f), panes); assertSums(this, panes)
     }
 
     @Test fun draggedListIsClamped() = with(policy(1280f, 800f)) {

@@ -1,7 +1,5 @@
 package com.tajchert.trefoil.ui
 
-import androidx.activity.compose.BackHandler
-import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -132,6 +130,8 @@ import com.tajchert.trefoil.ui.shell.listedThreadIds
 import com.tajchert.trefoil.ui.shell.nextNeedsYouId
 import com.tajchert.trefoil.ui.adaptive.handPointer
 import com.tajchert.trefoil.ui.adaptive.focusRing
+import com.tajchert.trefoil.ui.platform.PlatformBackHandler
+import com.tajchert.trefoil.ui.platform.rememberPlatformBackAction
 
 /** Detail-pane bottom insets: the composer rides above the navigation bar and the keyboard. */
 private val BottomBarsAndIme @Composable get() = WindowInsets.navigationBars.union(WindowInsets.ime).only(WindowInsetsSides.Bottom)
@@ -246,7 +246,7 @@ fun TrefoilApp(
         // Key events only reach a window whose Compose tree holds focus, so the root takes focus once when nothing else has (a tap, Tab or a field keeps its own).
         val rootFocus = remember { FocusRequester() }
         var rootHasFocus by remember { mutableStateOf(false) }
-        val backDispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
+        val backAction = rememberPlatformBackAction()
         val snackbar = remember { SnackbarHostState() }
         val threadSettledMsg by rememberUpdatedState(tr("Thread settled", "对话已结束"))
         val undoLabel by rememberUpdatedState(tr("Undo", "撤销"))
@@ -379,7 +379,12 @@ fun TrefoilApp(
             }
         }
         val cancelDraft: () -> Unit = { if (draft != null) onCancelDraft() }
-        val select: (String) -> Unit = { cancelDraft(); onSelectThread(it); showThread = true }
+        // Records (parentId -> childId) on explicit child entry so newly spawned subagents still get Push motion.
+        var pushedChildPair by remember { mutableStateOf<Pair<String, String>?>(null) }
+        val select: (String) -> Unit = { id ->
+            if (pushedChildPair?.second != id) pushedChildPair = null
+            cancelDraft(); onSelectThread(id); showThread = true
+        }
         var showAgents by rememberSaveable { mutableStateOf(false) }
         // Keyed by thread: another thread starts with the issue sheet closed.
         var showIssueLinks by rememberSaveable(state.selectedThreadId) { mutableStateOf(false) }
@@ -424,7 +429,11 @@ fun TrefoilApp(
             else selectedThread.parentThreadId?.let { id -> state.threads.firstOrNull { it.id == id } }
         // Back only targets the parent when it can load; offline, an uncached parent would fail and trap back on the child.
         val backParent = parentThread?.takeIf { state.connection == ConnectionStatus.Connected }
-        val openAgent: (String) -> Unit = { showAgents = false; select(it) }
+        val openAgent: (String) -> Unit = { id ->
+            state.selectedThreadId?.let { currentId -> if (currentId != id) pushedChildPair = currentId to id }
+            showAgents = false
+            select(id)
+        }
         // A roster that disappears (rollback, thread change) closes the sheet instead of leaving it armed to reopen.
         LaunchedEffect(roster == null) { if (roster == null) showAgents = false }
         // Thread events briefly clear canWrite; the steady value keeps Stop and its dialog from flickering.
@@ -609,11 +618,16 @@ fun TrefoilApp(
                     if (from != null) { openPanel(from); focusRequest = panelTabsFocus } else closePanelToToggle()
                 }
                 // Maximize: the side thread becomes the selected one and the panel closes with it.
-                val maximizeInspector: (String) -> Unit = { id -> onCloseInspector(); closePanel(); focusRequest = toggleFocus; select(id) }
+                val maximizeInspector: (String) -> Unit = { id ->
+                    state.selectedThreadId?.let { currentId -> if (currentId != id) pushedChildPair = currentId to id }
+                    onCloseInspector(); closePanel(); focusRequest = toggleFocus; select(id)
+                }
                 // A subagent or side chat of the selected thread opens in the Thread tab of a dockable window; anywhere else it opens as the thread.
                 val openSideThread: (String) -> Unit = { id ->
                     val child = state.threads.firstOrNull { it.id == id }
-                    if (canDock && connected && hasConversation && draft == null && child?.sideThreadKind() != null && child.parentThreadId == state.selectedThreadId) {
+                    val isSideThread = (child?.sideThreadKind() != null && child.parentThreadId == state.selectedThreadId) ||
+                        state.subagents.any { it.childThreadId == id && (it.threadId == state.selectedThreadId || it.threadId.isBlank()) }
+                    if (canDock && connected && hasConversation && draft == null && isSideThread) {
                         showAgents = false
                         inspectorFrom = if (docked) panelTab?.takeIf { it != SidePanelTab.Thread }?.name ?: inspectorFrom else null
                         inspectorThreadId = id; inspectorParent = state.selectedThreadId
@@ -627,7 +641,7 @@ fun TrefoilApp(
                 val issueOpen = (issueDetailOpen || issuesTwoPane || issueFromPanel) && issues.detail.ref != null && issues.detail.environmentId == environmentId
                 val back = shellBack(destination, connected, browserHosted, twoPane, showThread, backParent != null, panelDocked = docked, besideRail = besideRail, inspectorOpen = inspectorShown,
                     issueDetailOpen = showIssues && issueOpen && !issuesTwoPane)
-                BackHandler(back != null) {
+                PlatformBackHandler(back != null) {
                     when (back) {
                         ShellBack.ToThreads -> navigate(ShellDestination.Threads)
                         ShellBack.CloseInspector -> leaveInspector()
@@ -639,7 +653,7 @@ fun TrefoilApp(
                     }
                 }
                 // The full-screen Changes route (narrow windows) is left by Back before anything else; registered later, so it wins.
-                BackHandler(presentation.changesRoute && connected) { closePanel() }
+                PlatformBackHandler(presentation.changesRoute && connected) { closePanel() }
                 val navModel = ShellNavModel(state, savedEnvironments, machineProbes, shell, destination, browserHosted, needsYou,
                     onThreads = { navigate(ShellDestination.Threads); onClosePortBrowser() },
                     onNewThread = { creatingProject = null; creating = true },
@@ -698,11 +712,17 @@ fun TrefoilApp(
                     val target = if (threadsVisible) adjacentThreadId(listedThreadIds(state.threads), state.selectedThreadId, step) else null
                     if (target != null && target != state.selectedThreadId) { select(target); true } else false
                 }
+                val canNavigateBack = back != null ||
+                    (presentation.changesRoute && connected) ||
+                    browserHosted ||
+                    (showPorts && portsAvailable && !besideChrome) ||
+                    (showScreens && (!besideChrome || screenFullscreen || screenViewer.target != null)) ||
+                    !drawerState.isClosed
                 SideEffect {
                     val bindings = mutableMapOf<ShortcutId, () -> Boolean>()
                     bindings[ShortcutId.ShowShortcuts] = { shortcutsOpen = true; true }
                     // Escape is system Back: the same dispatcher, so the same stack. With nothing enabled the activity would finish, so Escape stays unhandled.
-                    bindings[ShortcutId.Dismiss] = { backDispatcher?.takeIf { it.hasEnabledCallbacks() }?.let { it.onBackPressed(); true } ?: false }
+                    bindings[ShortcutId.Dismiss] = { if (canNavigateBack) backAction?.let { it(); true } ?: false else false }
                     if (navModel.entries.newThreadEnabled) bindings[ShortcutId.NewThread] = { creatingProject = null; creating = true; true }
                     bindings[ShortcutId.NextThread] = { stepThread(1) }
                     bindings[ShortcutId.PreviousThread] = { stepThread(-1) }
@@ -752,65 +772,110 @@ fun TrefoilApp(
                         }
                     }
                 }
+                val animationsOff = rememberAnimationsOff()
+                val currentThreads by rememberUpdatedState(state.threads)
                 val detail: @Composable (Modifier) -> Unit = { modifier ->
                     Column(modifier.statusBarsPadding().windowInsetsPadding(BottomBarsAndIme)
                         .then(if (twoPane) Modifier.paneGroup(detailPaneTitle(destination, detailTitle), PaneOrder.Detail).then(trackFocus(PaneFocus.Conversation)) else Modifier)) {
                         if (!twoPane || split) ConnectionBanner(state, onReconnect)
                         Box(Modifier.weight(1f)) {
-                            CompositionLocalProvider(LocalTimelineFoldMemo provides timelineFolds, LocalChangesEntry provides changesEntry) { conversationState.SaveableStateProvider("${state.environment?.id}:${if (draft != null) draftComposerKey(draft) else state.selectedThreadId}") {
-                                if (twoPane && draft == null && state.selectedThreadId == null) EmptyDetail(
-                                    needsYou = if (state.connection == ConnectionStatus.Connected) needsYouThreads else emptyList(),
-                                    newThreadEnabled = navModel.entries.newThreadEnabled, onOpenThread = select, onNewThread = { creatingProject = null; creating = true },
-                                    leading = if (listHidden) ({ ShowThreadListButton(otherNeedsYou, showList) }) else null,
-                                ) else Conversation(state, onSend, onStop, onRespond, submitMessage = onSubmitMessage, sendOutcomes = sendOutcomes, sendsInFlight = sendsInFlight, onConsumeSendOutcome = onConsumeSendOutcome, stopPendingKeys = stopPendingKeys, queueOperationKeys = queueOperationKeys, onCancelQueued = onCancelQueued, onSteerQueued = onSteerQueued, onResumeQueue = onResumeQueue, onLoadActivity = onLoadActivity, history = history, onLoadEarlierHistory = onLoadEarlierHistory, composerDrafts = composerDrafts, composerAttachments = composerAttachments, sendWithAttachments = onSendWithAttachments, promptSuggestions = promptSuggestions, fileDownloadUi = fileDownloadUi,
-                                    sideChat = sideChat, handoff = handoff, workspace = workspace, threadReferenceInsert = referenceInsert, onThreadReferenceInserted = { referenceInsert = null },
-                                    onOpenIssueLink = openIssueLink(canDock),
-                                    draft = draft, onSetRuntimeMode = onSetRuntimeMode, onSetModel = onSetModel, onSetModelOption = onSetModelOption, onSetModelFavorite = onSetModelFavorite, sendFailed = sendFailed,
-                                    onBack = if (backParent != null) ({ select(backParent.id) }) else if (twoPane) null else ({ cancelDraft(); showThread = false }),
-                                    onOpenParent = parentThread?.let { p -> { select(p.id) } },
-                                    onOpenAgents = if (roster != null) openAgents else null,
-                                    onOpenThread = openSideThread,
-                                    otherNeedsYou = otherNeedsYou,
-                                    subtitle = selectedThread?.takeIf { draft == null && (it.relationshipToParent == "subagent" || it.sideChat) }?.let { t ->
-                                        val label = if (t.sideChat) tr("Side chat", "旁支对话") else tr("Subagent", "子代理")
-                                        parentThread?.let { tr("$label of ${it.title}", "${it.title} 的$label") } ?: label
+                            val routeKey = ConversationRouteKey(
+                                environmentId = state.environment?.id,
+                                threadId = if (draft == null) state.selectedThreadId else null,
+                                draftKey = draft?.let(::draftComposerKey),
+                            )
+                            val latestSnapshot = remember { arrayOf<Pair<ConversationRouteKey, ClientState>?>(null) }
+                            var exitSnapshot by remember { mutableStateOf<Pair<ConversationRouteKey, ClientState>?>(null) }
+                            val previous = latestSnapshot[0]
+                            if (previous != null && previous.first != routeKey) {
+                                exitSnapshot = previous
+                            }
+                            latestSnapshot[0] = routeKey to state
+                            CompositionLocalProvider(LocalTimelineFoldMemo provides timelineFolds, LocalChangesEntry provides changesEntry) {
+                                AnimatedContent(
+                                    targetState = routeKey,
+                                    modifier = Modifier.fillMaxSize(),
+                                    transitionSpec = {
+                                        val motion = threadTransitionMotion(
+                                            from = initialState,
+                                            to = targetState,
+                                            parentOf = { tid ->
+                                                currentThreads.firstOrNull { it.id == tid }
+                                                    ?.takeIf { it.relationshipToParent == "subagent" || it.sideChat }
+                                                    ?.parentThreadId
+                                            },
+                                            pushedChild = pushedChildPair,
+                                        )
+                                        threadTransitionTransform(motion, animationsOff)
                                     },
-                                    actions = {
-                                        if (selectedThreadActionsVisible(twoPane, showThread, draft, state.selectedThreadId)) {
-                                            if (twoPane && pill != null && budget.agentsChip) AgentsChip(pill, openAgents)
-                                            if (portsAvailable && budget.serversChip) ThreadPortsChip(threadServers, onClick = openServers)
-                                            if (prChipInHeader) PullRequestChip(state.threadPullRequests, live, pullRequests, openPullRequest)
-                                            if (budget.issuesChip) ThreadIssueChip(issueLinks, onClick = { showIssueLinks = true })
-                                            if (budget.toggle) SidePanelToggle(docked, toggleOpen, toggleFocus)
-                                            // Chips that do not fit lead the thread menu and do exactly what the chip would do.
-                                            val prInMenu = hasPullRequests && !prChipInHeader
-                                            val demoted: (@Composable ColumnScope.(() -> Unit) -> Unit)? = if (!budget.menuAgents && !budget.menuServers && !prInMenu && !budget.menuIssues) null else ({ close ->
-                                                if (prInMenu) DropdownMenuItem(text = { Text(tr("Pull request #${state.threadPullRequests.first().key.number}", "拉取请求 #${state.threadPullRequests.first().key.number}")) },
-                                                    leadingIcon = { Icon(TfIcons.Branch, null, Modifier.size(18.dp)) }, onClick = { close(); openPullRequest() })
-                                                if (budget.menuAgents && pill != null) DropdownMenuItem(text = { Text(tr("Agents (${pill.label})", "代理 (${pill.label})")) },
-                                                    leadingIcon = { Icon(TfIcons.Agents, null, Modifier.size(18.dp)) }, onClick = { close(); openAgents() })
-                                                if (budget.menuServers) DropdownMenuItem(text = { Text(serversMenuLabel(threadPorts)) },
-                                                    leadingIcon = { Icon(TfIcons.Globe, null, Modifier.size(18.dp)) }, onClick = { close(); openServers() })
-                                                if (budget.menuIssues) DropdownMenuItem(text = { Text(issuesMenuLabel(issueLinks.size)) },
-                                                    leadingIcon = { Icon(TfIcons.Link, null, Modifier.size(18.dp)) }, onClick = { close(); showIssueLinks = true })
-                                            })
-                                            state.threads.firstOrNull { it.id == state.selectedThreadId }?.let { ThreadActionsMenu(state, it, leadingItems = demoted,
-                                                onOpenAgents = if (roster != null && !budget.menuAgents) openAgents else null,
-                                                onOpenChanges = if (hasCheckpoints) ({ openChanges(null) }) else null,
-                                                onContinueElsewhere = if (canStartThreadHandoff(state)) handoff.onContinueElsewhere else null,
-                                                onChangeProject = if (workspace.canMove) ({ workspace.onOpenSheet(WorkspaceMoveMode.Project) }) else null, onAction = { target, operation, value ->
-                                                onThreadAction(target, operation, value)
-                                                if (settleLeavesConversation(operation, twoPane)) showThread = false
-                                            }) }
+                                    label = "conversationThreadTransition",
+                                ) { target ->
+                                    val isCurrent = target == routeKey
+                                    val targetState = if (isCurrent) state else exitSnapshot?.takeIf { it.first == target }?.second ?: state
+                                    val targetDraft = if (isCurrent) draft else null
+                                    val targetThread = targetState.threads.firstOrNull { it.id == target.threadId }
+                                    val targetParent = if (targetDraft != null || targetThread == null || (targetThread.relationshipToParent != "subagent" && !targetThread.sideChat)) null
+                                        else targetThread.parentThreadId?.let { id -> targetState.threads.firstOrNull { it.id == id } }
+                                    val targetBackParent = targetParent?.takeIf { targetState.connection == ConnectionStatus.Connected }
+                                    val slotKey = "${target.environmentId}:${target.draftKey ?: target.threadId}"
+                                    Box(Modifier.fillMaxSize().background(c.bg)) {
+                                        conversationState.SaveableStateProvider(slotKey) {
+                                            if (twoPane && target.draftKey == null && target.threadId == null) EmptyDetail(
+                                                needsYou = if (targetState.connection == ConnectionStatus.Connected) needsYouThreads else emptyList(),
+                                                newThreadEnabled = navModel.entries.newThreadEnabled, onOpenThread = select, onNewThread = { creatingProject = null; creating = true },
+                                                leading = if (listHidden) ({ ShowThreadListButton(otherNeedsYou, showList) }) else null,
+                                            ) else Conversation(targetState, onSend, onStop, onRespond, submitMessage = onSubmitMessage, sendOutcomes = sendOutcomes, sendsInFlight = sendsInFlight, onConsumeSendOutcome = onConsumeSendOutcome, stopPendingKeys = stopPendingKeys, queueOperationKeys = queueOperationKeys, onCancelQueued = onCancelQueued, onSteerQueued = onSteerQueued, onResumeQueue = onResumeQueue, onLoadActivity = onLoadActivity, history = history, onLoadEarlierHistory = onLoadEarlierHistory, composerDrafts = composerDrafts, composerAttachments = composerAttachments, sendWithAttachments = onSendWithAttachments, promptSuggestions = promptSuggestions, fileDownloadUi = fileDownloadUi,
+                                                sideChat = sideChat, handoff = handoff, workspace = workspace, threadReferenceInsert = if (isCurrent) referenceInsert else null, onThreadReferenceInserted = { referenceInsert = null },
+                                                onOpenIssueLink = openIssueLink(canDock),
+                                                draft = targetDraft, onSetRuntimeMode = onSetRuntimeMode, onSetModel = onSetModel, onSetModelOption = onSetModelOption, onSetModelFavorite = onSetModelFavorite, sendFailed = sendFailed,
+                                                onBack = if (targetBackParent != null) ({ select(targetBackParent.id) }) else if (twoPane) null else ({ cancelDraft(); showThread = false }),
+                                                onOpenParent = targetParent?.let { p -> { select(p.id) } },
+                                                onOpenAgents = if (roster != null) openAgents else null,
+                                                onOpenThread = openSideThread,
+                                                otherNeedsYou = otherNeedsYou,
+                                                subtitle = targetThread?.takeIf { targetDraft == null && (it.relationshipToParent == "subagent" || it.sideChat) }?.let { t ->
+                                                    val label = if (t.sideChat) tr("Side chat", "旁支对话") else tr("Subagent", "子代理")
+                                                    targetParent?.let { tr("$label of ${it.title}", "${it.title} 的$label") } ?: label
+                                                },
+                                                actions = {
+                                                    if (isCurrent && selectedThreadActionsVisible(twoPane, showThread, draft, state.selectedThreadId)) {
+                                                        if (twoPane && pill != null && budget.agentsChip) AgentsChip(pill, openAgents)
+                                                        if (portsAvailable && budget.serversChip) ThreadPortsChip(threadServers, onClick = openServers)
+                                                        if (prChipInHeader) PullRequestChip(state.threadPullRequests, live, pullRequests, openPullRequest)
+                                                        if (budget.issuesChip) ThreadIssueChip(issueLinks, onClick = { showIssueLinks = true })
+                                                        if (budget.toggle) SidePanelToggle(docked, toggleOpen, toggleFocus)
+                                                        // Chips that do not fit lead the thread menu and do exactly what the chip would do.
+                                                        val prInMenu = hasPullRequests && !prChipInHeader
+                                                        val demoted: (@Composable ColumnScope.(() -> Unit) -> Unit)? = if (!budget.menuAgents && !budget.menuServers && !prInMenu && !budget.menuIssues) null else ({ close ->
+                                                            if (prInMenu) DropdownMenuItem(text = { Text(tr("Pull request #${state.threadPullRequests.first().key.number}", "拉取请求 #${state.threadPullRequests.first().key.number}")) },
+                                                                leadingIcon = { Icon(TfIcons.Branch, null, Modifier.size(18.dp)) }, onClick = { close(); openPullRequest() })
+                                                            if (budget.menuAgents && pill != null) DropdownMenuItem(text = { Text(tr("Agents (${pill.label})", "代理 (${pill.label})")) },
+                                                                leadingIcon = { Icon(TfIcons.Agents, null, Modifier.size(18.dp)) }, onClick = { close(); openAgents() })
+                                                            if (budget.menuServers) DropdownMenuItem(text = { Text(serversMenuLabel(threadPorts)) },
+                                                                leadingIcon = { Icon(TfIcons.Globe, null, Modifier.size(18.dp)) }, onClick = { close(); openServers() })
+                                                            if (budget.menuIssues) DropdownMenuItem(text = { Text(issuesMenuLabel(issueLinks.size)) },
+                                                                leadingIcon = { Icon(TfIcons.Link, null, Modifier.size(18.dp)) }, onClick = { close(); showIssueLinks = true })
+                                                        })
+                                                        state.threads.firstOrNull { it.id == state.selectedThreadId }?.let { ThreadActionsMenu(state, it, leadingItems = demoted,
+                                                            onOpenAgents = if (roster != null && !budget.menuAgents) openAgents else null,
+                                                            onOpenChanges = if (hasCheckpoints) ({ openChanges(null) }) else null,
+                                                            onContinueElsewhere = if (canStartThreadHandoff(state)) handoff.onContinueElsewhere else null,
+                                                            onChangeProject = if (workspace.canMove) ({ workspace.onOpenSheet(WorkspaceMoveMode.Project) }) else null, onAction = { target, operation, value ->
+                                                            onThreadAction(target, operation, value)
+                                                            if (settleLeavesConversation(operation, twoPane)) showThread = false
+                                                        }) }
+                                                    }
+                                                },
+                                                seedPrompt = seedPrompt.takeIf { targetDraft != null }, onSeedConsumed = { seedPrompt = null },
+                                                // A collapsed list: "Show thread list" first, then the parent arrow of a subagent child.
+                                                navigationIcon = if (listHidden) ({ Row(verticalAlignment = Alignment.CenterVertically) {
+                                                    ShowThreadListButton(otherNeedsYou, showList)
+                                                    if (targetBackParent != null) ParentBackButton(otherNeedsYou) { select(targetBackParent.id) }
+                                                } }) else null)
                                         }
-                                    },
-                                    seedPrompt = seedPrompt.takeIf { draft != null }, onSeedConsumed = { seedPrompt = null },
-                                    // A collapsed list: "Show thread list" first, then the parent arrow of a subagent child.
-                                    navigationIcon = if (listHidden) ({ Row(verticalAlignment = Alignment.CenterVertically) {
-                                        ShowThreadListButton(otherNeedsYou, showList)
-                                        if (backParent != null) ParentBackButton(otherNeedsYou) { select(backParent.id) }
-                                    } }) else null)
-                            } }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -838,7 +903,6 @@ fun TrefoilApp(
                     if (issueOpen) IssueDetailContent(issues.detail, issueDetailActions { if (issuesTwoPane) navigate(ShellDestination.Threads) else { issueDetailOpen = false; if (issueFromPanel) closePanel() } }, m, issueLinkExtras)
                     else Box(m, contentAlignment = Alignment.Center) { Text(tr("Select an issue", "选择一个议题"), style = TrefoilType.preview, color = Tf.colors.muted) }
                 }
-                val animationsOff = rememberAnimationsOff()
                 val secondaryRoute = resolveSecondaryRoute(
                     showUsage = showUsage,
                     machines = machines,
@@ -929,7 +993,17 @@ fun TrefoilApp(
                                             val addToChat = addToChatReference(state, id)
                                             PanelActionsEffect(panelHost, panelTab == SidePanelTab.Thread, listOfNotNull(PanelAction(InspectorIcons.Maximize, tr("Maximize thread", "最大化对话"), true) { maximizeInspector(id) },
                                                 addToChat?.let { insert -> PanelAction(TfIcons.Link, tr("Add to chat", "添加到对话"), true) { referenceInsert = insert } }))
-                                            InspectorThreadPane(state, id, inspectorKind, onRetry = { onOpenInspector(id) }, onMaximize = { maximizeInspector(id) }, onClose = leaveInspector, modifier = Modifier.fillMaxSize())
+                                            AnimatedContent(
+                                                targetState = id,
+                                                modifier = Modifier.fillMaxSize(),
+                                                transitionSpec = { sidePanelTabTransform(animationsOff) },
+                                                label = "inspectorThreadTransition",
+                                            ) { targetId ->
+                                                val targetKind = state.threads.firstOrNull { it.id == targetId }?.sideThreadKind()
+                                                    ?: state.inspector?.takeIf { it.threadId == targetId }?.kind
+                                                    ?: inspectorKind
+                                                InspectorThreadPane(state, targetId, targetKind, onRetry = { onOpenInspector(targetId) }, onMaximize = { maximizeInspector(targetId) }, onClose = leaveInspector, modifier = Modifier.fillMaxSize())
+                                            }
                                         }
                                         SidePanelTab.Changes -> changesSurface(Modifier.fillMaxSize(), null)
                                         SidePanelTab.PullRequest -> PullRequestPanel(state, pullRequests, null, Modifier.fillMaxSize())
@@ -987,7 +1061,7 @@ fun TrefoilApp(
                 // The pull request panel where no panel can dock: an adaptive sheet over the conversation.
                 if (presentation.prSheet && panelTab == SidePanelTab.PullRequest && hasPullRequests && connected) PullRequestSheet(state, pullRequests, closePanel)
                 if ((showAgents || presentation.agentsSheet) && roster != null) ThreadAgentsSheet(roster, state.providers, state.models, steadyWrite,
-                    { showAgents = false; if (presentation.agentsSheet) closePanel() }, { id -> showAgents = false; if (presentation.agentsSheet) closePanel(); select(id) }, onStopSubagent)
+                    { showAgents = false; if (presentation.agentsSheet) closePanel() }, { id -> showAgents = false; if (presentation.agentsSheet) closePanel(); openSideThread(id) }, onStopSubagent)
                 if (showIssueLinks && issueLinks.isNotEmpty()) ThreadIssueLinksSheet(issueLinks, onOpen = { showIssueLinks = false; openIssueDetail(it, canDock) }, onDismiss = { showIssueLinks = false },
                     onUnlink = if (state.connection == ConnectionStatus.Connected && state.canWriteThreads && state.issuesSupported) ({ link -> issues.onUnlinkIssue(link.key) }) else null,
                     unlinkEnabled = issues.linkPending == null)

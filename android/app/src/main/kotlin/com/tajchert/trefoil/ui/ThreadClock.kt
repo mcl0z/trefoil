@@ -1,9 +1,7 @@
 package com.tajchert.trefoil.ui
 
 import androidx.compose.runtime.*
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.repeatOnLifecycle
+import com.tajchert.trefoil.ui.platform.PlatformForegroundEffect
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -16,15 +14,14 @@ internal val LocalFixedClock = staticCompositionLocalOf<Long?> { null }
 @Composable
 internal fun rememberThreadWorkClock(ticking: Boolean): Long {
     LocalFixedClock.current?.let { return it }
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val clock by produceState(System.currentTimeMillis(), lifecycle, ticking) {
-        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            do {
-                value = System.currentTimeMillis()
-                if (!ticking) awaitCancellation()
-                delay(nextThreadClockDelay(value, true, emptyList()))
-            } while (coroutineContext.isActive)
-        }
+    var clock by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    PlatformForegroundEffect(ticking) {
+        do {
+            val now = System.currentTimeMillis()
+            clock = now
+            if (!ticking) awaitCancellation()
+            delay(nextThreadClockDelay(now, true, emptyList()))
+        } while (coroutineContext.isActive)
     }
     return clock
 }

@@ -100,11 +100,18 @@ internal fun shellPolicy(window: WindowSpec): ShellPolicy {
     val flat = fold?.takeIf { it.orientation == FoldOrientation.Vertical && twoPane && !it.separating && !it.halfOpened }
     val foldList = flat?.let { it.start - railWidth }?.takeIf { it in S.ListDragMin..S.ListDragMax }
     val defaultList = foldList ?: baseList
-    // A compact-height or single-pane window never docks the panel: an open tab takes the window (the keyboard needs the height).
-    val sidePanelMode = if (compactHeight || !twoPane) SidePanelMode.FullScreen else when (widthClass) {
-        WidthClass.ExtraLarge -> SidePanelMode.ThirdPane
-        WidthClass.Expanded, WidthClass.Large -> SidePanelMode.ReplacesList
+    // Phone landscape (700dp+ with compactHeight) and wide windows (>= 700dp) dock the side panel beside the conversation,
+    // replacing the list so both conversation and inspector stay visible side by side; ExtraLarge keeps all three panes.
+    val sidePanelMode = if (!twoPane) SidePanelMode.FullScreen else when {
+        widthClass == WidthClass.ExtraLarge && !compactHeight -> SidePanelMode.ThirdPane
+        w >= S.SidePanelReplacesListMinWidth -> SidePanelMode.ReplacesList
         else -> SidePanelMode.FullScreen
+    }
+    val availBesideRail = w - railWidth
+    val sidePanelMin = if (sidePanelMode == SidePanelMode.ReplacesList && availBesideRail < S.SidePanelMinWidth + S.ConversationMinWidth) {
+        S.SidePanelCompactMinWidth
+    } else {
+        S.SidePanelMinWidth
     }
     return ShellPolicy(
         windowWidth = w, widthClass = widthClass, compactHeight = compactHeight, rail = rail, twoPane = twoPane,
@@ -115,9 +122,10 @@ internal fun shellPolicy(window: WindowSpec): ShellPolicy {
         dividerLocked = false,
         hingeWidth = 0f,
         sidePanelMode = sidePanelMode,
-        // Docked beside the conversation it scales with the window: 360 on an unfolded foldable, 520 on a tablet in landscape.
+        sidePanelMinWidth = sidePanelMin,
+        // Docked beside the conversation it scales with the window: 320-360 on phone landscape / narrow tablets, up to 520 on wide tablets.
         sidePanelWidth = if (sidePanelMode == SidePanelMode.ReplacesList)
-            ((w - railWidth) * S.SidePanelFraction).coerceIn(S.SidePanelMinWidth, S.SidePanelWidth) else S.SidePanelWidth,
+            (availBesideRail * S.SidePanelFraction).coerceIn(sidePanelMin, S.SidePanelWidth) else S.SidePanelWidth,
         tabletopFold = tabletopFold,
     )
 }

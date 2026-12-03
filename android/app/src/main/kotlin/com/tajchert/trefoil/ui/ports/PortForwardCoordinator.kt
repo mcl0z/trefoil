@@ -6,6 +6,7 @@ import com.tajchert.trefoil.core.model.PortForward
 import com.tajchert.trefoil.core.model.PortForwardError
 import com.tajchert.trefoil.core.model.PortForwardStatus
 import com.tajchert.trefoil.core.model.TrefoilClient
+import com.tajchert.trefoil.ui.platform.platformElapsedRealtime
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -60,8 +61,8 @@ class PortForwardCoordinator(
     private val client: TrefoilClient,
     /** [externalForwards] changed; called synchronously so a hold starts while the app is still in the foreground. */
     private val onExternalForwardsChanged: () -> Unit = {},
-    /** Elapsed real time in ms, counting deep sleep (`SystemClock.elapsedRealtime`); the cap's deadlines use it. */
-    private val clock: () -> Long = android.os.SystemClock::elapsedRealtime,
+    /** Elapsed real time in ms, counting deep sleep (`platformElapsedRealtime`); the cap's deadlines use it. */
+    private val clock: () -> Long = ::platformElapsedRealtime,
     private val onError: (String) -> Unit,
 ) {
     /** A hold's deadline on [clock] and the timer that enforces it while the process runs. */

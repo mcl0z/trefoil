@@ -29,9 +29,7 @@ import com.tajchert.trefoil.core.session.isIndefiniteSnooze
 import java.time.Instant
 import java.util.Locale
 import kotlinx.coroutines.delay
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.repeatOnLifecycle
+import com.tajchert.trefoil.ui.platform.PlatformForegroundEffect
 import kotlinx.coroutines.isActive
 import kotlin.coroutines.coroutineContext
 
@@ -329,7 +327,6 @@ internal fun ThreadList(
     }
     var expanded by rememberSaveable(state.environment?.id) { mutableStateOf(defaultExpanded) }
     val fixedClock = LocalFixedClock.current
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
     var snoozeTick by remember { mutableIntStateOf(0) }
     val snoozeDeadlines = remember(filtered) {
         filtered.mapNotNull { thread ->
@@ -339,21 +336,19 @@ internal fun ThreadList(
     var lastSnoozeCheckedAt by remember(filtered, fixedClock) {
         mutableLongStateOf(fixedClock ?: System.currentTimeMillis())
     }
-    LaunchedEffect(lifecycle, snoozeDeadlines, fixedClock) {
-        if (fixedClock != null || snoozeDeadlines.isEmpty()) return@LaunchedEffect
-        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            while (coroutineContext.isActive) {
-                val current = System.currentTimeMillis()
-                if (snoozeDeadlines.any { it in (lastSnoozeCheckedAt + 1)..current }) {
-                    lastSnoozeCheckedAt = current
-                    snoozeTick++
-                }
-                val nextDeadline = snoozeDeadlines.firstOrNull { it > current } ?: break
-                delay((nextDeadline - current).coerceAtLeast(1L))
-                val wokeAt = System.currentTimeMillis()
-                lastSnoozeCheckedAt = wokeAt
+    PlatformForegroundEffect(snoozeDeadlines, fixedClock) {
+        if (fixedClock != null || snoozeDeadlines.isEmpty()) return@PlatformForegroundEffect
+        while (coroutineContext.isActive) {
+            val current = System.currentTimeMillis()
+            if (snoozeDeadlines.any { it in (lastSnoozeCheckedAt + 1)..current }) {
+                lastSnoozeCheckedAt = current
                 snoozeTick++
             }
+            val nextDeadline = snoozeDeadlines.firstOrNull { it > current } ?: break
+            delay((nextDeadline - current).coerceAtLeast(1L))
+            val wokeAt = System.currentTimeMillis()
+            lastSnoozeCheckedAt = wokeAt
+            snoozeTick++
         }
     }
     val shelves = remember(filtered, fixedClock, snoozeTick) {
@@ -490,7 +485,6 @@ private fun ThreadRowItem(
     select: () -> Unit,
 ) {
     val fixedClock = LocalFixedClock.current
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
     var now by remember(fixedClock) { mutableLongStateOf(fixedClock ?: System.currentTimeMillis()) }
     val indicatorKind = remember(thread, state.connection) { threadIndicator(thread, state.connection).kind }
     val statusAnchorMillis = remember(thread, indicatorKind) {
@@ -506,18 +500,16 @@ private fun ThreadRowItem(
     val snoozeWakeMillis = remember(thread.snoozedUntil) {
         thread.snoozedUntil?.takeUnless(::isIndefiniteSnooze)?.let(::validThreadInstant)
     }
-    LaunchedEffect(lifecycle, fixedClock, indicatorKind, statusAnchorMillis, rowTimeAnchorMillis, snoozeWakeMillis) {
+    PlatformForegroundEffect(fixedClock, indicatorKind, statusAnchorMillis, rowTimeAnchorMillis, snoozeWakeMillis) {
         if (fixedClock != null) {
             now = fixedClock
-            return@LaunchedEffect
+            return@PlatformForegroundEffect
         }
-        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            while (coroutineContext.isActive) {
-                val current = System.currentTimeMillis()
-                now = current
-                val delayMs = nextThreadRowClockDelay(current, indicatorKind, statusAnchorMillis, rowTimeAnchorMillis, snoozeWakeMillis) ?: break
-                delay(delayMs)
-            }
+        while (coroutineContext.isActive) {
+            val current = System.currentTimeMillis()
+            now = current
+            val delayMs = nextThreadRowClockDelay(current, indicatorKind, statusAnchorMillis, rowTimeAnchorMillis, snoozeWakeMillis) ?: break
+            delay(delayMs)
         }
     }
     ThreadRow(
@@ -542,19 +534,16 @@ private fun DraftRowItem(
     onDiscard: () -> Unit,
 ) {
     val fixedClock = LocalFixedClock.current
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
     var now by remember(fixedClock) { mutableLongStateOf(fixedClock ?: System.currentTimeMillis()) }
-    LaunchedEffect(lifecycle, fixedClock, draft.updatedAtMillis) {
+    PlatformForegroundEffect(fixedClock, draft.updatedAtMillis) {
         if (fixedClock != null) {
             now = fixedClock
-            return@LaunchedEffect
+            return@PlatformForegroundEffect
         }
-        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            while (coroutineContext.isActive) {
-                val current = System.currentTimeMillis()
-                now = current
-                delay(nextRelativeTimeDelay(current, draft.updatedAtMillis).coerceAtLeast(1L))
-            }
+        while (coroutineContext.isActive) {
+            val current = System.currentTimeMillis()
+            now = current
+            delay(nextRelativeTimeDelay(current, draft.updatedAtMillis).coerceAtLeast(1L))
         }
     }
     DraftRow(draft, project, now, onOpen, tabletChrome = tabletChrome, onDiscard = onDiscard)
@@ -568,19 +557,16 @@ private fun HostPressureHostItem(
 ) {
     if (state.hostPressure == null || state.connection != ConnectionStatus.Connected) return
     val fixedClock = LocalFixedClock.current
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
     var now by remember(fixedClock) { mutableLongStateOf(fixedClock ?: System.currentTimeMillis()) }
-    LaunchedEffect(lifecycle, fixedClock) {
+    PlatformForegroundEffect(fixedClock) {
         if (fixedClock != null) {
             now = fixedClock
-            return@LaunchedEffect
+            return@PlatformForegroundEffect
         }
-        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            while (coroutineContext.isActive) {
-                val current = System.currentTimeMillis()
-                now = current
-                delay((60_000L - Math.floorMod(current, 60_000L)).coerceAtLeast(1L))
-            }
+        while (coroutineContext.isActive) {
+            val current = System.currentTimeMillis()
+            now = current
+            delay((60_000L - Math.floorMod(current, 60_000L)).coerceAtLeast(1L))
         }
     }
     HostPressureHost(state, now, onOpenThread, modifier)

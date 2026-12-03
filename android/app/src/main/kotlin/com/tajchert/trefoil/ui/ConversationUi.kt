@@ -3,9 +3,8 @@
  */
 package com.tajchert.trefoil.ui
 
-import android.net.Uri
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
+import com.tajchert.trefoil.ui.platform.platformKeyRepeatCount
+import com.tajchert.trefoil.ui.platform.rememberPlatformMultiFilePicker
 import com.tajchert.trefoil.ui.shell.RegisterShortcut
 import com.tajchert.trefoil.ui.shell.ShortcutId
 import com.tajchert.trefoil.ui.shell.alternateFollowUp
@@ -97,14 +96,12 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.stringResource
 import com.tajchert.trefoil.ui.htmlrender.HtmlRenderCard
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.tajchert.trefoil.R
 import com.tajchert.trefoil.core.model.*
 import com.tajchert.trefoil.core.session.ComposerDraftKey
 import com.tajchert.trefoil.core.session.ComposerDraftStore
@@ -335,7 +332,7 @@ internal fun Conversation(
         sideChat.consume()
     }
     // "Add to chat": the reference goes into this thread's draft once, after the stored draft has loaded, and only into the composer it was meant for.
-    val noRoomForReference = stringResource(R.string.thread_reference_error_no_room)
+    val noRoomForReference = tr("There is no room for another reference in this draft.", "当前草稿已没有空间添加更多引用。")
     LaunchedEffect(threadReferenceInsert, composerDrafts.loaded, draft != null) {
         val insert = threadReferenceInsert ?: return@LaunchedEffect
         if (draft != null || readOnly || !composerDrafts.loaded || insert.environmentId != environmentId || insert.parentThreadId != state.selectedThreadId) return@LaunchedEffect
@@ -858,7 +855,6 @@ internal fun Conversation(
                         workspace.sheet?.takeIf { it.environmentId == state.environment?.id && it.threadId == state.selectedThreadId }?.let { ThreadWorkspaceSheet(state, it, workspace) }
                         workspace.missing?.takeIf { it.environmentId == state.environment?.id && it.threadId == state.selectedThreadId }?.let { ReadingDock(phoneHorizontal = 12.dp, top = 4.dp) { MissingWorkspaceCard(it, workspace) } }
                     }
-                    QuickReplies(state.requests, canSend, respond)
                     AnimatedVisibility(
                         visible = !composerCollapsed,
                         enter = if (reducedMotion) EnterTransition.None else expandVertically(tween(260, easing = ComposerEmphasizedDecelerate), expandFrom = Alignment.Top) +
@@ -995,7 +991,7 @@ internal fun ConversationComposer(
     pendingAttachments: List<PendingComposerAttachment> = emptyList(),
     uploadProgress: AttachmentUploadProgress? = null,
     attachmentError: String? = null,
-    onAddAttachmentUris: (List<Uri>) -> Unit = {},
+    onAddAttachmentUris: (List<String>) -> Unit = {},
     onRemoveAttachment: (String) -> Unit = {},
     /** One-shot focus request set only when the user explicitly taps the collapsed composer pill. */
     requestFocusOnExpand: Boolean = false,
@@ -1011,9 +1007,7 @@ internal fun ConversationComposer(
     val compactHeight = LocalCompactHeight.current
     val layout = LocalConversationLayout.current
     val noticeStyle = TrefoilType.meta.copy(fontSize = 12.sp, color = c.muted)
-    val docPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        if (uris.isNotEmpty()) onAddAttachmentUris(uris)
-    }
+    val pickAttachments = rememberPlatformMultiFilePicker { paths -> onAddAttachmentUris(paths) }
     // The draft holds the user's words and the quotes of assistant responses in one string (so it persists and sends as it is);
     // the field edits the words, the chips show the quotes. A quote alone is a message.
     // Thread references (side chats named in the draft) sit between the quotes and the words, see [splitComposerText].
@@ -1081,9 +1075,9 @@ internal fun ConversationComposer(
     val enterKeys = Modifier.onPreviewKeyEvent { event ->
         val native = event.nativeKeyEvent
         val key = ComposerEnterKey(
-            isEnter = event.key == Key.Enter || event.key == Key.NumPadEnter, isDown = event.type == KeyEventType.KeyDown, repeatCount = native.repeatCount,
+            isEnter = event.key == Key.Enter || event.key == Key.NumPadEnter, isDown = event.type == KeyEventType.KeyDown, repeatCount = platformKeyRepeatCount(native),
             shift = event.isShiftPressed, alt = event.isAltPressed, ctrl = event.isCtrlPressed, meta = event.isMetaPressed,
-            hardware = isHardwareKeyboardEvent(native.deviceId, native.flags), composing = value.composition != null,
+            hardware = isHardwareKeyboardEvent(native), composing = value.composition != null,
         )
         when (composerEnterDecision(key, canSend = button.enabled && button.action != ComposerPrimary.Stop)) {
             ComposerEnterDecision.Ignore -> false
@@ -1174,12 +1168,11 @@ internal fun ConversationComposer(
     }
     ReadingDock(phoneHorizontal = 12.dp, top = if (compactHeight) 2.dp else 4.dp, bottom = if (compactHeight) 8.dp else 16.dp) {
         if (!state.canWrite) Text(tr("Read only · reconnect to continue", "只读 · 重新连接以继续"), Modifier.padding(start = 6.dp, bottom = 6.dp), style = noticeStyle)
-        if (uploadProgress != null) AttachmentUploadProgressBar(uploadProgress, Modifier.padding(bottom = 6.dp).testTag("attachment-upload-progress"))
-        else if (waiting) Text(tr("Waiting for server confirmation…", "正在等待服务端确认…"), Modifier.padding(start = 6.dp, bottom = 6.dp), style = noticeStyle)
+        if (waiting && uploadProgress == null) Text(tr("Waiting for server confirmation…", "正在等待服务端确认…"), Modifier.padding(start = 6.dp, bottom = 6.dp), style = noticeStyle)
         if (sendHeldNotice != null && state.canWrite) Text(sendHeldNotice, Modifier.padding(start = 6.dp, bottom = 6.dp).testTag("send-held-notice"), style = noticeStyle.copy(color = c.amber))
         if (attachmentError != null) Text(attachmentError, Modifier.padding(start = 6.dp, bottom = 6.dp).testTag("attachment-error"), style = noticeStyle.copy(color = c.red))
         if (sideNotice != null) Text(sideNotice, Modifier.padding(start = 6.dp, bottom = 6.dp).testTag("side-chat-notice"), style = noticeStyle.copy(color = c.red))
-        else if (sideQuestion != null && !hasAttachments) Text(stringResource(if (sideInFlight) R.string.side_chat_starting else R.string.side_chat_hint), Modifier.padding(start = 6.dp, bottom = 6.dp).testTag("side-chat-hint"), style = noticeStyle)
+        else if (sideQuestion != null && !hasAttachments) Text(if (sideInFlight) tr("Starting side chat…", "正在发起旁支对话…") else tr("Send starts a side chat with this question.", "发送后将以该问题发起一条旁支对话。"), Modifier.padding(start = 6.dp, bottom = 6.dp).testTag("side-chat-hint"), style = noticeStyle)
         if (draft == null && (state.queuedMessages.isNotEmpty() || state.queueHeld)) QueuedMessagesStrip(state, canWriteNow && !queueBusy, onCancelQueued, onSteerQueued, onResumeQueue, canSendNow = canWriteNow && !queueBusy && sendHeldNotice == null, onEdit = extras.onEditQueuedMessage)
         if (slashMenuVisible) SlashCommandMenu(slashItems, ::selectSlashItem)
         ComposerMentionHost(activeMentionTrigger, activeProjectPath, state.threads, state.selectedThreadId, ::selectMentionItem)
@@ -1242,7 +1235,7 @@ internal fun ConversationComposer(
                         TfIconButton(
                             TfIcons.Attach,
                             tr("Attach files", "添加附件"),
-                            { docPicker.launch(arrayOf("*/*")) },
+                            { pickAttachments() },
                             Modifier.size(if (layout.wide) 40.dp else 36.dp).testTag("composer-attach-button"),
                             enabled = state.canWrite && !state.busy && !waiting,
                             iconSize = 18.dp,
@@ -1597,7 +1590,7 @@ internal fun LoadEarlierTurnsRow(onClick: () -> Unit) {
         border = BorderStroke(1.dp, c.line), colors = ButtonDefaults.outlinedButtonColors(contentColor = c.muted)) {
         Icon(Icons.Default.KeyboardArrowUp, null, Modifier.size(18.dp))
         Spacer(Modifier.width(6.dp))
-        Text(stringResource(R.string.load_earlier_turns), style = TrefoilType.meta.copy(color = c.muted))
+        Text(tr("Load earlier turns", "加载更早轮次"), style = TrefoilType.meta.copy(color = c.muted))
     }
 }
 
@@ -1608,10 +1601,10 @@ internal fun LoadEarlierTurnsRow(onClick: () -> Unit) {
 @Composable
 internal fun LoadEarlierHistoryRow(state: HistoryRowState, message: String?, onClick: () -> Unit) {
     val c = Tf.colors
-    val loadingLabel = stringResource(R.string.load_earlier_history_loading)
+    val loadingLabel = tr("Loading earlier messages…", "正在加载更早消息…")
     when (state) {
         HistoryRowState.Idle -> {
-            val label = stringResource(R.string.load_earlier_history)
+            val label = tr("Load earlier messages", "加载更早消息")
             OutlinedButton(onClick = onClick, modifier = Modifier.fillMaxWidth().testTag(LOAD_HISTORY_KEY).semantics { contentDescription = label },
                 border = BorderStroke(1.dp, c.line), colors = ButtonDefaults.outlinedButtonColors(contentColor = c.muted)) {
                 Icon(Icons.Default.KeyboardArrowUp, null, Modifier.size(18.dp))
@@ -1626,8 +1619,8 @@ internal fun LoadEarlierHistoryRow(state: HistoryRowState, message: String?, onC
             Text(loadingLabel, style = TrefoilType.meta.copy(color = c.muted))
         }
         HistoryRowState.Error -> {
-            val retry = stringResource(R.string.load_earlier_history_retry)
-            val failed = message ?: stringResource(R.string.load_earlier_history_failed)
+            val retry = tr("Retry", "重试")
+            val failed = message ?: tr("Could not load earlier messages", "无法加载更早消息")
             val retryDescription = "$retry${tr(": ", "：")}$failed"
             Column(Modifier.fillMaxWidth().testTag(LOAD_HISTORY_KEY), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(failed, style = TrefoilType.meta.copy(color = c.muted), modifier = Modifier.padding(vertical = 4.dp))

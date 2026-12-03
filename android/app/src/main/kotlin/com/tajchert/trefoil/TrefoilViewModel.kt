@@ -950,8 +950,8 @@ class TrefoilViewModel internal constructor(
      */
     fun send(text: String) = drafts.send(text)
     internal fun clearAttachmentError() { _attachmentError.value = null }
-    internal fun addComposerAttachments(key: String, uris: List<android.net.Uri>) {
-        if (uris.isEmpty()) return
+    internal fun addComposerAttachments(key: String, uriStrings: List<String>) {
+        if (uriStrings.isEmpty()) return
         viewModelScope.launch {
             _attachmentError.value = null
             val existing = _composerAttachments.value[key].orEmpty()
@@ -960,15 +960,16 @@ class TrefoilViewModel internal constructor(
             var firstError: String? = null
             val seenUris = existing.mapTo(mutableSetOf()) { it.uriString }
             withContext(Dispatchers.IO) {
-                for (uri in uris) {
-                    if (!seenUris.add(uri.toString())) continue
+                for (raw in uriStrings) {
+                    if (!seenUris.add(raw)) continue
+                    val uri = android.net.Uri.parse(raw)
                     val parsed = readDocumentAttachment(resolver, uri)
                     parsed.onSuccess { item ->
                         val limitError = validateOutgoingAttachments((existing + added + item).map { it.spec })
                         if (limitError != null) { if (firstError == null) firstError = limitError }
                         else added += item
                     }.onFailure { err ->
-                        if (firstError == null) firstError = err.message ?: "Could not attach file."
+                        if (firstError == null) firstError = err.message ?: l10n("Could not attach file.", "无法添加附件。")
                     }
                 }
             }

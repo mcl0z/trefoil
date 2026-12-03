@@ -15,7 +15,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTag
@@ -31,6 +30,7 @@ import com.tajchert.trefoil.ui.LocalFileDownloadUi
 import com.tajchert.trefoil.ui.Tf
 import com.tajchert.trefoil.ui.TrefoilType
 import com.tajchert.trefoil.ui.adaptive.TfIconButton
+import com.tajchert.trefoil.ui.platform.platformScreenWidthDp
 
 /** What the inline card shows. [Ready] carries the page; its `toString` never prints content. */
 internal sealed interface HtmlRenderState {
@@ -116,7 +116,7 @@ internal fun HtmlRenderCard(reference: HtmlRenderReference, modifier: Modifier =
  * is saved with it, because inputs of rememberSaveable are not checked when state is restored after a rotation.
  */
 @Composable
-internal fun rememberHtmlRenderContentHeight(reference: HtmlRenderReference, width: Int = LocalConfiguration.current.screenWidthDp): MutableState<Float?> {
+internal fun rememberHtmlRenderContentHeight(reference: HtmlRenderReference, width: Int = platformScreenWidthDp()): MutableState<Float?> {
     val saved = rememberSaveable(reference) { mutableStateOf<Pair<Int, Float>?>(null) }
     return remember(saved, width) {
         object : MutableState<Float?> {

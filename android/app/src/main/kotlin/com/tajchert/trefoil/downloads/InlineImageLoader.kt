@@ -1,11 +1,11 @@
 package com.tajchert.trefoil.downloads
 
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.util.LruCache
+import androidx.compose.ui.graphics.ImageBitmap
 import com.tajchert.trefoil.core.model.ConnectionStatus
 import com.tajchert.trefoil.core.model.RemoteFileReference
 import com.tajchert.trefoil.core.model.TrefoilClient
+import com.tajchert.trefoil.ui.platform.PlatformLruCache
+import com.tajchert.trefoil.ui.platform.platformDecodeImageBitmap
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.OutputStream
@@ -38,8 +38,8 @@ class InlineImageLoader(
     cacheBytes: Int = 32 * 1024 * 1024,
 ) {
     private data class Key(val environmentId: String, val threadId: String, val referenceId: String)
-    private val cache = object : LruCache<Key, Bitmap>(cacheBytes) {
-        override fun sizeOf(key: Key, value: Bitmap) = value.allocationByteCount
+    private val cache = PlatformLruCache<Key, ImageBitmap>(cacheBytes) { _, value ->
+        (value.width.toLong() * value.height.toLong() * 4L).coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
     }
 
     private fun isCurrent(environmentId: String, threadId: String): Boolean = client.state.value.let {
@@ -48,10 +48,10 @@ class InlineImageLoader(
     }
 
     /** Cached bitmap, if any. */
-    fun cached(reference: RemoteFileReference, environmentId: String, threadId: String): Bitmap? =
-        synchronized(cache) { cache.get(Key(environmentId, threadId, reference.identity)) }
+    fun cached(reference: RemoteFileReference, environmentId: String, threadId: String): ImageBitmap? =
+        cache.get(Key(environmentId, threadId, reference.identity))
 
-    suspend fun load(reference: RemoteFileReference, environmentId: String, threadId: String): Bitmap? {
+    suspend fun load(reference: RemoteFileReference, environmentId: String, threadId: String): ImageBitmap? {
         cached(reference, environmentId, threadId)?.let { return it }
         if (!reference.isInlineImage() || (reference.sizeBytes ?: 0) > maxSourceBytes) return null
         if (!isCurrent(environmentId, threadId)) return null
@@ -61,28 +61,14 @@ class InlineImageLoader(
             currentCoroutineContext().ensureActive()
             if (!isCurrent(environmentId, threadId)) return null
             val bytes = sink.bytes()
-            val bitmap = withContext(Dispatchers.Default) { decode(bytes) } ?: return null
-            synchronized(cache) { cache.put(Key(environmentId, threadId, reference.identity), bitmap) }
+            val bitmap = withContext(Dispatchers.Default) { platformDecodeImageBitmap(bytes, maxEdgePx) } ?: return null
+            cache.put(Key(environmentId, threadId, reference.identity), bitmap)
             return bitmap
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
             return null
         }
-    }
-
-    private fun decode(bytes: ByteArray): Bitmap? {
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
-        var sample = 1
-        while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= maxEdgePx) sample *= 2
-        val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample }) ?: return null
-        val edge = maxOf(decoded.width, decoded.height)
-        if (edge <= maxEdgePx) return decoded
-        val scale = maxEdgePx.toFloat() / edge
-        return Bitmap.createScaledBitmap(decoded, (decoded.width * scale).toInt().coerceAtLeast(1), (decoded.height * scale).toInt().coerceAtLeast(1), true)
-            .also { if (it !== decoded) decoded.recycle() }
     }
 
     private class LimitedSink(private val limit: Long, private val stillCurrent: () -> Boolean) : OutputStream() {

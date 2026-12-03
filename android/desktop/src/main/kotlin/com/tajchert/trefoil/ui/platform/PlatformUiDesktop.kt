@@ -1,0 +1,257 @@
+package com.tajchert.trefoil.ui.platform
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.graphics.toComposeImageBitmap
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.platform.Font
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
+import com.tajchert.trefoil.ui.tr
+import java.awt.Cursor
+import java.awt.Desktop
+import java.awt.FileDialog
+import java.awt.Frame
+import java.awt.Toolkit
+import java.awt.datatransfer.StringSelection
+import java.io.File
+import java.net.URI
+import java.util.Calendar
+import java.util.Locale
+import javax.swing.SwingUtilities
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.withContext
+import org.jetbrains.skia.Image as SkiaImage
+
+private val processStartNanos = System.nanoTime()
+
+internal fun platformElapsedRealtime(): Long = (System.nanoTime() - processStartNanos) / 1_000_000L
+
+@Composable
+internal fun PlatformBackHandler(enabled: Boolean = true, onBack: () -> Unit) {
+    // Desktop navigation uses Escape key handling in TrefoilApp and window chrome.
+}
+
+@Composable
+internal fun rememberPlatformBackAction(): (() -> Unit)? = null
+
+@Composable
+internal fun platformIsChineseLocale(): Boolean =
+    Locale.getDefault().language.equals("zh", ignoreCase = true)
+
+@Composable
+internal fun platformScreenWidthDp(): Int = LocalDesktopWindowMetrics.current.widthDp
+
+@Composable
+internal fun platformScreenHeightDp(): Int = LocalDesktopWindowMetrics.current.heightDp
+
+@Composable
+internal fun platformHasHardwareKeyboard(): Boolean = true
+
+@Composable
+internal fun platformReducedMotion(): Boolean = false
+
+@Composable
+internal fun platformIs24HourFormat(): Boolean = true
+
+internal fun platformBestDateTimePattern(locale: Locale, skeleton: String): String {
+    val zh = locale.language.equals("zh", ignoreCase = true)
+    return when (skeleton) {
+        "MMMd" -> if (zh) "M月d日" else "MMM d"
+        "yMMMd" -> if (zh) "yyyy年M月d日" else "MMM d, y"
+        "Md" -> if (zh) "M/d" else "M/d"
+        "Hm", "jm" -> "HH:mm"
+        "MMMdy", "yMMM" -> if (zh) "yyyy年M月" else "MMM y"
+        else -> skeleton
+    }
+}
+
+@Composable
+internal fun rememberPlatformShareText(): (String) -> Boolean = remember {
+    { text ->
+        if (text.isBlank()) false else runCatching {
+            val clipboard = Toolkit.getDefaultToolkit().systemClipboard
+            clipboard.setContents(StringSelection(text), null)
+            true
+        }.getOrDefault(false)
+    }
+}
+
+@Composable
+internal fun <T> StateFlow<T>.collectAsPlatformState(): State<T> = collectAsState()
+
+@Composable
+internal fun PlatformForegroundEffect(vararg keys: Any?, block: suspend CoroutineScope.() -> Unit) {
+    LaunchedEffect(*keys, block = block)
+}
+
+internal val PlatformHorizontalResizePointer: PointerIcon =
+    PointerIcon(Cursor.getPredefinedCursor(Cursor.E_RESIZE_CURSOR))
+
+internal fun platformIsSoftKeyboardKeyEvent(nativeKeyEvent: Any?): Boolean = false
+
+internal fun platformKeyRepeatCount(nativeKeyEvent: Any?): Int = 0
+
+internal fun platformFullScreenDialogProperties(): DialogProperties =
+    DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false)
+
+internal fun platformDecodeImageBitmap(bytes: ByteArray, maxEdgePx: Int): ImageBitmap? = runCatching {
+    val skia = SkiaImage.makeFromEncoded(bytes)
+    // Skia decodes directly to GPU-ready ImageBitmap; Compose scales cleanly during draw.
+    skia.toComposeImageBitmap()
+}.getOrNull()
+
+@Composable
+internal fun rememberPlatformLocalImageThumbnail(uriString: String, isImage: Boolean, maxEdgePx: Int = 96): ImageBitmap? {
+    if (!isImage) return null
+    var bitmap by remember(uriString) { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(uriString) {
+        bitmap = withContext(Dispatchers.IO) {
+            runCatching {
+                val file = if (uriString.startsWith("file://")) File(URI(uriString)) else File(uriString)
+                if (!file.isFile || file.length() > 20L * 1024L * 1024L) return@runCatching null
+                platformDecodeImageBitmap(file.readBytes(), maxEdgePx)
+            }.getOrNull()
+        }
+    }
+    return bitmap
+}
+
+@Composable
+internal fun rememberPlatformMultiFilePicker(onPicked: (List<String>) -> Unit): () -> Unit {
+    val currentOnPicked by rememberUpdatedState(onPicked)
+    return remember {
+        {
+            SwingUtilities.invokeLater {
+                val dialog = FileDialog(null as Frame?, "Select Files", FileDialog.LOAD).apply {
+                    isMultipleMode = true
+                    isVisible = true
+                }
+                val files = dialog.files?.map { it.absolutePath }.orEmpty()
+                dialog.dispose()
+                if (files.isNotEmpty()) currentOnPicked(files)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun rememberPlatformSingleTextFilePicker(
+    onReading: (Boolean) -> Unit = {},
+    onPicked: (String) -> Unit,
+    onError: (String) -> Unit = {},
+): () -> Unit {
+    val currentOnReading by rememberUpdatedState(onReading)
+    val currentOnPicked by rememberUpdatedState(onPicked)
+    val currentOnError by rememberUpdatedState(onError)
+    return remember {
+        {
+            currentOnReading(true)
+            SwingUtilities.invokeLater {
+                val dialog = FileDialog(null as Frame?, "Select Key File", FileDialog.LOAD).apply {
+                    isMultipleMode = false
+                    isVisible = true
+                }
+                val file = dialog.files?.firstOrNull()
+                dialog.dispose()
+                currentOnReading(false)
+                if (file != null) {
+                    runCatching { file.readText() }
+                        .onSuccess(currentOnPicked)
+                        .onFailure { currentOnError(it.message ?: "Could not read file") }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun PlatformSnoozeDateTimeDialog(
+    initialMillis: Long,
+    minMillis: Long,
+    onDismiss: () -> Unit,
+    onConfirm: (Long) -> Unit,
+) {
+    val cal = remember(initialMillis) { Calendar.getInstance().apply { timeInMillis = initialMillis } }
+    var hoursText by remember(initialMillis) { mutableStateOf("1") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(tr("Snooze until", "延后提醒")) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(tr("Hours from now (or pick a preset below):", "输入延后小时数："))
+                OutlinedTextField(
+                    value = hoursText,
+                    onValueChange = { hoursText = it.filter(Char::isDigit).take(3) },
+                    singleLine = true,
+                    label = { Text(tr("Hours", "小时")) },
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                val hours = hoursText.toLongOrNull()?.coerceIn(1L, 720L) ?: 1L
+                onConfirm(maxOf(minMillis, System.currentTimeMillis() + hours * 3_600_000L))
+            }) { Text(tr("Confirm", "确定")) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(tr("Cancel", "取消")) }
+        },
+    )
+}
+
+private val desktopInterFamily by lazy {
+    runCatching {
+        FontFamily(
+            Font("font/inter.ttf", FontWeight.Normal),
+            Font("font/inter.ttf", FontWeight.Medium),
+            Font("font/inter.ttf", FontWeight.SemiBold),
+            Font("font/inter.ttf", FontWeight.Bold),
+        )
+    }.getOrDefault(FontFamily.SansSerif)
+}
+
+private val desktopMonoFamily by lazy {
+    runCatching {
+        FontFamily(
+            Font("font/jetbrains_mono.ttf", FontWeight.Normal),
+            Font("font/jetbrains_mono.ttf", FontWeight.Medium),
+            Font("font/jetbrains_mono.ttf", FontWeight.SemiBold),
+        )
+    }.getOrDefault(FontFamily.Monospace)
+}
+
+internal fun platformInterFontFamily(): FontFamily = desktopInterFamily
+internal fun platformMonoFontFamily(): FontFamily = desktopMonoFamily
+
+@Composable
+internal fun platformProviderColorPainter(driver: String): Painter? = null
+
+@Composable
+internal fun platformProviderMonoPainter(driver: String): Painter? = null
+
+internal fun platformOpenExternalUrl(url: String): Boolean = runCatching {
+    if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.BROWSE)) {
+        Desktop.getDesktop().browse(URI(url))
+        true
+    } else false
+}.getOrDefault(false)
+
+internal fun platformOpenLocalHtml(title: String, html: String): Boolean = runCatching {
+    val safeName = title.replace(Regex("[^a-zA-Z0-9._-]"), "_").take(32).ifBlank { "preview" }
+    val temp = File.createTempFile("trefoil-$safeName-", ".html")
+    temp.deleteOnExit()
+    temp.writeText(html)
+    if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.BROWSE)) {
+        Desktop.getDesktop().browse(temp.toURI())
+        true
+    } else false
+}.getOrDefault(false)

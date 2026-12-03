@@ -1,7 +1,5 @@
 package com.tajchert.trefoil.ui
 
-import android.view.KeyCharacterMap
-import android.view.KeyEvent as AndroidKeyEvent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -17,6 +15,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.tajchert.trefoil.ui.adaptive.AdaptiveSpec
+import com.tajchert.trefoil.ui.platform.platformIsSoftKeyboardKeyEvent
 
 /**
  * How the conversation lays itself out inside the pane it is given, decided from the CONTAINER width only (never the window).
@@ -111,9 +110,16 @@ internal fun TextFieldValue.withLineBreak(): TextFieldValue {
     return TextFieldValue(text.replaceRange(start, end, "\n"), TextRange(start + 1))
 }
 
+private const val VIRTUAL_KEYBOARD_DEVICE_ID = -1
+private const val SOFT_KEYBOARD_FLAG = 0x2
+
+/** A key event came from a physical keyboard, not the on-screen one. */
+internal fun isHardwareKeyboardEvent(nativeKeyEvent: Any?): Boolean =
+    !platformIsSoftKeyboardKeyEvent(nativeKeyEvent)
+
 /** A key event came from a physical keyboard, not the on-screen one (which reports the virtual keyboard device and the soft-keyboard flag). */
 internal fun isHardwareKeyboardEvent(deviceId: Int, flags: Int): Boolean =
-    deviceId != KeyCharacterMap.VIRTUAL_KEYBOARD && flags and AndroidKeyEvent.FLAG_SOFT_KEYBOARD == 0
+    deviceId != VIRTUAL_KEYBOARD_DEVICE_ID && (flags and SOFT_KEYBOARD_FLAG) == 0
 
 /**
  * Hardware keyboard Enter in the composer: Enter, Ctrl+Enter and Meta+Enter send; Shift+Enter and Alt+Enter insert a newline. The

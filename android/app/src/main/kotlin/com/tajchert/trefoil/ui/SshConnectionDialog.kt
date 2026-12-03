@@ -1,7 +1,5 @@
 package com.tajchert.trefoil.ui
 
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -27,7 +25,6 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.window.Dialog
@@ -47,9 +44,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.tajchert.trefoil.core.model.*
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import com.tajchert.trefoil.ui.platform.rememberPlatformSingleTextFilePicker
 
 @Composable private fun mono14() = TrefoilType.mono.copy(fontSize = 14.sp, color = Tf.colors.text)
 
@@ -75,36 +70,25 @@ internal fun SshConnectionDialog(busy: Boolean, initial: SshConnectionInput?, di
     var advanced by rememberSaveable { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var importing by remember { mutableStateOf(false) }
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        pickerActive(false)
-        if (uri != null) {
-            importing = true
-            error = null
-            scope.launch {
-                val imported = withContext(Dispatchers.IO) {
-                    runCatching {
-                        context.contentResolver.openInputStream(uri)?.use { stream ->
-                            val output = java.io.ByteArrayOutputStream()
-                            val buffer = ByteArray(8192)
-                            while (true) {
-                                val count = stream.read(buffer, 0, minOf(buffer.size, MAX_KEY_BYTES + 1 - output.size()))
-                                if (count <= 0) break
-                                output.write(buffer, 0, count)
-                                if (output.size() > MAX_KEY_BYTES) break
-                            }
-                            val bytes = output.toByteArray()
-                            require(bytes.size <= MAX_KEY_BYTES)
-                            bytes.toString(Charsets.UTF_8)
-                        } ?: kotlin.error("Cannot open file")
-                    }
-                }
-                imported.onSuccess { privateKey = it; error = privateKeyValidationError(it) }.onFailure { error = l10n("Could not read private key. Choose a readable file of at most 256 KiB, or paste it below.", "无法读取私钥。请选择不超过 256 KiB 的可读文件，或在下方直接粘贴。") }
-                importing = false
+    val keyReadError = l10n(
+        "Could not read private key. Choose a readable file of at most 256 KiB, or paste it below.",
+        "无法读取私钥。请选择不超过 256 KiB 的可读文件，或在下方直接粘贴。",
+    )
+    val pickKeyFile = rememberPlatformSingleTextFilePicker(
+        onReading = { reading ->
+            importing = reading
+            pickerActive(reading)
+        },
+        onPicked = { text ->
+            if (text.toByteArray(Charsets.UTF_8).size > MAX_KEY_BYTES) {
+                error = keyReadError
+            } else {
+                privateKey = text
+                error = privateKeyValidationError(text)
             }
-        }
-    }
+        },
+        onError = { error = keyReadError },
+    )
     val enabled = !busy && !importing
     val errorReveal = remember { BringIntoViewRequester() }
     val shownError = error ?: attempt.message.takeIf { attempt.phase == ConnectionPhase.Failed }
@@ -137,7 +121,17 @@ internal fun SshConnectionDialog(busy: Boolean, initial: SshConnectionInput?, di
             if (method == SshAuthMethod.Password) {
                 OutlinedTextField(password, { password = it; error = null }, label = { Text(tr("SSH password", "SSH 密码")) }, visualTransformation = PasswordVisualTransformation(), singleLine = true, enabled = enabled, shape = TfFieldShape, colors = tfFieldColors(), modifier = Modifier.fillMaxWidth())
             } else {
-                OutlinedButton(onClick = { pickerActive(true); runCatching { importer.launch(arrayOf("*/*")) }.onFailure { pickerActive(false); error = l10n("No file picker is available. Paste the private key instead.", "没有可用的文件选择器，请直接粘贴私钥。") } }, enabled = enabled) { Text(if (importing) tr("Reading key…", "正在读取密钥…") else tr("Import private key file", "导入私钥文件")) }
+                OutlinedButton(
+                    onClick = {
+                        error = null
+                        runCatching { pickKeyFile() }.onFailure {
+                            importing = false
+                            pickerActive(false)
+                            error = l10n("No file picker is available. Paste the private key instead.", "没有可用的文件选择器，请直接粘贴私钥。")
+                        }
+                    },
+                    enabled = enabled,
+                ) { Text(if (importing) tr("Reading key…", "正在读取密钥…") else tr("Import private key file", "导入私钥文件")) }
                 OutlinedTextField(privateKey, { privateKey = it; error = privateKeyValidationError(it) }, label = { Text(tr("Paste private key", "粘贴私钥")) }, textStyle = mono14(), visualTransformation = PasswordVisualTransformation(), minLines = 2, maxLines = 4, enabled = enabled, shape = TfFieldShape, colors = tfFieldColors(), modifier = Modifier.fillMaxWidth())
                 Text(tr("OpenSSH or PEM private key, up to 256 KiB.", "支持 OpenSSH 或 PEM 格式私钥，最大 256 KiB。"), style = MaterialTheme.typography.bodySmall)
                 OutlinedTextField(passphrase, { passphrase = it; error = null }, label = { Text(tr("Key passphrase (optional)", "密钥口令（可选）")) }, visualTransformation = PasswordVisualTransformation(), singleLine = true, enabled = enabled, shape = TfFieldShape, colors = tfFieldColors(), modifier = Modifier.fillMaxWidth())

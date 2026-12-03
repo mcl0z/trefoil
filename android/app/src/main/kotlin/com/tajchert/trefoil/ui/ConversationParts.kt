@@ -33,10 +33,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import com.tajchert.trefoil.R
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -49,6 +47,7 @@ import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import com.tajchert.trefoil.ui.adaptive.handPointer
 import com.tajchert.trefoil.ui.adaptive.focusRing
+import com.tajchert.trefoil.ui.platform.rememberPlatformShareText
 
 /* ---------- Messages ---------- */
 
@@ -109,10 +108,12 @@ internal fun MessageRow(message: ConversationMessage, stacked: Boolean, showMeta
                 if (!user) Box(if (layout.wide && time == null) Modifier.offset(x = (-16).dp) else Modifier) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         TfIconButton(Icons.Default.ContentCopy, tr("Copy response", "复制回复"), { clipboard.setText(AnnotatedString(message.text)) }, iconSize = 15.dp, tint = c.muted)
-                        if (message.text.isNotBlank()) { val context = androidx.compose.ui.platform.LocalContext.current
-                            TfIconButton(Icons.Default.Share, tr("Share response", "分享回复"), { shareText(context, message.text) }, iconSize = 15.dp, tint = c.muted) }
+                        if (message.text.isNotBlank()) {
+                            val share = rememberPlatformShareText()
+                            TfIconButton(Icons.Default.Share, tr("Share response", "分享回复"), { share(message.text) }, iconSize = 15.dp, tint = c.muted)
+                        }
                         val onCite = LocalAssistantCiting.current.onCite
-                        if (onCite != null && message.text.isNotBlank()) TfIconButton(TfIcons.Quote, stringResource(R.string.citation_cite_action), { onCite(message) }, iconSize = 15.dp, tint = c.muted)
+                        if (onCite != null && message.text.isNotBlank()) TfIconButton(TfIcons.Quote, tr("Cite part of this response", "引用此回复片段"), { onCite(message) }, iconSize = 15.dp, tint = c.muted)
                     }
                 }
             }
@@ -420,7 +421,7 @@ internal fun RuntimeRequest.quickReplyQuestion(): Question? =
 // Allow, Deny and Submit are a Material Surface with onClick: it already reaches a 48dp touch area around the 40dp pill (touchBoundsInRoot),
 // and a disabled one does not respond, so a wide pane needs no wrapper here.
 @Composable
-private fun TfButton(label: String, onClick: () -> Unit, enabled: Boolean, primary: Boolean, modifier: Modifier = Modifier) {
+internal fun TfButton(label: String, onClick: () -> Unit, enabled: Boolean, primary: Boolean, modifier: Modifier = Modifier) {
     val c = Tf.colors
     Surface(onClick = onClick, enabled = enabled, shape = RoundedCornerShape(20.dp), color = if (primary) c.accent else c.s2, contentColor = if (primary) c.onAccent else c.text,
         modifier = modifier.alpha(if (enabled) 1f else .4f).focusRing(RoundedCornerShape(20.dp)).handPointer(enabled).semantics { role = Role.Button }) {
@@ -432,10 +433,11 @@ private fun TfButton(label: String, onClick: () -> Unit, enabled: Boolean, prima
 
 @Composable
 internal fun RequestCard(request: RuntimeRequest, enabled: Boolean, respond: (String, String, Map<String, List<String>>) -> Unit) {
+    if (request.questions.isNotEmpty() && request.canApprove) {
+        AskQuestionCard(request = request, enabled = enabled, respond = respond)
+        return
+    }
     val c = Tf.colors
-    var answers by rememberSaveable(request.id) { mutableStateOf<Map<String, List<String>>>(emptyMap()) }
-    val valid = request.questions.all { !it.required || answers[it.id]?.any(String::isNotBlank) == true }
-    val quickReply = request.quickReplyQuestion()
     // Wide pane: a request waiting on the user's decision gets an amber border so it stands apart from the passive cards around it.
     val border = if (LocalConversationLayout.current.wide && request.canApprove) BorderStroke(1.5.dp, c.amber.copy(alpha = .45f)) else BorderStroke(1.dp, c.line)
     Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), color = c.s1, contentColor = c.text, border = border) {
@@ -452,38 +454,12 @@ internal fun RequestCard(request: RuntimeRequest, enabled: Boolean, respond: (St
                 if (request.detail.isNotBlank()) ApprovalDetailText(request.detail, MaterialTheme.typography.bodyMedium, c.muted)
             }
             if (!request.canApprove) Text(tr("This request is not supported here. Open another T3 client to respond.", "此处暂不支持此请求，请打开其他 T3 客户端进行响应。"), style = MaterialTheme.typography.bodySmall, color = c.muted)
-            else {
-                request.questions.forEach { question ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top) {
-                        StatusDot(c.amber, Modifier.padding(top = 8.dp))
-                        Text(question.title, style = TrefoilType.message, modifier = Modifier.weight(1f))
-                    }
-                    if (question.id == quickReply?.id) Unit // options are offered as quick replies above the composer
-                    else if (question.options.isEmpty()) OutlinedTextField(value = answers[question.id]?.firstOrNull().orEmpty(), onValueChange = { answers = answers + (question.id to listOf(it)) }, enabled = enabled, modifier = Modifier.fillMaxWidth(), label = { Text(tr("Your answer", "您的回答")) })
-                    else FlowRowChips(question.options) { option ->
-                        val checked = option in answers[question.id].orEmpty()
-                        TfChip(option, onClick = {
-                            val current = answers[question.id].orEmpty()
-                            answers = answers + (question.id to if (question.multiple) { if (checked) current - option else current + option } else if (checked) emptyList() else listOf(option))
-                        }, selected = checked, enabled = enabled)
-                    }
-                }
-                if (quickReply == null) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (request.questions.isNotEmpty()) TfButton(tr("Submit answers", "提交回答"), { respond(request.id, "accept", answers) }, enabled && valid, primary = true)
-                    else {
-                        TfButton(tr("Allow", "允许"), { respond(request.id, "accept", emptyMap()) }, enabled, primary = true)
-                        TfButton(tr("Deny", "拒绝"), { respond(request.id, "decline", emptyMap()) }, enabled, primary = false)
-                    }
-                }
+            else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TfButton(tr("Allow", "允许"), { respond(request.id, "accept", emptyMap()) }, enabled, primary = true)
+                TfButton(tr("Deny", "拒绝"), { respond(request.id, "decline", emptyMap()) }, enabled, primary = false)
             }
         }
     }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun FlowRowChips(options: List<String>, chip: @Composable (String) -> Unit) {
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { options.forEach { chip(it) } }
 }
 
 /** Quick replies for the first pending single-choice question, shown above the composer. */

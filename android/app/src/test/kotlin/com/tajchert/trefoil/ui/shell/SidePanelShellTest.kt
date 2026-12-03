@@ -172,9 +172,16 @@ class SidePanelShellTest {
     }
 
     @Config(qualifiers = "w880dp-h400dp")
-    @Test fun noToggleAtCompactHeight() {
-        setApp(withAgents)
-        toggle().assertDoesNotExist()
+    @Test fun phoneLandscapeDocksSubagentInSidePanelKeepingConversationVisible() {
+        setApp(inspecting)
+        toggle().assertExists()
+        openFromAgents()
+        panel("Subagent").assertExists()
+        compose.onNode(pane("Fixture thread, conversation")).assertIsDisplayed()
+        assertEquals(emptyList<String>(), selected)
+        assertEquals(listOf("child"), opened)
+        assertInTabBar("Subagent", "Maximize thread")
+        closeButton().assertExists()
     }
 
     @Test fun theOpenTabSurvivesRecreation() {

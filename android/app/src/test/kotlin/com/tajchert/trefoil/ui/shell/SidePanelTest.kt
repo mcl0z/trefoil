@@ -106,12 +106,14 @@ class SidePanelTest {
         assertNull(shellBack(ShellDestination.Threads, true, portBrowserOpen = true, twoPane = true, showThread = false, hasBackParent = false, panelDocked = true))
     }
 
-    @Test fun thePanelAndTheKeyboardLayoutNeverMeet() {
-        // The keyboard layout needs compact height, where no panel ever docks.
-        for (w in listOf(600f, 720f, 880f, 1280f, 1920f)) for (h in listOf(320f, 400f, 479f)) {
-            val policy = shellPolicy(WindowSpec(w, h))
-            assertTrue("compact height ${w}x$h", policy.compactHeight)
-            assertEquals("no docked panel at ${w}x$h", SidePanelMode.FullScreen, effectiveSidePanelMode(policy))
+    @Test fun phoneLandscapeDocksBesideConversationWhileSinglePaneStaysFullScreen() {
+        for (w in listOf(400f, 600f, 699f)) {
+            val policy = shellPolicy(WindowSpec(w, 400f))
+            assertTrue("compact height ${w}x400", policy.compactHeight)
+            assertEquals("no docked panel at ${w}x400", SidePanelMode.FullScreen, effectiveSidePanelMode(policy))
+        }
+        for (w in listOf(700f, 880f, 1280f)) {
+            assertEquals("docked ReplacesList at ${w}x400", SidePanelMode.ReplacesList, effectiveSidePanelMode(shellPolicy(WindowSpec(w, 400f))))
         }
         assertEquals(SidePanelMode.ReplacesList, effectiveSidePanelMode(shellPolicy(WindowSpec(1280f, 800f))))
         assertEquals(SidePanelMode.ThirdPane, effectiveSidePanelMode(shellPolicy(WindowSpec(1920f, 1080f))))

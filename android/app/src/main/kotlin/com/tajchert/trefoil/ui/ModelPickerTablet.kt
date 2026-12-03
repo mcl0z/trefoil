@@ -15,8 +15,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
+import com.tajchert.trefoil.ui.platform.platformScreenHeightDp
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -41,7 +41,7 @@ private val NARROW_DIALOG_WIDTH = 640.dp
 @Composable
 internal fun TabletPickerBody(ui: PickerUi, closeSheet: () -> Unit, loading: Boolean, modifier: Modifier, onRail: (String) -> Unit) {
     val c = Tf.colors
-    val height = minOf((LocalConfiguration.current.screenHeightDp * 0.88f).dp, TABLET_SHEET_HEIGHT)
+    val height = minOf((platformScreenHeightDp() * 0.88f).dp, TABLET_SHEET_HEIGHT)
     Column(modifier.fillMaxWidth().height(height)) {
         PickerTitleRow(closeSheet)
         HorizontalDivider(color = c.line)

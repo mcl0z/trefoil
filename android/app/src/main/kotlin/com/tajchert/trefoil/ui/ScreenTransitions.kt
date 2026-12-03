@@ -5,14 +5,18 @@ import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.ui.Alignment
 import kotlin.math.roundToInt
 
 /** Destinations hosted outside the thread list and conversation. */
@@ -48,9 +52,40 @@ private const val LATERAL_SCALE_IN_MS = 260
 private const val LATERAL_FADE_OUT_MS = 120
 private const val TAB_FADE_IN_MS = 180
 private const val TAB_FADE_OUT_MS = 100
+private const val THREAD_SLIDE_DURATION_MS = 220
+private const val THREAD_SLIDE_ENTER_FRACTION = 0.25f
+private const val THREAD_SLIDE_PARALLAX_FRACTION = 0.08f
+private const val SIDE_PANEL_EXPAND_MS = 220
+private const val SIDE_PANEL_SHRINK_MS = 200
 private const val FOREGROUND_SLIDE_FRACTION = 0.28f
 private const val BACKGROUND_SLIDE_FRACTION = 0.10f
 private const val BACKGROUND_DEPTH_SCALE = 0.97f
+
+/** Stable identity of the conversation pane so streaming content updates never retrigger thread transitions. */
+internal data class ConversationRouteKey(
+    val environmentId: String?,
+    val threadId: String?,
+    val draftKey: String?,
+)
+
+/** Classifies direction when switching threads inside the conversation pane (parent -> child pushes, child -> parent pops). */
+internal fun threadTransitionMotion(
+    from: ConversationRouteKey,
+    to: ConversationRouteKey,
+    parentOf: (String) -> String?,
+    pushedChild: Pair<String, String>? = null,
+): TransitionMotion {
+    if (from == to || from.environmentId != to.environmentId) return TransitionMotion.None
+    if (from.draftKey != null || to.draftKey != null || from.threadId == null || to.threadId == null) return TransitionMotion.None
+    val fromParent = parentOf(from.threadId)
+    val toParent = parentOf(to.threadId)
+    return when {
+        toParent == from.threadId || pushedChild == (from.threadId to to.threadId) -> TransitionMotion.Push
+        fromParent == to.threadId -> TransitionMotion.Pop
+        fromParent != null && fromParent == toParent -> TransitionMotion.Lateral
+        else -> TransitionMotion.None
+    }
+}
 
 /** Resolves which secondary destination is active, matching the priority order in [TrefoilApp]. */
 internal fun resolveSecondaryRoute(
@@ -173,3 +208,47 @@ internal fun sidePanelTabTransform(animationsOff: Boolean): ContentTransform {
         sizeTransform = null,
     )
 }
+
+/** 220ms horizontal push/pop transition for entering a subagent/side thread and returning to its parent. */
+internal fun threadTransitionTransform(motion: TransitionMotion, animationsOff: Boolean): ContentTransform {
+    if (animationsOff || motion == TransitionMotion.None) {
+        return ContentTransform(EnterTransition.None, ExitTransition.None, sizeTransform = null)
+    }
+    return when (motion) {
+        TransitionMotion.None -> ContentTransform(EnterTransition.None, ExitTransition.None, sizeTransform = null)
+        TransitionMotion.Push -> ContentTransform(
+            targetContentEnter = slideInHorizontally(tween(THREAD_SLIDE_DURATION_MS, easing = FastOutSlowInEasing)) { (it * THREAD_SLIDE_ENTER_FRACTION).roundToInt() } +
+                fadeIn(tween(THREAD_SLIDE_DURATION_MS, easing = FastOutSlowInEasing)),
+            initialContentExit = slideOutHorizontally(tween(THREAD_SLIDE_DURATION_MS, easing = FastOutSlowInEasing)) { -(it * THREAD_SLIDE_PARALLAX_FRACTION).roundToInt() } +
+                fadeOut(tween(180, easing = FastOutSlowInEasing)),
+            targetContentZIndex = 1f,
+            sizeTransform = null,
+        )
+        TransitionMotion.Pop -> ContentTransform(
+            targetContentEnter = slideInHorizontally(tween(THREAD_SLIDE_DURATION_MS, easing = FastOutSlowInEasing)) { -(it * THREAD_SLIDE_PARALLAX_FRACTION).roundToInt() } +
+                fadeIn(tween(200, easing = FastOutSlowInEasing)),
+            initialContentExit = slideOutHorizontally(tween(THREAD_SLIDE_DURATION_MS, easing = FastOutSlowInEasing)) { (it * THREAD_SLIDE_ENTER_FRACTION).roundToInt() } +
+                fadeOut(tween(THREAD_SLIDE_DURATION_MS, easing = FastOutSlowInEasing)),
+            targetContentZIndex = 0f,
+            sizeTransform = null,
+        )
+        TransitionMotion.Lateral -> ContentTransform(
+            targetContentEnter = fadeIn(tween(TAB_FADE_IN_MS, easing = FastOutSlowInEasing)),
+            initialContentExit = fadeOut(tween(TAB_FADE_OUT_MS, easing = FastOutSlowInEasing)),
+            targetContentZIndex = 0f,
+            sizeTransform = null,
+        )
+    }
+}
+
+/** Horizontal reveal when docking the right-hand side panel beside the conversation. */
+internal fun sidePanelExpandEnter(animationsOff: Boolean): EnterTransition =
+    if (animationsOff) EnterTransition.None
+    else expandHorizontally(tween(SIDE_PANEL_EXPAND_MS, easing = FastOutSlowInEasing), expandFrom = Alignment.Start) +
+        fadeIn(tween(SIDE_PANEL_EXPAND_MS, easing = FastOutSlowInEasing))
+
+/** Horizontal collapse when closing the right-hand side panel. */
+internal fun sidePanelShrinkExit(animationsOff: Boolean): ExitTransition =
+    if (animationsOff) ExitTransition.None
+    else shrinkHorizontally(tween(SIDE_PANEL_SHRINK_MS, easing = FastOutSlowInEasing), shrinkTowards = Alignment.Start) +
+        fadeOut(tween(160, easing = FastOutSlowInEasing))

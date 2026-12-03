@@ -42,7 +42,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -52,7 +51,6 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.tajchert.trefoil.R
 import com.tajchert.trefoil.core.model.ASSISTANT_CITATION_MAX_COMMENT_LENGTH
 import com.tajchert.trefoil.core.model.ASSISTANT_CITATION_MAX_TEXT_LENGTH
 import com.tajchert.trefoil.core.model.AssistantCitation
@@ -123,18 +121,19 @@ internal fun CitedUserText(text: String, matches: List<AssistantCitationMatch>, 
 internal fun CitationQuoteBlock(citation: AssistantCitation, onClick: (() -> Unit)?, modifier: Modifier = Modifier) {
     val c = Tf.colors
     val quote = remember(citation.text) { collapseWhitespace(citation.text).trim() }
-    val description = stringResource(R.string.citation_quote_description, quote)
+    val description = tr("Quoted from a response: $quote", "引用自回复：$quote")
+    val goToLabel = tr("Go to message", "定位到原消息")
     val shape = RoundedCornerShape(12.dp)
     Row(
         modifier.fillMaxWidth().clip(shape).background(c.s1).height(IntrinsicSize.Min)
-            .then(if (onClick != null) Modifier.handPointer().clickable(role = Role.Button, onClickLabel = stringResource(R.string.citation_go_to_message), onClick = onClick) else Modifier)
+            .then(if (onClick != null) Modifier.handPointer().clickable(role = Role.Button, onClickLabel = goToLabel, onClick = onClick) else Modifier)
             .semantics(mergeDescendants = true) { contentDescription = description },
     ) {
         Box(Modifier.width(3.dp).fillMaxHeight().background(c.accent))
         Column(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 Icon(TfIcons.Quote, null, Modifier.size(12.dp), tint = c.muted)
-                Text(stringResource(R.string.citation_label), style = TrefoilType.meta, color = c.muted)
+                Text(tr("Quoted from a response", "引用自回复"), style = TrefoilType.meta, color = c.muted)
             }
             Text(quote, style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 20.sp, fontStyle = FontStyle.Italic), color = c.text, maxLines = 6, overflow = TextOverflow.Ellipsis)
             citation.comment?.let { Text(it, style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 20.sp), color = c.text, maxLines = 8, overflow = TextOverflow.Ellipsis) }
@@ -160,7 +159,7 @@ private fun CitationChip(citation: AssistantCitation, onOpen: () -> Unit, onRemo
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(
-            Modifier.widthIn(max = 220.dp).handPointer().clickable(role = Role.Button, onClickLabel = stringResource(R.string.citation_edit_title), onClick = onOpen)
+            Modifier.widthIn(max = 220.dp).handPointer().clickable(role = Role.Button, onClickLabel = tr("Quote", "引用"), onClick = onOpen)
                 .padding(start = 10.dp, top = 6.dp, bottom = 6.dp).semantics(mergeDescendants = true) { contentDescription = quote },
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
@@ -170,7 +169,7 @@ private fun CitationChip(citation: AssistantCitation, onOpen: () -> Unit, onRemo
                 citation.comment?.let { Text(it, style = TrefoilType.meta, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis) }
             }
         }
-        TfIconButton(TfIcons.Close, stringResource(R.string.citation_remove), onRemove, Modifier.size(40.dp), iconSize = 14.dp, tint = c.muted)
+        TfIconButton(TfIcons.Close, tr("Remove quote", "移除引用"), onRemove, Modifier.size(40.dp), iconSize = 14.dp, tint = c.muted)
     }
 }
 
@@ -183,19 +182,19 @@ internal fun CitationEditDialog(citation: AssistantCitation, onDismiss: () -> Un
     val quote = remember(citation.text) { collapseWhitespace(citation.text).trim() }
     AlertDialog(
         onDismissRequest = onDismiss, containerColor = c.sheet, shape = RoundedCornerShape(28.dp),
-        title = { Text(stringResource(R.string.citation_edit_title)) },
+        title = { Text(tr("Quote", "引用")) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(quote, Modifier.heightIn(max = 160.dp).verticalScroll(rememberScrollState()), style = MaterialTheme.typography.bodyMedium.copy(fontStyle = FontStyle.Italic), color = c.muted)
-                OutlinedTextField(comment, { comment = it.take(ASSISTANT_CITATION_MAX_COMMENT_LENGTH) }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.citation_comment_label)) }, minLines = 2, maxLines = 6)
+                OutlinedTextField(comment, { comment = it.take(ASSISTANT_CITATION_MAX_COMMENT_LENGTH) }, Modifier.fillMaxWidth(), label = { Text(tr("Comment (optional)", "补充说明（可选）")) }, minLines = 2, maxLines = 6)
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    TextButton(onRemove) { Text(stringResource(R.string.citation_remove)) }
-                    if (citing.canGoTo(citation)) TextButton({ onDismiss(); citing.goTo(citation) }) { Text(stringResource(R.string.citation_go_to_message)) }
+                    TextButton(onRemove) { Text(tr("Remove quote", "移除引用")) }
+                    if (citing.canGoTo(citation)) TextButton({ onDismiss(); citing.goTo(citation) }) { Text(tr("Go to message", "定位到原消息")) }
                 }
             }
         },
-        confirmButton = { TextButton({ onSave(citation.withCommentOrNull(comment)) }) { Text(stringResource(R.string.citation_save)) } },
-        dismissButton = { TextButton(onDismiss) { Text(stringResource(R.string.citation_cancel)) } },
+        confirmButton = { TextButton({ onSave(citation.withCommentOrNull(comment)) }) { Text(tr("Save", "保存")) } },
+        dismissButton = { TextButton(onDismiss) { Text(tr("Cancel", "取消")) } },
     )
 }
 
@@ -222,8 +221,8 @@ internal fun CiteSheet(rendered: String, onDismiss: () -> Unit, onAdd: (Assistan
     val tooLong = selected > ASSISTANT_CITATION_MAX_TEXT_LENGTH
     TfAdaptiveSheet(onDismiss = onDismiss, dialogMaxWidth = 560.dp) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(stringResource(R.string.citation_sheet_title), style = MaterialTheme.typography.titleMedium)
-            Text(stringResource(R.string.citation_sheet_hint), style = TrefoilType.meta, color = c.muted)
+            Text(tr("Cite response", "引用回复"), style = MaterialTheme.typography.titleMedium)
+            Text(tr("Touch and hold the text, then drag to select the part to quote.", "长按文本并拖动，选择要引用的片段。"), style = TrefoilType.meta, color = c.muted)
             val shape = RoundedCornerShape(14.dp)
             Box(Modifier.fillMaxWidth().heightIn(max = 260.dp).clip(shape).background(c.s1).border(BorderStroke(1.dp, c.line), shape).verticalScroll(rememberScrollState())) {
                 BasicTextField(
@@ -234,17 +233,17 @@ internal fun CiteSheet(rendered: String, onDismiss: () -> Unit, onAdd: (Assistan
                 )
             }
             val error = when {
-                tooLong -> stringResource(R.string.citation_error_too_long, ASSISTANT_CITATION_MAX_TEXT_LENGTH)
-                failure == CitationAddFailure.TooLong -> stringResource(R.string.citation_error_too_long, ASSISTANT_CITATION_MAX_TEXT_LENGTH)
-                failure == CitationAddFailure.CommentTooLong -> stringResource(R.string.citation_error_comment_too_long, ASSISTANT_CITATION_MAX_COMMENT_LENGTH)
-                failure == CitationAddFailure.NoRoom -> stringResource(R.string.citation_error_no_room)
+                tooLong -> tr("A quote can be at most $ASSISTANT_CITATION_MAX_TEXT_LENGTH characters.", "引用最多不能超过 $ASSISTANT_CITATION_MAX_TEXT_LENGTH 个字符。")
+                failure == CitationAddFailure.TooLong -> tr("A quote can be at most $ASSISTANT_CITATION_MAX_TEXT_LENGTH characters.", "引用最多不能超过 $ASSISTANT_CITATION_MAX_TEXT_LENGTH 个字符。")
+                failure == CitationAddFailure.CommentTooLong -> tr("A comment can be at most $ASSISTANT_CITATION_MAX_COMMENT_LENGTH characters.", "补充说明最多不能超过 $ASSISTANT_CITATION_MAX_COMMENT_LENGTH 个字符。")
+                failure == CitationAddFailure.NoRoom -> tr("There is no room for another quote in this draft.", "当前草稿已没有空间添加更多引用。")
                 else -> null
             }
-            Text(error ?: stringResource(R.string.citation_selected_count, selected, ASSISTANT_CITATION_MAX_TEXT_LENGTH), style = TrefoilType.meta, color = if (error != null) c.red else c.muted)
-            OutlinedTextField(comment, { comment = it.take(ASSISTANT_CITATION_MAX_COMMENT_LENGTH); failure = null }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.citation_comment_label)) }, minLines = 2, maxLines = 5)
+            Text(error ?: tr("$selected of $ASSISTANT_CITATION_MAX_TEXT_LENGTH characters selected", "已选 $selected / $ASSISTANT_CITATION_MAX_TEXT_LENGTH 字符"), style = TrefoilType.meta, color = if (error != null) c.red else c.muted)
+            OutlinedTextField(comment, { comment = it.take(ASSISTANT_CITATION_MAX_COMMENT_LENGTH); failure = null }, Modifier.fillMaxWidth(), label = { Text(tr("Comment (optional)", "补充说明（可选）")) }, minLines = 2, maxLines = 5)
             Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End), verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onDismiss) { Text(stringResource(R.string.citation_cancel)) }
-                Button(enabled = selector != null && !tooLong, onClick = { selector?.let { failure = onAdd(it, comment.trim().takeIf { text -> text.isNotEmpty() }) } }) { Text(stringResource(R.string.citation_add)) }
+                TextButton(onDismiss) { Text(tr("Cancel", "取消")) }
+                Button(enabled = selector != null && !tooLong, onClick = { selector?.let { failure = onAdd(it, comment.trim().takeIf { text -> text.isNotEmpty() }) } }) { Text(tr("Add quote", "添加引用")) }
             }
         }
     }

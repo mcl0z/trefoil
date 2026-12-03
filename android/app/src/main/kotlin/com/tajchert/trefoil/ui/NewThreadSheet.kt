@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.tajchert.trefoil.core.model.*
+import com.tajchert.trefoil.ui.platform.platformKeyRepeatCount
 import com.tajchert.trefoil.core.session.ComposerDraft
 import com.tajchert.trefoil.core.session.ComposerDraftDiscard
 import com.tajchert.trefoil.core.session.ComposerDraftKey
@@ -414,7 +415,7 @@ internal fun NewThreadSheetContent(
         if (!isStartThreadChord(event)) return@onPreviewKeyEvent false
         // While the IME composes, the key belongs to it (the message box does the same): starting now would send half-composed text.
         if (promptValue.composition != null) return@onPreviewKeyEvent false
-        if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0 && canStart && !startedByKey) {
+        if (event.type == KeyEventType.KeyDown && platformKeyRepeatCount(event.nativeKeyEvent) == 0 && canStart && !startedByKey) {
             startedByKey = true
             model?.let { start(ThreadDraft(projectId, it, mode, modelOptions = it.validOptions(explicitOptions)), prompt) }
         }

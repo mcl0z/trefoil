@@ -1,7 +1,8 @@
 package com.tajchert.trefoil.ui
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import com.tajchert.trefoil.ui.platform.PlatformBackHandler
+import com.tajchert.trefoil.ui.platform.platformBestDateTimePattern
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -85,7 +86,7 @@ internal fun UsageScreen(
         if (prompts.isNotEmpty()) UsageAccessCard(prompts, usage.accessSaving, usage.accessError, onAnswerAccess)
         else accessNote?.let { UsageNote(it) }
     })
-    BackHandler(enabled = onBack != null) { onBack?.invoke() }
+    PlatformBackHandler(enabled = onBack != null) { onBack?.invoke() }
     // Laid out from this container's width, not the window: beside the rail it is narrower than the screen.
     BoxWithConstraints(modifier.fillMaxSize().background(c.bg)) {
         val containerWidth = maxWidth.value
@@ -417,9 +418,9 @@ private fun rememberUsageDayFormat(): UsageDayFormat {
     val locale = LocalLocale.current.platformLocale
     return remember(locale) {
         UsageDayFormat(locale, UsageDatePatterns(
-            monthDay = android.text.format.DateFormat.getBestDateTimePattern(locale, "MMMd"),
-            weekday = android.text.format.DateFormat.getBestDateTimePattern(locale, "EEE"),
-            weekdayMonthDay = android.text.format.DateFormat.getBestDateTimePattern(locale, "EEEMMMd"),
+            monthDay = platformBestDateTimePattern(locale, "MMMd"),
+            weekday = platformBestDateTimePattern(locale, "EEE"),
+            weekdayMonthDay = platformBestDateTimePattern(locale, "EEEMMMd"),
         ))
     }
 }

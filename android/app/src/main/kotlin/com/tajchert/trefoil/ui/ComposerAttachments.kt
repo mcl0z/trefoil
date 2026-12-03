@@ -1,9 +1,5 @@
 package com.tajchert.trefoil.ui
 
-import android.content.ContentResolver
-import android.graphics.BitmapFactory
-import android.net.Uri
-import android.provider.OpenableColumns
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -18,18 +14,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -37,9 +26,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.tajchert.trefoil.core.model.*
 import com.tajchert.trefoil.ui.adaptive.TfIconButton
-import java.util.UUID
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import com.tajchert.trefoil.ui.platform.rememberPlatformLocalImageThumbnail
 
 /** A locally picked document waiting to be uploaded and attached when the user sends. `toString()` is redacted. */
 data class PendingComposerAttachment(
@@ -76,50 +63,10 @@ data class ComposerAttachmentUi(
     val uploading: Boolean = false,
     val uploadProgress: AttachmentUploadProgress? = null,
     val error: String? = null,
-    val onAddUris: (String, List<Uri>) -> Unit = { _, _ -> },
+    val onAddUris: (String, List<String>) -> Unit = { _, _ -> },
     val onRemove: (String, String) -> Unit = { _, _ -> },
     val onClearError: () -> Unit = {},
 )
-
-/** Reads display name, MIME type and exact byte size from [resolver] and validates against T3's upload limits. */
-internal fun readDocumentAttachment(resolver: ContentResolver, uri: Uri): Result<PendingComposerAttachment> {
-    var displayName: String? = null
-    var reportedSize: Long? = null
-    runCatching {
-        resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { cursor ->
-            if (cursor.moveToFirst()) {
-                val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                if (nameIndex >= 0 && !cursor.isNull(nameIndex)) displayName = cursor.getString(nameIndex)
-                val sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE)
-                if (sizeIndex >= 0 && !cursor.isNull(sizeIndex)) reportedSize = cursor.getLong(sizeIndex)
-            }
-        }
-    }
-    val rawName = displayName?.takeIf { it.isNotBlank() } ?: uri.lastPathSegment?.substringAfterLast('/') ?: "attachment"
-    val mimeType = runCatching { resolver.getType(uri) }.getOrNull()
-    val sizeBytes = reportedSize?.takeIf { it > 0L } ?: run {
-        val measured = runCatching {
-            resolver.openInputStream(uri)?.use { stream ->
-                val buffer = ByteArray(32 * 1024)
-                var total = 0L
-                val maxProbe = MAX_FILE_ATTACHMENT_BYTES + 1L
-                while (total < maxProbe) {
-                    val read = stream.read(buffer)
-                    if (read == -1) break
-                    total += read
-                }
-                total
-            }
-        }.getOrNull() ?: run {
-            val safeName = sanitizeAttachmentFileName(rawName)
-            return Result.failure(IllegalStateException(l10n("Could not read $safeName.", "无法读取 $safeName。")))
-        }
-        measured
-    }
-    return validateAttachmentUploadSpec(rawName, mimeType, sizeBytes).map { spec ->
-        PendingComposerAttachment(UUID.randomUUID().toString(), uri.toString(), spec)
-    }
-}
 
 internal fun formatAttachmentSize(bytes: Long): String = when {
     bytes >= 1024L * 1024L -> "%.1f MB".format(bytes / (1024.0 * 1024.0))
@@ -208,28 +155,6 @@ internal fun AttachmentUploadProgressBar(
 }
 
 @Composable
-private fun rememberLocalImageThumbnail(uriString: String, isImage: Boolean): ImageBitmap? {
-    if (!isImage) return null
-    val context = LocalContext.current
-    var bitmap by remember(uriString) { mutableStateOf<ImageBitmap?>(null) }
-    LaunchedEffect(uriString) {
-        bitmap = withContext(Dispatchers.IO) {
-            runCatching {
-                val uri = Uri.parse(uriString)
-                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-                if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
-                var sample = 1
-                while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= 96) sample *= 2
-                val opts = BitmapFactory.Options().apply { inSampleSize = sample }
-                context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }?.asImageBitmap()
-            }.getOrNull()
-        }
-    }
-    return bitmap
-}
-
-@Composable
 internal fun PendingAttachmentChips(
     attachments: List<PendingComposerAttachment>,
     enabled: Boolean,
@@ -251,7 +176,7 @@ internal fun PendingAttachmentChips(
             val isCompleted = uploadProgress != null && item.localId in uploadProgress.completedIds
             val isQueued = uploadProgress != null && !isActive && !isCompleted
             val isImage = item.spec.kind == OutgoingAttachmentKind.Image
-            val thumb = rememberLocalImageThumbnail(item.uriString, isImage)
+            val thumb = rememberPlatformLocalImageThumbnail(item.uriString, isImage)
             val activeFraction by animateFloatAsState(
                 targetValue = if (isActive) uploadProgress!!.fraction.coerceIn(0.03f, 1f) else 0f,
                 animationSpec = tween(durationMillis = 160),

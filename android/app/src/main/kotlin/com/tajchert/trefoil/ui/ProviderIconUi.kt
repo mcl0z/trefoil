@@ -3,7 +3,6 @@
  */
 package com.tajchert.trefoil.ui
 
-import androidx.annotation.DrawableRes
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -17,51 +16,24 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.tajchert.trefoil.R
 import com.tajchert.trefoil.core.model.ProviderInstance
+import com.tajchert.trefoil.ui.platform.parsePlatformHexColor
+import com.tajchert.trefoil.ui.platform.platformProviderColorPainter
+import com.tajchert.trefoil.ui.platform.platformProviderMonoPainter
 
 private val hexAccentColorRegex = Regex("#[0-9a-fA-F]{6}")
 
-/** Single-color provider mark meant to be tinted, or null for unknown drivers. Widgets use this too. */
-@DrawableRes
-internal fun providerMonoIcon(driver: String): Int? = when (driver) {
-    "codex" -> R.drawable.ic_provider_codex
-    "claudeAgent" -> R.drawable.ic_provider_claude
-    // The `cursor` driver is Grok Build now; its official mark is this cube (the file name predates the rename).
-    "cursor" -> R.drawable.ic_provider_cursor
-    // The retired Grok ACP driver, and xAI itself (Grok voice), keep the xAI mark.
-    "grok", "xai" -> R.drawable.ic_provider_grok
-    "opencode" -> R.drawable.ic_provider_opencode
-    "antigravity" -> R.drawable.ic_provider_antigravity
-    "fx" -> R.drawable.ic_provider_fx
-    "kiro" -> R.drawable.ic_provider_kiro
-    "muse" -> R.drawable.ic_provider_muse
-    "pi" -> R.drawable.ic_provider_pi
-    "acpRegistry" -> R.drawable.ic_provider_acp_registry
-    else -> null
-}
-
-/** Marks drawn in their own brand colors (as T3 Code does), never tinted. */
-@DrawableRes
-private fun providerColorIcon(driver: String): Int? = when (driver) {
-    "antigravity" -> R.drawable.ic_provider_antigravity
-    "kiro" -> R.drawable.ic_provider_kiro_color
-    "muse" -> R.drawable.ic_provider_muse_color
-    else -> null
-}
-
 @Composable
 internal fun ProviderMark(driver: String, description: String?, modifier: Modifier = Modifier) {
-    val color = providerColorIcon(driver)
-    val mono = providerMonoIcon(driver)
+    val color = platformProviderColorPainter(driver)
+    val mono = platformProviderMonoPainter(driver)
     when {
-        color != null -> Image(painterResource(color), description, modifier)
-        mono != null -> Icon(painterResource(mono), description, modifier,
+        color != null -> Image(color, description, modifier)
+        mono != null -> Icon(mono, description, modifier,
             tint = if (driver == "claudeAgent") Color(0xFFD97757) else MaterialTheme.colorScheme.onSurface)
         else -> Icon(Icons.Default.SmartToy, description, modifier, tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
@@ -72,7 +44,7 @@ internal fun ThreadProviderStack(stack: List<ProviderInstance>, catalog: List<Pr
     if (stack.isEmpty()) return
     val current = stack.last()
     val displayName = providerDisplayName(current)
-    val accent = current.accentColor?.trim()?.takeIf { hexAccentColorRegex.matches(it) }?.let { Color(android.graphics.Color.parseColor(it)) }
+    val accent = current.accentColor?.trim()?.takeIf { hexAccentColorRegex.matches(it) }?.let(::parsePlatformHexColor)
     val showBadge = accent != null || catalog.count { it.driver == current.driver && (!current.enabled || it.enabled) } > 1
     Row(Modifier.semantics { contentDescription = "Agent: $displayName" }, verticalAlignment = Alignment.CenterVertically) {
         stack.dropLast(1).forEach { provider -> ProviderMark(provider.driver, null, Modifier.size(14.dp).alpha(.3f)) }

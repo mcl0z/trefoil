@@ -12,17 +12,16 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import com.tajchert.trefoil.R
 import com.tajchert.trefoil.core.model.DiscoveredLocalServer
 import com.tajchert.trefoil.ui.Tf
 import com.tajchert.trefoil.ui.TfIcons
 import com.tajchert.trefoil.ui.TrefoilType
+import com.tajchert.trefoil.ui.tr
 import com.tajchert.trefoil.ui.adaptive.handPointer
 import com.tajchert.trefoil.ui.adaptive.focusRing
 
@@ -35,8 +34,8 @@ fun ThreadPortsChip(servers: List<DiscoveredLocalServer>, onClick: () -> Unit, m
     val ports = chipPorts(servers)
     if (ports.isEmpty()) return
     val c = Tf.colors
-    val label = if (ports.size == 1) stringResource(R.string.ports_chip_single, ports[0]) else stringResource(R.string.ports_chip_multiple, ports.size)
-    val description = if (ports.size == 1) stringResource(R.string.ports_chip_description_single, ports[0]) else stringResource(R.string.ports_chip_description_multiple, ports.size)
+    val label = if (ports.size == 1) tr("Dev server :${ports[0]}", "开发服务 :${ports[0]}") else tr("${ports.size} dev servers", "${ports.size} 个开发服务")
+    val description = if (ports.size == 1) tr("Dev server on port ${ports[0]}. Show dev servers.", "端口 ${ports[0]} 上的开发服务，查看开发服务。") else tr("${ports.size} dev servers running. Show dev servers.", "运行中的 ${ports.size} 个开发服务，查看开发服务。")
     Surface(
         onClick = onClick, shape = RoundedCornerShape(16.dp), color = c.s2, contentColor = c.text,
         modifier = modifier.padding(end = 2.dp).focusRing(RoundedCornerShape(16.dp)).handPointer().semantics { contentDescription = description; role = Role.Button },

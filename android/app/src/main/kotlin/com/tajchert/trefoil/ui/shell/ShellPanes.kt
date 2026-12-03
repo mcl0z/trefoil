@@ -1,5 +1,6 @@
 package com.tajchert.trefoil.ui.shell
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,6 +32,9 @@ import com.tajchert.trefoil.ui.adaptive.ShellPolicy
 import com.tajchert.trefoil.ui.adaptive.TfTwoPane
 import com.tajchert.trefoil.ui.adaptive.TwoPaneState
 import com.tajchert.trefoil.ui.adaptive.rememberTwoPaneState
+import com.tajchert.trefoil.ui.rememberAnimationsOff
+import com.tajchert.trefoil.ui.sidePanelExpandEnter
+import com.tajchert.trefoil.ui.sidePanelShrinkExit
 
 /**
  * The saved list pane state. The width follows the policy default (rotation, fold, unfold) until the user drags the divider;
@@ -93,6 +97,13 @@ internal fun ShellPanes(
         TransientList.HideList, TransientList.PanelOpen -> hiddenState
         TransientList.ListOnly -> fullState
     }
+    val animationsOff = rememberAnimationsOff()
+    var lastPanelWidth by remember { mutableFloatStateOf(panes.sidePanel) }
+    var lastSidePanel by remember { mutableStateOf(sidePanel) }
+    if (sidePanel != null) {
+        if (panes.sidePanel > 0f) lastPanelWidth = panes.sidePanel
+        lastSidePanel = sidePanel
+    }
     Column(modifier.fillMaxSize().statusBarsPadding()) {
         banner()
         Row(Modifier.weight(1f)) {
@@ -105,9 +116,27 @@ internal fun ShellPanes(
                 // A third pane keeps the conversation readable: the list gives way (and finally hides) before the conversation drops below 360dp.
                 minEndWidth = when { listOnly -> 0.dp; sidePanel != null -> AdaptiveSpec.ConversationMinWidth.dp; else -> AdaptiveSpec.TwoPaneEndMinWidth.dp },
                 dividerTraversalIndex = (PaneOrder.List + PaneOrder.Detail) / 2)
-            if (sidePanel != null) {
-                VerticalDivider(color = Tf.colors.line)
-                Box(Modifier.width(panes.sidePanel.dp).fillMaxHeight()) { sidePanel() }
+            if (animationsOff) {
+                if (sidePanel != null) {
+                    VerticalDivider(color = Tf.colors.line)
+                    Box(Modifier.width(panes.sidePanel.dp).fillMaxHeight()) { sidePanel() }
+                }
+            } else {
+                AnimatedVisibility(
+                    visible = sidePanel != null,
+                    enter = sidePanelExpandEnter(animationsOff),
+                    exit = sidePanelShrinkExit(animationsOff),
+                    label = "sidePanelVisibility",
+                ) {
+                    val activePanel = sidePanel ?: lastSidePanel
+                    val panelWidth = if (panes.sidePanel > 0f) panes.sidePanel else lastPanelWidth
+                    if (activePanel != null && panelWidth > 0f) {
+                        Row(Modifier.fillMaxHeight()) {
+                            VerticalDivider(color = Tf.colors.line)
+                            Box(Modifier.width(panelWidth.dp).fillMaxHeight()) { activePanel() }
+                        }
+                    }
+                }
             }
         }
     }

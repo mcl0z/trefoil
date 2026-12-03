@@ -1,6 +1,5 @@
 package com.tajchert.trefoil.downloads
 
-import android.util.LruCache
 import com.tajchert.trefoil.core.model.ClientState
 import com.tajchert.trefoil.core.model.ConnectionStatus
 import com.tajchert.trefoil.core.model.HtmlRenderReference
@@ -50,9 +49,40 @@ class HtmlRenderLoader internal constructor(
     private data class Key(val environmentId: String, val threadId: String, val referenceId: String)
     /** [bytes] is the in-memory size of the decoded string (UTF-16), not the download size. */
     private class Page(val html: String, val bytes: Int)
-    private val cache = object : LruCache<Key, Page>(cacheBytes) {
-        override fun sizeOf(key: Key, value: Page) = value.bytes.coerceAtLeast(1)
+    private class PageCache(private val maxBytes: Int) {
+        private val map = LinkedHashMap<Key, Page>(16, 0.75f, true)
+        private var currentBytes = 0
+
+        @Synchronized
+        fun get(key: Key): Page? = map[key]
+
+        @Synchronized
+        fun put(key: Key, value: Page) {
+            val added = value.bytes.coerceAtLeast(1)
+            val previous = map.put(key, value)
+            currentBytes += added
+            if (previous != null) currentBytes -= previous.bytes.coerceAtLeast(1)
+            val iterator = map.entries.iterator()
+            while (currentBytes > maxBytes && iterator.hasNext()) {
+                val eldest = iterator.next()
+                currentBytes -= eldest.value.bytes.coerceAtLeast(1)
+                iterator.remove()
+            }
+        }
+
+        @Synchronized
+        fun evictEnvironment(environmentId: String) {
+            val iterator = map.entries.iterator()
+            while (iterator.hasNext()) {
+                val entry = iterator.next()
+                if (entry.key.environmentId == environmentId) {
+                    currentBytes -= entry.value.bytes.coerceAtLeast(1)
+                    iterator.remove()
+                }
+            }
+        }
     }
+    private val cache = PageCache(cacheBytes)
 
     /** Connected, and [environmentId]/[threadId] are still the selection. Safe to call from any thread. */
     fun isCurrent(environmentId: String, threadId: String): Boolean = isCurrent(client.state.value, environmentId, threadId)
@@ -66,11 +96,11 @@ class HtmlRenderLoader internal constructor(
 
     /** Cached page, if any; works offline. */
     fun cached(reference: HtmlRenderReference, environmentId: String, threadId: String): String? =
-        synchronized(cache) { cache.get(key(reference, environmentId, threadId))?.html }
+        cache.get(key(reference, environmentId, threadId))?.html
 
     /** Drops every cached page of [environmentId], e.g. when that machine is forgotten. */
     fun evictEnvironment(environmentId: String) {
-        synchronized(cache) { cache.snapshot().keys.filter { it.environmentId == environmentId }.forEach { cache.remove(it) } }
+        cache.evictEnvironment(environmentId)
     }
 
     suspend fun load(reference: HtmlRenderReference, environmentId: String, threadId: String): HtmlRenderFetch {
@@ -86,7 +116,7 @@ class HtmlRenderLoader internal constructor(
             if (!isCurrent(environmentId, threadId)) return HtmlRenderFetch.NotCurrent
             val cost = html.length.toLong() * 2
             // A page over the cap is shown but not cached: LruCache would evict everything else to make room.
-            if (cost <= cacheBytes) synchronized(cache) { cache.put(key(reference, environmentId, threadId), Page(html, cost.toInt())) }
+            if (cost <= cacheBytes) cache.put(key(reference, environmentId, threadId), Page(html, cost.toInt()))
             return HtmlRenderFetch.Ready(html)
         } catch (cancelled: CancellationException) {
             if (sink.contextChanged) return HtmlRenderFetch.NotCurrent

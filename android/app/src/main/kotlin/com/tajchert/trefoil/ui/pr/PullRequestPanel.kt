@@ -48,8 +48,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.tajchert.trefoil.core.model.ClientState
+import com.tajchert.trefoil.ui.platform.collectAsPlatformState
 import com.tajchert.trefoil.ui.LocalFixedClock
 import com.tajchert.trefoil.core.model.ConnectionStatus
 import com.tajchert.trefoil.core.model.PrAction
@@ -145,7 +145,7 @@ internal fun PullRequestPanel(state: ClientState, ui: PullRequestUi, onClose: ((
     val key = link.key
     val environmentId = state.environment?.id
     val flow = remember(ui, environmentId, key) { ui.panel(key) }
-    val panel by flow.collectAsStateWithLifecycle()
+    val panel by flow.collectAsPlatformState()
     val live = state.connection == ConnectionStatus.Connected
     // `ui.panel(key)` already reads when live and unwatched, so only a reconnect (not live -> live) revalidates here; the session
     // ignores it while not live.
@@ -181,8 +181,8 @@ internal fun PullRequestPanel(state: ClientState, ui: PullRequestUi, onClose: ((
         viewedWasLive[0] = live
     }
 
-    val busyKeys by ui.busy.collectAsStateWithLifecycle()
-    val errors by ui.errors.collectAsStateWithLifecycle()
+    val busyKeys by ui.busy.collectAsPlatformState()
+    val errors by ui.errors.collectAsPlatformState()
     // A refusal is shown while this pull request's panel is open; leaving the panel clears it (a send in flight is not affected).
     DisposableEffect(ui, key) { onDispose { ui.dismissError(key) } }
     val handlers = remember(ui, key) {

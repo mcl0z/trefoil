@@ -19,12 +19,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.tajchert.trefoil.R
 import com.tajchert.trefoil.ui.Tf
 import com.tajchert.trefoil.ui.TfIcons
+import com.tajchert.trefoil.ui.tr
 import com.tajchert.trefoil.ui.adaptive.AdaptiveSpec
 import com.tajchert.trefoil.ui.adaptive.TfTwoPane
 import com.tajchert.trefoil.ui.adaptive.TwoPaneState
@@ -87,7 +86,7 @@ internal fun DevServersPaneLayout(
             if (browser != null) slot(BrowserSlot(browser.url, browser.title, singleToolbar = false))
             else {
                 // In the docked panel the tab bar carries the action, with the same rule the list's own button had.
-                PanelActionEffect(panel, state.supported, TfIcons.Plus, stringResource(R.string.ports_forward_port_action), state.canForward) { manualDialog = true }
+                PanelActionEffect(panel, state.supported, TfIcons.Plus, tr("Forward a port…", "转发端口…"), state.canForward) { manualDialog = true }
                 PortsList(state, actions, hosted = hosted, showTitle = !hosted || maxWidth >= AdaptiveSpec.MediumMinWidth.dp, embedded = panel != null, onManual = { manualDialog = true })
             }
         } else {
@@ -112,9 +111,9 @@ private val ListWidth: Dp = 360.dp
 private fun NothingOpen(state: PortsUiState, onManual: () -> Unit) {
     Box(Modifier.fillMaxSize().background(Tf.colors.bg), contentAlignment = Alignment.Center) {
         Box(Modifier.widthIn(max = 400.dp)) {
-            PortsEmptyState(TfIcons.Globe, R.string.ports_detail_empty, body = null) {
+            PortsEmptyState(TfIcons.Globe, tr("Open a dev server to see it here", "打开一个开发服务以在此预览"), body = null) {
                 // An empty list already offers the action in its own pane.
-                if (state.supported && portRows(state).isNotEmpty()) OutlinedButton(onClick = onManual, enabled = state.canForward) { Text(stringResource(R.string.ports_forward_port_action)) }
+                if (state.supported && portRows(state).isNotEmpty()) OutlinedButton(onClick = onManual, enabled = state.canForward) { Text(tr("Forward a port…", "转发端口…")) }
             }
         }
     }

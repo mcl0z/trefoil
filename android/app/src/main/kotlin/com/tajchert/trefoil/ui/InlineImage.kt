@@ -1,8 +1,5 @@
 package com.tajchert.trefoil.ui
 
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.util.LruCache
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -28,7 +25,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -46,6 +42,8 @@ import com.tajchert.trefoil.downloads.isInlineImage
 import com.tajchert.trefoil.ui.adaptive.TfIconButton
 import com.tajchert.trefoil.ui.adaptive.focusRing
 import com.tajchert.trefoil.ui.adaptive.handPointer
+import com.tajchert.trefoil.ui.platform.PlatformLruCache
+import com.tajchert.trefoil.ui.platform.platformDecodeImageBitmap
 import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
@@ -57,7 +55,7 @@ import kotlinx.coroutines.withContext
 private sealed interface ImageLoad {
     data object Loading : ImageLoad
     data object Failed : ImageLoad
-    data class Ready(val bitmap: Bitmap) : ImageLoad
+    data class Ready(val bitmap: ImageBitmap) : ImageLoad
 }
 
 private val INLINE_IMAGE_MAX_HEIGHT = 360.dp
@@ -68,8 +66,8 @@ private const val REMOTE_IMAGE_MAX_EDGE_PX = 1600
 private const val REMOTE_IMAGE_CONNECT_TIMEOUT_MS = 8_000
 private const val REMOTE_IMAGE_READ_TIMEOUT_MS = 10_000
 
-private val remoteUrlImageCache = object : LruCache<String, Bitmap>(16 * 1024 * 1024) {
-    override fun sizeOf(key: String, value: Bitmap) = value.allocationByteCount
+private val remoteUrlImageCache = PlatformLruCache<String, ImageBitmap>(16 * 1024 * 1024) { _, value ->
+    (value.width.toLong() * value.height.toLong() * 4L).coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
 }
 
 /**
@@ -139,14 +137,14 @@ internal fun InlineOrCard(reference: RemoteFileReference, modifier: Modifier = M
     when (val current = load) {
         ImageLoad.Failed -> DownloadFileCard(reference, modifier)
         ImageLoad.Loading -> InlineImageLoading(ui.canDownload, modifier)
-        is ImageLoad.Ready -> LoadedImageContent(reference, remember(current.bitmap) { current.bitmap.asImageBitmap() }, modifier)
+        is ImageLoad.Ready -> LoadedImageContent(reference, current.bitmap, modifier)
     }
 }
 
 @Composable
 private fun RemoteUrlImage(url: String, alt: String, modifier: Modifier = Modifier) {
     var load by remember(url) {
-        mutableStateOf<ImageLoad>(synchronized(remoteUrlImageCache) { remoteUrlImageCache.get(url) }?.let { ImageLoad.Ready(it) } ?: ImageLoad.Loading)
+        mutableStateOf<ImageLoad>(remoteUrlImageCache.get(url)?.let { ImageLoad.Ready(it) } ?: ImageLoad.Loading)
     }
     LaunchedEffect(url) {
         if (load is ImageLoad.Ready) return@LaunchedEffect
@@ -156,12 +154,12 @@ private fun RemoteUrlImage(url: String, alt: String, modifier: Modifier = Modifi
     when (val current = load) {
         ImageLoad.Loading -> InlineImageLoading(canDownload = true, modifier = modifier)
         ImageLoad.Failed -> RemoteImageFallback(url, alt, modifier)
-        is ImageLoad.Ready -> RemoteLoadedImageContent(alt.ifBlank { url.substringAfterLast('/').ifBlank { tr("Image", "图片") } }, remember(current.bitmap) { current.bitmap.asImageBitmap() }, modifier)
+        is ImageLoad.Ready -> RemoteLoadedImageContent(alt.ifBlank { url.substringAfterLast('/').ifBlank { tr("Image", "图片") } }, current.bitmap, modifier)
     }
 }
 
-private suspend fun loadRemoteUrlBitmap(url: String): Bitmap? = withContext(Dispatchers.IO) {
-    synchronized(remoteUrlImageCache) { remoteUrlImageCache.get(url) }?.let { return@withContext it }
+private suspend fun loadRemoteUrlBitmap(url: String): ImageBitmap? = withContext(Dispatchers.IO) {
+    remoteUrlImageCache.get(url)?.let { return@withContext it }
     var connection: HttpURLConnection? = null
     try {
         connection = (URL(url).openConnection() as HttpURLConnection).apply {
@@ -186,8 +184,8 @@ private suspend fun loadRemoteUrlBitmap(url: String): Bitmap? = withContext(Disp
             }
             out.toByteArray()
         }
-        val bitmap = decodeBoundedBitmap(bytes, REMOTE_IMAGE_MAX_EDGE_PX) ?: return@withContext null
-        synchronized(remoteUrlImageCache) { remoteUrlImageCache.put(url, bitmap) }
+        val bitmap = platformDecodeImageBitmap(bytes, REMOTE_IMAGE_MAX_EDGE_PX) ?: return@withContext null
+        remoteUrlImageCache.put(url, bitmap)
         bitmap
     } catch (cancelled: CancellationException) {
         throw cancelled
@@ -196,20 +194,6 @@ private suspend fun loadRemoteUrlBitmap(url: String): Bitmap? = withContext(Disp
     } finally {
         connection?.disconnect()
     }
-}
-
-private fun decodeBoundedBitmap(bytes: ByteArray, maxEdgePx: Int): Bitmap? {
-    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
-    var sample = 1
-    while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= maxEdgePx) sample *= 2
-    val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample }) ?: return null
-    val edge = maxOf(decoded.width, decoded.height)
-    if (edge <= maxEdgePx) return decoded
-    val scale = maxEdgePx.toFloat() / edge
-    return Bitmap.createScaledBitmap(decoded, (decoded.width * scale).toInt().coerceAtLeast(1), (decoded.height * scale).toInt().coerceAtLeast(1), true)
-        .also { if (it !== decoded) decoded.recycle() }
 }
 
 @Composable

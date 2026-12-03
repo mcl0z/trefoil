@@ -8,9 +8,10 @@ import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
+import com.tajchert.trefoil.ui.platform.PlatformHorizontalResizePointer
 
 /** System horizontal-resize cursor for vertical splitters (pane dividers). */
-internal val HorizontalResizePointer: PointerIcon = PointerIcon(android.view.PointerIcon.TYPE_HORIZONTAL_DOUBLE_ARROW)
+internal val HorizontalResizePointer: PointerIcon = PlatformHorizontalResizePointer
 
 /** Hand cursor for custom clickable surfaces that are not Material buttons (links, chips drawn by hand); default cursor while disabled. */
 internal fun Modifier.handPointer(enabled: Boolean = true): Modifier = pointerHoverIcon(if (enabled) PointerIcon.Hand else PointerIcon.Default)

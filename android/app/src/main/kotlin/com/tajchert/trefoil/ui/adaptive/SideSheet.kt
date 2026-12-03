@@ -46,6 +46,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.tajchert.trefoil.ui.Tf
 import com.tajchert.trefoil.ui.TfIcons
+import com.tajchert.trefoil.ui.platform.platformFullScreenDialogProperties
 import com.tajchert.trefoil.ui.rememberAnimationsOff
 
 /** Width of a modal side sheet on a flat window. */
@@ -80,7 +81,7 @@ internal fun TfModalSideSheet(onDismiss: () -> Unit, title: String, modifier: Mo
     val visible = remember { MutableTransitionState(!animate).apply { targetState = true } }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false, dismissOnClickOutside = false)) {
+    Dialog(onDismissRequest = onDismiss, properties = platformFullScreenDialogProperties()) {
         Box(
             Modifier.fillMaxSize().background(c.scrim)
                 // pointerInput, not clickable: a clickable merges the whole sheet into one accessibility node. Only taps outside

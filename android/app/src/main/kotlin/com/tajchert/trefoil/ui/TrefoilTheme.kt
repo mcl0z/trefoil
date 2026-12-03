@@ -14,14 +14,13 @@ import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
-import com.tajchert.trefoil.R
+import com.tajchert.trefoil.ui.platform.platformInterFontFamily
+import com.tajchert.trefoil.ui.platform.platformMonoFontFamily
 
 /**
  * Trefoil design tokens. Names follow the design canvas: `bg` ground, `s1`–`s3` raised surfaces,
@@ -65,16 +64,8 @@ val TrefoilLight = TrefoilColors(
 val LocalTrefoilColors = staticCompositionLocalOf { TrefoilDark }
 
 /** Inter for UI copy, JetBrains Mono for branches, paths, commands and code. Both bundled (OFL-1.1). */
-@OptIn(androidx.compose.ui.text.ExperimentalTextApi::class)
-private fun variable(res: Int, weight: FontWeight) =
-    Font(res, weight, variationSettings = FontVariation.Settings(FontVariation.weight(weight.weight)))
-
-val InterFamily = FontFamily(
-    listOf(FontWeight.Normal, FontWeight.Medium, FontWeight.SemiBold, FontWeight.Bold).map { variable(R.font.inter, it) },
-)
-val MonoFamily = FontFamily(
-    listOf(FontWeight.Normal, FontWeight.Medium, FontWeight.SemiBold).map { variable(R.font.jetbrains_mono, it) },
-)
+val InterFamily: FontFamily = platformInterFontFamily()
+val MonoFamily: FontFamily = platformMonoFontFamily()
 
 /** Extra text roles from the design that Material's scale doesn't name. */
 object TrefoilType {
