@@ -98,7 +98,7 @@ internal class AgentAlertNotifier(private val context: Context) : AgentAlertSink
                 val prefs = context.getSharedPreferences(TOKEN_PREFS, Context.MODE_PRIVATE)
                 prefs.getString(TOKEN_KEY, null)?.takeIf { it.isNotEmpty() } ?: run {
                     val bytes = ByteArray(32).also { java.security.SecureRandom().nextBytes(it) }
-                    bytes.joinToString("") { "%02x".format(it) }.also { prefs.edit().putString(TOKEN_KEY, it).commit() }
+                    bytes.joinToString("") { "%02x".format(it) }.also { prefs.edit().putString(TOKEN_KEY, it).apply() }
                 }
             }.also { cachedTapToken = it }
         }

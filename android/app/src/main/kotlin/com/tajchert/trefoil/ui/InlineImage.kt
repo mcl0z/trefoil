@@ -61,6 +61,8 @@ private sealed interface ImageLoad {
 }
 
 private val INLINE_IMAGE_MAX_HEIGHT = 360.dp
+private val markdownImageFileNameRegex = Regex(".+\\.[\\p{L}\\p{N}_-]+")
+private val forbiddenImageSegments = setOf("..", ".", "...", "…")
 private const val REMOTE_IMAGE_MAX_BYTES = 10 * 1024 * 1024
 private const val REMOTE_IMAGE_MAX_EDGE_PX = 1600
 private const val REMOTE_IMAGE_CONNECT_TIMEOUT_MS = 8_000
@@ -87,9 +89,9 @@ internal fun resolveMarkdownImageReference(src: String): RemoteFileReference? {
     }
     if (decoded.length !in 2..1024 || !decoded.startsWith('/') || decoded.startsWith("//") || decoded.endsWith('/')) return null
     if (decoded.any { it.isISOControl() || it in "`$*?<>|;{}\\\"" }) return null
-    if (decoded.split('/').any { it in setOf("..", ".", "...", "…") }) return null
+    if (decoded.split('/').any { it in forbiddenImageSegments }) return null
     val name = decoded.substringAfterLast('/')
-    if (!Regex(".+\\.[\\p{L}\\p{N}_-]+").matches(name)) return null
+    if (!markdownImageFileNameRegex.matches(name)) return null
     val reference = RemoteFileReference(path = decoded, fileName = name)
     return reference.takeIf { it.isInlineImage() }
 }
@@ -273,22 +275,28 @@ internal fun LoadedImageContent(reference: RemoteFileReference, image: ImageBitm
     val state = ui.downloads[key]
     val saved = state?.status == DownloadStatus.Complete
     val saving = state?.status == DownloadStatus.Downloading
-    BoxWithConstraints(modifier) {
-        val targetW = minOf(maxWidth, INLINE_IMAGE_MAX_HEIGHT * ratio).coerceAtLeast(minOf(maxWidth, 120.dp))
-        val targetH = (targetW / ratio).coerceAtMost(INLINE_IMAGE_MAX_HEIGHT)
-        Box(Modifier.width(targetW).height(targetH).clip(shape).background(Tf.colors.s1).border(1.dp, Tf.colors.line, shape)
-            .clickable(onClickLabel = tr("Open image full screen", "全屏查看图片")) { fullScreen = true }.focusRing().handPointer()) {
-            Image(image, reference.fileName, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
-            Box(Modifier.align(Alignment.BottomEnd).padding(8.dp).size(36.dp).clip(CircleShape).background(Color.Black.copy(alpha = .55f)), contentAlignment = Alignment.Center) {
-                when {
-                    saving -> CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
-                    saved -> Icon(Icons.Default.Check, tr("Saved ${reference.fileName} to Downloads", "已将 ${reference.fileName} 保存到下载文件夹"), Modifier.size(18.dp), tint = Color.White)
-                    else -> TfIconButton(
-                        Icons.Default.Download, tr("Download ${reference.fileName}", "下载 ${reference.fileName}"),
-                        onClick = { ui.environmentId?.let { e -> ui.threadId?.let { t -> ui.onDownload(e, t, reference) } } },
-                        enabled = ui.canDownload && key != null, iconSize = 18.dp, tint = Color.White,
-                    )
-                }
+    Box(
+        modifier
+            .widthIn(min = 120.dp, max = INLINE_IMAGE_MAX_HEIGHT * ratio)
+            .heightIn(max = INLINE_IMAGE_MAX_HEIGHT)
+            .aspectRatio(ratio)
+            .clip(shape)
+            .background(Tf.colors.s1)
+            .border(1.dp, Tf.colors.line, shape)
+            .clickable(onClickLabel = tr("Open image full screen", "全屏查看图片")) { fullScreen = true }
+            .focusRing()
+            .handPointer(),
+    ) {
+        Image(image, reference.fileName, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+        Box(Modifier.align(Alignment.BottomEnd).padding(8.dp).size(36.dp).clip(CircleShape).background(Color.Black.copy(alpha = .55f)), contentAlignment = Alignment.Center) {
+            when {
+                saving -> CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
+                saved -> Icon(Icons.Default.Check, tr("Saved ${reference.fileName} to Downloads", "已将 ${reference.fileName} 保存到下载文件夹"), Modifier.size(18.dp), tint = Color.White)
+                else -> TfIconButton(
+                    Icons.Default.Download, tr("Download ${reference.fileName}", "下载 ${reference.fileName}"),
+                    onClick = { ui.environmentId?.let { e -> ui.threadId?.let { t -> ui.onDownload(e, t, reference) } } },
+                    enabled = ui.canDownload && key != null, iconSize = 18.dp, tint = Color.White,
+                )
             }
         }
     }

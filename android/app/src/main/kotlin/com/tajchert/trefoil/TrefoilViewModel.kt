@@ -43,6 +43,7 @@ import com.tajchert.trefoil.notifications.AgentAlertDriver
 import com.tajchert.trefoil.notifications.AgentAlertNotifier
 import com.tajchert.trefoil.notifications.OpenThreadRequest
 import com.tajchert.trefoil.notifications.shellFresh
+import com.tajchert.trefoil.security.EncryptedThreadSnapshotStore
 import com.tajchert.trefoil.security.DeviceDpopKey
 import com.tajchert.trefoil.security.ComposerDraftFileStore
 import com.tajchert.trefoil.security.EnvironmentStore
@@ -73,7 +74,7 @@ internal fun clientActivityId(application: Application): String {
 }
 private const val CLIENT_ACTIVITY_ID_KEY = "client_activity_id"
 /** Waits before each automatic reconnect attempt after an unexpected drop; one episode per drop. */
-internal val AUTO_RECONNECT_BACKOFF_MS = listOf(2_000L, 5_000L, 15_000L)
+internal val AUTO_RECONNECT_BACKOFF_MS = listOf(300L, 2_000L, 5_000L, 15_000L)
 /** After a default-network change, the live connection must answer a ping within this or it is dropped and reconnected. */
 internal const val LINK_CHECK_TIMEOUT_MS = 4_000L
 /** Most dismissed prompt suggestion keys kept in memory; the oldest go first. */
@@ -224,11 +225,13 @@ class TrefoilViewModel internal constructor(
     init {
         // Stop is done holding once the selected thread has nothing left to stop.
         viewModelScope.launch {
-            client.state.collect {
-                val key = stopKey(it.environment?.id, it.selectedThreadId)
-                if (!it.canStop) stopGuard.release(key)
-                queueGuard.onState(key) { it.queueSignature() }
-            }
+            client.state
+                .map { Triple(stopKey(it.environment?.id, it.selectedThreadId), it.canStop, it.queueSignature()) }
+                .distinctUntilChanged()
+                .collect { (key, canStop, signature) ->
+                    if (!canStop) stopGuard.release(key)
+                    queueGuard.onState(key) { signature }
+                }
         }
         // A launch whose thread a connected snapshot lists is settled, also one restored from an earlier session. Only the
         // live shell counts (see launchEvidence): cached or retained rows may still list a thread the server has since deleted.
@@ -244,6 +247,7 @@ class TrefoilViewModel internal constructor(
     private val _sshLogin = MutableStateFlow<SshConnectionInput?>(null)
     val sshLogin = _sshLogin.asStateFlow()
     private var hostKeys = emptyList<SshHostKey>()
+    private var hostKeysLoaded = false
     private var pendingInput: SshConnectionInput? = null
     private var tunnel: SshTunnel? = null
     private var tunnelMonitor: Job? = null
@@ -384,10 +388,26 @@ class TrefoilViewModel internal constructor(
             vaultMutex.withLock {
                 _environments.value = withContext(Dispatchers.IO) { environmentWrites.load() }
                 vaultRead = true
-                hostKeys = withContext(Dispatchers.IO) { vault.readHostKeys() }
             }
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { _notice.value = "Saved credentials could not be unlocked. Pair this device again." }
+    }
+    /** Loaded independently of [initialized] so non-SSH startup and shell cache restore never wait on `ssh-host-keys.v1`. */
+    private val hostKeysInitialized = viewModelScope.async {
+        try {
+            val loaded = withContext(Dispatchers.IO) { vault.readHostKeys() }
+            vaultMutex.withLock {
+                if (!hostKeysLoaded) {
+                    hostKeys = loaded
+                    hostKeysLoaded = true
+                }
+            }
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { /* Host keys remain empty; SSH prompts will ask for trust. */ }
+    }
+    private suspend fun awaitHostKeys(): List<SshHostKey> {
+        hostKeysInitialized.await()
+        return hostKeys
     }
 
     /**
@@ -402,17 +422,51 @@ class TrefoilViewModel internal constructor(
     private val shellCacheRead = mutableSetOf<String>()
     /** Machines whose cache read is running. Main thread. */
     private val shellCacheReading = mutableSetOf<String>()
+    /** Encrypted snapshots of the most recently viewed threads for 0ms cold-start / reopen rendering. */
+    private val threadSnapshotStore = EncryptedThreadSnapshotStore.get(application)
+    private var threadSnapshotSaveJob: Job? = null
+    private val restoredThreadSnapshots = mutableSetOf<Pair<String, String>>()
+
+    private fun restoreThreadSnapshotInBackground(environmentId: String, threadId: String) {
+        val key = environmentId to threadId
+        if (!restoredThreadSnapshots.add(key)) return
+        viewModelScope.launch {
+            try {
+                val payload = withContext(Dispatchers.IO) { threadSnapshotStore.read(environmentId, threadId) } ?: return@launch
+                withContext(Dispatchers.Default) { client.restoreThreadSnapshot(environmentId, threadId, payload) }
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { /* Best-effort local snapshot restore. */ }
+        }
+    }
 
     init {
         // The cold start shows the last-used machine's cached rows as soon as they and the vault are loaded; nothing waits
         // for the file (see [readShellCacheInBackground]).
-        prefs.getString(LAST_ENVIRONMENT, null)?.let(::readShellCacheInBackground)
+        prefs.getString(LAST_ENVIRONMENT, null)?.let { envId ->
+            readShellCacheInBackground(envId)
+            prefs.getString("$LAST_THREAD_PREFIX$envId", null)?.let { threadId ->
+                restoreThreadSnapshotInBackground(envId, threadId)
+            }
+        }
     }
 
     init {
         viewModelScope.launch {
             initialized.await()
             if (vaultRead) shellCacheWriter.retainOnly(_environments.value.mapTo(HashSet()) { it.id })
+        }
+        // Persist the active thread's lightweight bounded projection off-thread (debounced 1.5s) for instant cold-start reopen.
+        viewModelScope.launch {
+            client.threadSnapshotUpdated.collect { (environmentId, threadId) ->
+                if (_environments.value.none { it.id == environmentId }) return@collect
+                prefs.edit().putString("$LAST_THREAD_PREFIX$environmentId", threadId).apply()
+                threadSnapshotSaveJob?.cancel()
+                threadSnapshotSaveJob = viewModelScope.launch(Dispatchers.Default) {
+                    delay(THREAD_SNAPSHOT_SAVE_DEBOUNCE_MS)
+                    val bytes = client.exportThreadSnapshot(environmentId, threadId) ?: return@launch
+                    threadSnapshotStore.writeAsync(environmentId, threadId, bytes)
+                }
+            }
         }
         // Only synchronized shell state is cached: a checkpoint schedules a write, and a dropped connection writes the
         // last checkpoint at once (rows a catch-up applied before its marker never reach the disk).
@@ -570,10 +624,17 @@ class TrefoilViewModel internal constructor(
             }
         }
         stored.forEach { unsavedHints.remove(it.id) }
-        val removed = _environments.value.any { previous -> stored.none { it.id == previous.id } }
+        val removedIds = _environments.value.filter { previous -> stored.none { it.id == previous.id } }.map { it.id }
+        val removed = removedIds.isNotEmpty()
         _environments.value = stored
         // A forgotten machine, or a new pairing over a vault never readable here: its rows must not stay on the device.
-        if (removed || newPairing) shellCacheWriter.retainOnly(stored.mapTo(HashSet()) { it.id })
+        if (removed || newPairing) {
+            shellCacheWriter.retainOnly(stored.mapTo(HashSet()) { it.id })
+            removedIds.forEach { id ->
+                threadSnapshotStore.clearAsync(id)
+                prefs.edit().remove("$LAST_THREAD_PREFIX$id").apply()
+            }
+        }
     }
 
     private suspend fun readShellCache(environmentId: String): CachedShell? =
@@ -618,7 +679,7 @@ class TrefoilViewModel internal constructor(
         initialized.await()
         return vaultMutex.withLock {
             save { saved -> saved.map { if (it.id == renewed.id && it.accessToken in replaces) it.withTokenOf(renewed) else it } }
-            withContext(Dispatchers.IO) { vault.locked { vault.read() } }.any { it.id == renewed.id && it.accessToken == renewed.accessToken }
+            _environments.value.any { it.id == renewed.id && it.accessToken == renewed.accessToken }
         }
     }
 
@@ -752,7 +813,7 @@ class TrefoilViewModel internal constructor(
             client.connect(environment, routes)
             try { ensureSaved() } catch (e: MachineRemovedException) { client.disconnect(); throw e }
         }
-        val keys = hostKeys
+        val keys = if (environment.ssh != null) awaitHostKeys() else emptyList()
         val reachability = if (quiet != null && environment.ssh == null) viewModelScope.async {
             try { machineProbe(environment, keys) } catch (e: CancellationException) { throw e } catch (_: Exception) { MachineProbe.Unknown }
         } else null
@@ -795,7 +856,8 @@ class TrefoilViewModel internal constructor(
         // A reconnect of a machine forgotten meanwhile must not turn into a new pairing.
         if (normalized.savedEnvironmentId?.let { id -> _environments.value.none { it.id == id } } == true) throw MachineRemovedException()
         saved?.let { readShellCacheInBackground(it.id) }
-        val expected = hostKeys.firstOrNull { it.host.equals(normalized.host, ignoreCase = true) && it.port == normalized.port }?.fingerprint
+        val currentKeys = awaitHostKeys()
+        val expected = currentKeys.firstOrNull { it.host.equals(normalized.host, ignoreCase = true) && it.port == normalized.port }?.fingerprint
             ?: saved?.ssh?.takeIf { it.host.equals(normalized.host, ignoreCase = true) && it.port == normalized.port }?.fingerprint
         pendingInput = normalized
         connectionStage("Testing SSH login and locating the T3 server…")
@@ -851,10 +913,12 @@ class TrefoilViewModel internal constructor(
         _sshHostKey.value = null; pendingInput = null
         val trustEpoch = connectionEpoch
         action("Could not save SSH host trust.") {
+            hostKeysInitialized.await()
             vaultMutex.withLock {
                 val keys = hostKeys.filterNot { it.host.equals(key.host, ignoreCase = true) && it.port == key.port } + key
                 withContext(Dispatchers.IO) { vault.writeHostKeys(keys) }
                 hostKeys = keys
+                hostKeysLoaded = true
             }
             if (foreground && connectionEpoch == trustEpoch) connectSsh(input)
         }
@@ -871,6 +935,10 @@ class TrefoilViewModel internal constructor(
     fun selectThread(id: String) {
         dropPendingOpen()
         clearDraft()
+        state.value.environment?.id?.let { envId ->
+            prefs.edit().putString("$LAST_THREAD_PREFIX$envId", id).apply()
+            restoreThreadSnapshotInBackground(envId, id)
+        }
         action("Could not open the thread. Reconnect and try again.") { client.selectThread(id) }
     }
     /**
@@ -1498,11 +1566,11 @@ class TrefoilViewModel internal constructor(
                 if (attemptEpoch == connectionEpoch && quietFailedEpoch == attemptEpoch) { autoConnectPending = true; failedLastUsed = id }
             }
             val epoch = connectionEpoch
-            val keys = hostKeys
             val live = state.value.environment?.id?.takeIf {
                 state.value.connection in setOf(ConnectionStatus.Connected, ConnectionStatus.Connecting, ConnectionStatus.Reconnecting)
             }
             val targets = _environments.value.filter { it.id != skipId && it.id != live && it.id != failedLastUsed }
+            val keys = if (targets.any { it.ssh != null }) awaitHostKeys() else emptyList()
             _machineProbes.update { probes ->
                 probes.filterKeys { id -> _environments.value.any { it.id == id } } + targets.associate { it.id to MachineProbe.Checking }
             }
@@ -1766,6 +1834,8 @@ class TrefoilViewModel internal constructor(
 
     private companion object {
         const val LAST_ENVIRONMENT = "lastEnvironmentId"
+        const val LAST_THREAD_PREFIX = "lastThreadId_"
+        const val THREAD_SNAPSHOT_SAVE_DEBOUNCE_MS = 1_500L
         const val KEEP_CONNECTED = "keepConnectedInBackground"
         const val AGENT_NOTIFICATIONS = "agentNotifications"
         const val HIDE_TEST_FILES = "changesHideTestFiles"

@@ -10,8 +10,10 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.OutputStream
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 
 private val imageExtensions = setOf("png", "jpg", "jpeg", "gif", "webp", "heic")
 
@@ -58,7 +60,8 @@ class InlineImageLoader(
             client.downloadFile(reference, sink, environmentId, threadId)
             currentCoroutineContext().ensureActive()
             if (!isCurrent(environmentId, threadId)) return null
-            val bitmap = decode(sink.bytes()) ?: return null
+            val bytes = sink.bytes()
+            val bitmap = withContext(Dispatchers.Default) { decode(bytes) } ?: return null
             synchronized(cache) { cache.put(Key(environmentId, threadId, reference.identity), bitmap) }
             return bitmap
         } catch (cancelled: CancellationException) {

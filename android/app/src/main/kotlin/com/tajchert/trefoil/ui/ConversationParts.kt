@@ -120,7 +120,9 @@ internal fun MessageRow(message: ConversationMessage, stacked: Boolean, showMeta
     }
 }
 
-private fun messageTime(value: String?): String? = timelineInstant(value)?.let { DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withZone(ZoneId.systemDefault()).format(it) }
+private val messageTimeFormatter: DateTimeFormatter = DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT)
+
+private fun messageTime(value: String?): String? = timelineInstant(value)?.let { messageTimeFormatter.withZone(ZoneId.systemDefault()).format(it) }
 
 /** Caps maximum width to [fraction] of the incoming maxWidth while letting the child shrink-wrap narrower content. */
 private fun Modifier.maxWidthFraction(fraction: Float): Modifier = layout { measurable, constraints ->
@@ -231,14 +233,14 @@ internal fun CompletedWork(
  */
 @Composable
 internal fun WorkGroup(activities: List<ToolActivity>, live: Boolean = false, canLoadActivity: Boolean = false, onLoadActivity: (String) -> Unit = {}, initiallyExpanded: Boolean = false) {
-    val visible = activities.filter { it.visibleInGroup() }
+    val visible = remember(activities) { activities.filter { it.visibleInGroup() } }
     if (visible.isEmpty()) return
     val c = Tf.colors
     val images = remember(activities) { viewedImages(activities) }
     Column(Modifier.fillMaxWidth()) {
         if (visible.size == 1) WorkEntry(visible.single(), single = true, live = live, canLoadActivity = canLoadActivity, onLoadActivity = onLoadActivity, initiallyExpanded = initiallyExpanded)
         else {
-            val summary = remember(activities, isChineseLocale()) { summarizeWorkGroup(visible) }
+            val summary = remember(visible, isChineseLocale()) { summarizeWorkGroup(visible) }
             var expanded by rememberSaveable(activities.first().id) { mutableStateOf(initiallyExpanded) }
             val running = if (live) visible.lastOrNull { it.isRunning } else null
             // A running entry outside the live run has an unknown outcome; the header must say so even while the group is collapsed.
@@ -385,9 +387,12 @@ private fun WorkEntryDetail(activity: ToolActivity, canLoadActivity: Boolean, on
 /** Added/removed line counts from a unified diff, or null when there is no diff to count. */
 internal fun diffStats(diff: String?): Pair<Int, Int>? {
     if (diff.isNullOrBlank()) return null
-    val lines = diff.lineSequence()
-    val added = lines.count { it.startsWith("+") && !it.startsWith("+++") }
-    val removed = diff.lineSequence().count { it.startsWith("-") && !it.startsWith("---") }
+    var added = 0
+    var removed = 0
+    diff.lineSequence().forEach { line ->
+        if (line.startsWith("+") && !line.startsWith("+++")) added++
+        else if (line.startsWith("-") && !line.startsWith("---")) removed++
+    }
     return if (added + removed == 0) null else added to removed
 }
 

@@ -18,16 +18,16 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.State
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.graphics.vector.group
@@ -199,9 +199,11 @@ private val tileLight = listOf(
     0xFFE8ECEA to 0xFF3E4745, 0xFFDCF0E0 to 0xFF1D6A33, 0xFFF6E6D3 to 0xFF7E4F1C, 0xFFDCF0E0 to 0xFF1D6A33,
 )
 
+private val projectInitialsSplitRegex = Regex("[\\s_\\-./]+")
+
 /** Two-letter project initials: first letters of the first and last word, or the first two characters. */
 internal fun projectInitials(title: String): String {
-    val words = title.split(Regex("[\\s_\\-./]+")).filter { it.isNotBlank() }
+    val words = title.split(projectInitialsSplitRegex).filter { it.isNotBlank() }
     val raw = when {
         words.size >= 2 -> "${words.first().first()}${words.last().first()}"
         words.size == 1 -> words.first().filter { it.isLetterOrDigit() }.take(2)
@@ -238,11 +240,11 @@ fun StatusDot(color: Color, modifier: Modifier = Modifier, size: Dp = 8.dp) {
 /** The design's working spinner: a 216° arc rotating once per 1.1s, blue by default. */
 @Composable
 fun WorkingSpinner(modifier: Modifier = Modifier, size: Dp = 16.dp, color: Color = Tf.colors.blue, animated: Boolean = true) {
-    val angle = if (animated) {
+    val angleState: State<Float>? = if (animated) {
         val transition = rememberInfiniteTransition(label = "spinner")
-        transition.animateFloat(0f, 360f, infiniteRepeatable(tween(1100, easing = LinearEasing), RepeatMode.Restart), label = "angle").value
-    } else -54f
-    Canvas(modifier.size(size).rotate(angle)) {
+        transition.animateFloat(0f, 360f, infiniteRepeatable(tween(1100, easing = LinearEasing), RepeatMode.Restart), label = "angle")
+    } else null
+    Canvas(modifier.size(size).graphicsLayer { rotationZ = angleState?.value ?: -54f }) {
         val stroke = this.size.minDimension * 2.6f / 24f
         val inset = this.size.minDimension * 4f / 24f
         drawArc(color, startAngle = 0f, sweepAngle = 216f, useCenter = false,

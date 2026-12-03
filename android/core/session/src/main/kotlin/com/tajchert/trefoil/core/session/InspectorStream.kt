@@ -65,11 +65,30 @@ internal class InspectorStream(private val scope: CoroutineScope, private val lo
         host.publish { cached?.let { inspectorOf(threadId, kind, it.presentation, null) } ?: InspectorThread(threadId, kind) }
         val channel = Channel<Unit>(Channel.CONFLATED)
         signals = channel
-        refreshJob = scope.launch {
+        refreshJob = scope.launch(Dispatchers.Default) {
+            var lastRefreshAt = 0L
             for (signal in channel) {
+                val now = System.currentTimeMillis()
+                val elapsed = now - lastRefreshAt
+                if (lastRefreshAt > 0L && elapsed < INSPECTOR_REFRESH_DEBOUNCE_MS) {
+                    delay(INSPECTOR_REFRESH_DEBOUNCE_MS - elapsed)
+                }
                 try {
                     val value = host.projection(threadId, epoch)
-                    synchronized(lock) { if (current(stream, epoch)) apply(value, snapshot = false) }
+                    val prevProjection = synchronized(lock) {
+                        if (!current(stream, epoch)) return@launch
+                        projection
+                    }
+                    // Heavy activity retention & presentation derivation run off-lock on Dispatchers.Default.
+                    val merged = retainHydratedActivities(value, prevProjection)
+                    val derived = threadPresentation(merged)
+                    synchronized(lock) {
+                        if (current(stream, epoch)) {
+                            if (projection === prevProjection) applyPrepared(merged, derived, snapshot = false)
+                            else apply(value, snapshot = false)
+                        }
+                    }
+                    lastRefreshAt = System.currentTimeMillis()
                 } catch (cancelled: CancellationException) { throw cancelled }
                 catch (_: FrameTooLarge) { synchronized(lock) { if (current(stream, epoch)) failWith(InspectorError.TooLarge) }; break }
                 catch (_: Exception) { synchronized(lock) { if (current(stream, epoch)) failWith(InspectorError.RefreshFailed) }; break }
@@ -119,12 +138,19 @@ internal class InspectorStream(private val scope: CoroutineScope, private val lo
     private fun current(stream: Long, epoch: Long) = stream == generation && epoch == host.epoch
 
     private fun apply(incoming: JsonObject, snapshot: Boolean) {
-        val id = threadId ?: return
         val value = retainHydratedActivities(incoming, projection)
+        applyPrepared(value, threadPresentation(value), snapshot)
+    }
+
+    private fun applyPrepared(value: JsonObject, derived: ThreadPresentation, snapshot: Boolean) {
+        val id = threadId ?: return
         projection = value
-        val derived = threadPresentation(value)
         host.publish { previous -> inspectorOf(id, kind, derived, previous?.takeIf { it.threadId == id }).copy(ready = true) }
         if (snapshot && !saved) { host.remember(id, CachedThread(value, derived)); saved = true; unsaved = false } else unsaved = true
+    }
+
+    private companion object {
+        const val INSPECTOR_REFRESH_DEBOUNCE_MS = 180L
     }
 
     private fun failWith(failure: InspectorError) {

@@ -150,7 +150,15 @@ class SshTunnel internal constructor(private val client: SSHClient, val hostKey:
     lateinit var serverVersion: String; private set
     private var environmentId: String? = input.savedEnvironmentId
     private var executable: String? = null
+    @Volatile private var descriptorValidated = false
     private var pairingAttempted = false
+
+    private companion object {
+        /** Shared bounded daemon pool for draining SSH exec stdout/stderr without spawning 2 OS threads per command. */
+        val outputPool = ThreadPoolExecutor(8, 8, 30, TimeUnit.SECONDS, LinkedBlockingQueue()) { task ->
+            Thread(task, "trefoil-ssh-output").apply { isDaemon = true }
+        }.apply { allowCoreThreadTimeOut(true) }
+    }
 
     /** Reads the runtime file and checks its pid is alive in one exec; a missing or unverifiable verdict gets a separate `kill -0`. */
     private fun readRuntimePort(): Int {
@@ -171,12 +179,24 @@ class SshTunnel internal constructor(private val client: SSHClient, val hostKey:
     /** Finds the T3 executable and checks it matches the running server. Needed only to create a pairing credential. */
     private fun resolveExecutable(): String {
         executable?.let { return it }
-        val resolved = if (input.executable.isNotBlank()) remotePath(input.executable) else {
+        val resolved: String
+        val version: String
+        if (input.executable.isNotBlank()) {
+            resolved = remotePath(input.executable)
+            version = exec("$resolved --version").trim().removePrefix("t3 ").removePrefix("v")
+        } else {
             val preferred = remotePath(input.t3Home.trimEnd('/') + "/runtime/versions/$serverVersion/t3")
             val fallback = remotePath("~/.t3/bin/t3")
-            exec("if test -x $preferred; then printf '%s' runtime; elif test -x $fallback; then printf '%s' launcher; else exit 1; fi").trim().let { if (it == "runtime") preferred else fallback }
+            val combined = exec("if test -x $preferred; then printf 'runtime\\n'; $preferred --version; elif test -x $fallback; then printf 'launcher\\n'; $fallback --version; else exit 1; fi")
+            val lines = combined.trimEnd('\r', '\n').split('\n', limit = 2)
+            if (lines.size != 2) throw SshConnectionException("The installed T3 CLI does not match the running server. Choose a matching executable.")
+            resolved = when (lines[0].trim()) {
+                "runtime" -> preferred
+                "launcher" -> fallback
+                else -> throw SshConnectionException("The installed T3 CLI does not match the running server. Choose a matching executable.")
+            }
+            version = lines[1].trim().removePrefix("t3 ").removePrefix("v")
         }
-        val version = exec("$resolved --version").trim().removePrefix("t3 ").removePrefix("v")
         if (version != serverVersion) throw SshConnectionException("The installed T3 CLI does not match the running server. Choose a matching executable.")
         executable = resolved
         return resolved
@@ -198,9 +218,21 @@ class SshTunnel internal constructor(private val client: SSHClient, val hostKey:
         // SSHJ 0.41's listener exits only when its thread is interrupted. Closing its
         // socket first makes it catch SocketException forever, even after Job.cancel().
         scope.launch { try { runInterruptible { forwarder!!.listen() } } catch (_: Exception) {} finally { close() } }
-        validateDescriptor()
-        // Pairing is the only user of the executable; a saved machine resolves it there. First-time pairing checks it now.
-        if (input.savedEnvironmentId == null) resolveExecutable()
+        // Pairing is the only user of the executable; a saved machine resolves it there. First-time pairing overlaps it with descriptor validation when serverVersion is already known.
+        val executableCheck = if (input.savedEnvironmentId == null && serverVersion.isNotBlank()) {
+            outputPool.submit(Callable { resolveExecutable() })
+        } else null
+        try {
+            validateDescriptor()
+            if (executableCheck != null) {
+                try { executableCheck.get() }
+                catch (e: ExecutionException) { throw (e.cause as? Exception ?: SshConnectionException("T3 command failed or timed out. Check the running installation and executable.")) }
+            } else if (input.savedEnvironmentId == null) {
+                resolveExecutable()
+            }
+        } finally {
+            executableCheck?.cancel(true)
+        }
         synchronized(lifecycleLock) {
             check(!closed.get()) { "SSH tunnel closed during discovery" }
             mutableActive.value = true
@@ -220,6 +252,7 @@ class SshTunnel internal constructor(private val client: SSHClient, val hostKey:
             if (environmentId != null && environmentId != info.string("environmentId")) throw SshConnectionException("The T3 environment identity changed. Pair it as a new environment.")
             environmentId = info.string("environmentId")
             serverVersion = info.string("serverVersion")
+            descriptorValidated = true
         } finally { connection.disconnect(); descriptorConnection = null }
     }
     suspend fun issuePairingCredential(): String = coroutineScope {
@@ -227,9 +260,11 @@ class SshTunnel internal constructor(private val client: SSHClient, val hostKey:
             val attemptContext = currentCoroutineContext()
             synchronized(this@SshTunnel) {
                 if (!active.value || pairingAttempted) throw SshConnectionException("Pairing was already attempted or SSH disconnected. Reconnect to reconcile its outcome.")
-                try { validateDescriptor() } catch (e: SshConnectionException) { attemptContext.ensureActive(); throw e } catch (_: Exception) {
-                    attemptContext.ensureActive()
-                    throw SshConnectionException("T3 descriptor could not be verified. Reconnect before pairing.")
+                if (!descriptorValidated) {
+                    try { validateDescriptor() } catch (e: SshConnectionException) { attemptContext.ensureActive(); throw e } catch (_: Exception) {
+                        attemptContext.ensureActive()
+                        throw SshConnectionException("T3 descriptor could not be verified. Reconnect before pairing.")
+                    }
                 }
                 attemptContext.ensureActive()
                 val resolved = try { resolveExecutable() } catch (e: SshConnectionException) { attemptContext.ensureActive(); throw e } catch (_: Exception) {
@@ -252,10 +287,11 @@ class SshTunnel internal constructor(private val client: SSHClient, val hostKey:
     private fun exec(command: String): String {
         client.startSession().use { session ->
             val cmd = session.exec(command)
-            val readers = Executors.newFixedThreadPool(2) { task -> Thread(task, "trefoil-ssh-output").apply { isDaemon = true } }
+            var output: Future<ByteArray>? = null
+            var errors: Future<ByteArray>? = null
             try {
-                val output = readers.submit<ByteArray> { cmd.inputStream.readBounded() }
-                val errors = readers.submit<ByteArray> { cmd.errorStream.readBounded() }
+                output = outputPool.submit(Callable { cmd.inputStream.readBounded() })
+                errors = outputPool.submit(Callable { cmd.errorStream.readBounded() })
                 cmd.join(15, TimeUnit.SECONDS)
                 if (!cmd.isEOF || cmd.exitStatus == null) throw SshConnectionException("T3 command timed out after 15 seconds. Check the running server and executable.")
                 if (cmd.exitStatus != 0) throw SshConnectionException("T3 command failed with exit code ${cmd.exitStatus}. Check the T3 executable and data directory.")
@@ -264,7 +300,11 @@ class SshTunnel internal constructor(private val client: SSHClient, val hostKey:
                 return bytes.toString(Charsets.UTF_8)
             } catch (e: SshConnectionException) { throw e } catch (_: Exception) {
                 throw SshConnectionException("T3 command failed or timed out. Check the running installation and executable.")
-            } finally { runCatching { cmd.close() }; readers.shutdownNow() }
+            } finally {
+                runCatching { cmd.close() }
+                output?.cancel(true)
+                errors?.cancel(true)
+            }
         }
     }
     /** Closes sockets synchronously; call from an IO dispatcher, including cancellation cleanup. */

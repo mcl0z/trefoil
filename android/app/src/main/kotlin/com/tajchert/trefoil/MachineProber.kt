@@ -4,12 +4,14 @@ import com.tajchert.trefoil.core.model.*
 import com.tajchert.trefoil.core.ssh.SshConnectionException
 import com.tajchert.trefoil.core.ssh.SshHostKeyException
 import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
 
 /** A short-lived SSH tunnel opened only to probe; [close] must be safe to call from IO. */
 interface ProbeTunnel { val baseUrl: String; fun close() }
 
 /**
- * Tries [routes] in order with [single] (a one-address probe): the first [MachineProbe.Online] wins, an
+ * Races [routes] concurrently in preference order (staggered by [PROBE_STAGGER_MS] when an earlier route is still in
+ * flight) with [single] (a one-address probe): the first [MachineProbe.Online] wins and cancels remaining routes, an
  * [MachineProbe.AuthFailed] is decisive (the token is the same on every route) and stops, and an identity mismatch or
  * blocked address ([MachineProbe.NeedsAttention]) moves on but is reported if no route ends up online. Each route gets
  * [preflightTimeoutMillis]-sized budget (Lan/Tailnet 3 s, others [publicTimeoutMillis]) so a dead LAN address cannot
@@ -17,21 +19,80 @@ interface ProbeTunnel { val baseUrl: String; fun close() }
  * same contract and may replace it.
  */
 suspend fun probeRoutes(routes: List<EnvironmentRoute>, publicTimeoutMillis: Long = PROBE_PUBLIC_TIMEOUT_MS, single: suspend (EnvironmentRoute) -> MachineProbe): MachineProbe {
-    var attention = false
-    for (route in routes) {
-        val timeout = probeRouteTimeoutMillis(route.kind, publicTimeoutMillis)
-        val result = try { withTimeoutOrNull(timeout) { single(route) } ?: MachineProbe.Unreachable }
-        catch (e: CancellationException) { throw e }
-        catch (_: Exception) { MachineProbe.Unreachable }
-        when (result) {
-            MachineProbe.Online, MachineProbe.AuthFailed -> return result
-            MachineProbe.NeedsAttention -> attention = true
-            else -> {}
+    if (routes.isEmpty()) return MachineProbe.Unreachable
+    return coroutineScope {
+        val results = Channel<IndexedValue<MachineProbe>>(Channel.UNLIMITED)
+        val jobs = ArrayList<Job>(routes.size)
+        var inFlight = 0
+        var nextIndex = 0
+        var latestIndex = -1
+        var attention = false
+
+        fun launchNext() {
+            val index = nextIndex++
+            latestIndex = index
+            val route = routes[index]
+            inFlight++
+            jobs += launch(start = CoroutineStart.UNDISPATCHED) {
+                val timeout = probeRouteTimeoutMillis(route.kind, publicTimeoutMillis)
+                val result = try {
+                    withTimeoutOrNull(timeout) { single(route) } ?: MachineProbe.Unreachable
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    MachineProbe.Unreachable
+                }
+                results.trySend(IndexedValue(index, result))
+            }
         }
+
+        fun recordNonDecisive(result: MachineProbe) {
+            inFlight--
+            if (result == MachineProbe.NeedsAttention) attention = true
+        }
+
+        launchNext()
+        while (inFlight > 0 || nextIndex < routes.size) {
+            while (true) {
+                val immediate = results.tryReceive().getOrNull() ?: break
+                if (immediate.value == MachineProbe.Online || immediate.value == MachineProbe.AuthFailed) {
+                    jobs.forEach { it.cancel() }
+                    return@coroutineScope immediate.value
+                }
+                recordNonDecisive(immediate.value)
+            }
+            if (nextIndex < routes.size) {
+                if (inFlight == 0) {
+                    launchNext()
+                    continue
+                }
+                val arrived = withTimeoutOrNull(PROBE_STAGGER_MS) { results.receive() }
+                if (arrived != null) {
+                    if (arrived.value == MachineProbe.Online || arrived.value == MachineProbe.AuthFailed) {
+                        jobs.forEach { it.cancel() }
+                        return@coroutineScope arrived.value
+                    }
+                    recordNonDecisive(arrived.value)
+                    if (inFlight == 0 || arrived.index == latestIndex) {
+                        launchNext()
+                    }
+                } else {
+                    launchNext()
+                }
+            } else {
+                val arrived = results.receive()
+                if (arrived.value == MachineProbe.Online || arrived.value == MachineProbe.AuthFailed) {
+                    jobs.forEach { it.cancel() }
+                    return@coroutineScope arrived.value
+                }
+                recordNonDecisive(arrived.value)
+            }
+        }
+        if (attention) MachineProbe.NeedsAttention else MachineProbe.Unreachable
     }
-    return if (attention) MachineProbe.NeedsAttention else MachineProbe.Unreachable
 }
 
+private const val PROBE_STAGGER_MS = 300L
 internal const val PROBE_PUBLIC_TIMEOUT_MS = 8_000L
 
 /** One route's probe budget in [probeRoutes]: Lan/Tailnet answer fast or not at all. */

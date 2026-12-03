@@ -12,6 +12,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.job
@@ -79,6 +80,9 @@ class EnvironmentTokenRenewer(
     private val serials = AtomicLong()
     /** Serializes [onRenewed] per environment, apart from [locks]. */
     private val storeLocks = ConcurrentHashMap<String, Mutex>()
+    /** Serial background persistence so callers get the renewed token immediately without waiting for vault I/O. */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private val storeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
     /** Serial of the newest renewal stored per environment. */
     private val stored = ConcurrentHashMap<String, Long>()
     /** When a renewal last failed without a definite answer; an unexpired token is not renewed again before [RETRY_AFTER_MS]. */
@@ -124,8 +128,8 @@ class EnvironmentTokenRenewer(
             adopted = Latest(renewed, chain + renewed.accessToken, serials.incrementAndGet(), sinceStored).also { latest[environment.id] = it }
             renewed
         }
-        // No suspension point since the lock was released, so a cancelled caller still gets here and stores the token.
-        adopted?.let { store(environment.id, it) }
+        // No suspension point since the lock was released; persist asynchronously so callers immediately proceed with the renewed token.
+        adopted?.let { renewal -> storeScope.launch { store(environment.id, renewal) } }
         return result
     }
 

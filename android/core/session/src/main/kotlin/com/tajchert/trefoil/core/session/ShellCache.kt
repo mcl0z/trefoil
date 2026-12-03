@@ -9,9 +9,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.intOrNull
 
 /**
  * The resume cursor of a cached shell: the server build ([serverVersion], [databaseMigration]) its [sequence] belongs
@@ -132,14 +129,15 @@ object ShellCacheCodec {
 
     /** Never throws: anything unreadable is null, and no part of the content goes into an exception or log. */
     fun decode(bytes: ByteArray, environmentId: String): CachedShell? = try {
-        val element = json.parseToJsonElement(bytes.decodeToString()) as? JsonObject
-        val version = (element?.get("version") as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull
-        if (element == null || version != VERSION) null else {
-            val file = json.decodeFromJsonElement(ShellCacheFile.serializer(), element)
-            if (file.environmentId != environmentId) null
-            else CachedShell(environmentId, file.projects, file.threads,
-                file.cursor?.takeIf { it.sequence >= 0 && it.snapshotAtMillis > 0 && it.serverVersion.isNotBlank() }, file.savedAtMillis)
-        }
+        val file = json.decodeFromString(ShellCacheFile.serializer(), bytes.decodeToString())
+        if (file.version != VERSION || file.environmentId != environmentId) null
+        else CachedShell(
+            environmentId,
+            file.projects,
+            file.threads,
+            file.cursor?.takeIf { it.sequence >= 0 && it.snapshotAtMillis > 0 && it.serverVersion.isNotBlank() },
+            file.savedAtMillis,
+        )
     } catch (_: Exception) { null }
 }
 

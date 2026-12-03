@@ -25,6 +25,8 @@ import androidx.compose.ui.unit.sp
 import com.tajchert.trefoil.R
 import com.tajchert.trefoil.core.model.ProviderInstance
 
+private val hexAccentColorRegex = Regex("#[0-9a-fA-F]{6}")
+
 /** Single-color provider mark meant to be tinted, or null for unknown drivers. Widgets use this too. */
 @DrawableRes
 internal fun providerMonoIcon(driver: String): Int? = when (driver) {
@@ -70,7 +72,7 @@ internal fun ThreadProviderStack(stack: List<ProviderInstance>, catalog: List<Pr
     if (stack.isEmpty()) return
     val current = stack.last()
     val displayName = providerDisplayName(current)
-    val accent = current.accentColor?.trim()?.takeIf { Regex("#[0-9a-fA-F]{6}").matches(it) }?.let { Color(android.graphics.Color.parseColor(it)) }
+    val accent = current.accentColor?.trim()?.takeIf { hexAccentColorRegex.matches(it) }?.let { Color(android.graphics.Color.parseColor(it)) }
     val showBadge = accent != null || catalog.count { it.driver == current.driver && (!current.enabled || it.enabled) } > 1
     Row(Modifier.semantics { contentDescription = "Agent: $displayName" }, verticalAlignment = Alignment.CenterVertically) {
         stack.dropLast(1).forEach { provider -> ProviderMark(provider.driver, null, Modifier.size(14.dp).alpha(.3f)) }

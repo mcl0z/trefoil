@@ -19,6 +19,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -26,7 +27,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
@@ -37,7 +38,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
@@ -227,16 +227,16 @@ internal fun LiveStatusShimmerRow(
     }
 
     val wipeAnim = remember { Animatable(1f) }
-    var startedGeneration by remember { mutableIntStateOf(0) }
+    val startedGenerationState = remember { mutableIntStateOf(0) }
     LaunchedEffect(effectiveState.wipeGeneration) {
         val gen = effectiveState.wipeGeneration
         if (gen == 0 || effectiveState.previous == null) {
-            startedGeneration = gen
+            startedGenerationState.intValue = gen
             wipeAnim.snapTo(1f)
             return@LaunchedEffect
         }
         wipeAnim.snapTo(0f)
-        startedGeneration = gen
+        startedGenerationState.intValue = gen
         wipeAnim.animateTo(
             targetValue = 1f,
             animationSpec = tween(durationMillis = LIVE_STATUS_WIPE_DURATION_MS, easing = LinearEasing),
@@ -245,7 +245,7 @@ internal fun LiveStatusShimmerRow(
     }
 
     val infiniteTransition = rememberInfiniteTransition(label = "live-status-shimmer")
-    val ambientProgress by infiniteTransition.animateFloat(
+    val ambientProgressState: State<Float> = infiniteTransition.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
@@ -256,9 +256,13 @@ internal fun LiveStatusShimmerRow(
     )
 
     val activePrevious = effectiveState.previous
-    val currentWipeProgress = if (activePrevious != null && startedGeneration != effectiveState.wipeGeneration) 0f else wipeAnim.value
+    val hasPrevious = activePrevious != null
+    val wipeGeneration = effectiveState.wipeGeneration
     val sharedBounds = remember { ShimmerSharedBounds() }
-    val minBandWidthPx = with(LocalDensity.current) { 72.dp.toPx() }
+    val brushCache = remember(highlightColor) { ShimmerBrushCache(buildShimmerColorStops(highlightColor)) }
+    val readWipeProgress: () -> Float = {
+        if (hasPrevious && startedGenerationState.intValue != wipeGeneration) 0f else wipeAnim.value
+    }
 
     Layout(
         content = {
@@ -267,13 +271,16 @@ internal fun LiveStatusShimmerRow(
                 Box(
                     Modifier
                         .clearAndSetSemantics {}
-                        .drawWithContent {
-                            val totalW = sharedBounds.widthPx
-                            val band = shimmerBandWidthPx(totalW, minBandWidthPx)
-                            val sweepX = shimmerSweepCenterX(totalW, band, currentWipeProgress)
-                            if (sweepX < totalW) {
-                                clipRect(left = sweepX.coerceIn(0f, size.width)) {
-                                    this@drawWithContent.drawContent()
+                        .drawWithCache {
+                            val minBandWidthPx = 72.dp.toPx()
+                            onDrawWithContent {
+                                val totalW = sharedBounds.widthPx
+                                val band = shimmerBandWidthPx(totalW, minBandWidthPx)
+                                val sweepX = shimmerSweepCenterX(totalW, band, readWipeProgress())
+                                if (sweepX < totalW) {
+                                    clipRect(left = sweepX.coerceIn(0f, size.width)) {
+                                        this@onDrawWithContent.drawContent()
+                                    }
                                 }
                             }
                         },
@@ -292,18 +299,21 @@ internal fun LiveStatusShimmerRow(
                 }
             }
             Box(
-                Modifier.drawWithContent {
-                    if (activePrevious != null) {
-                        val totalW = sharedBounds.widthPx
-                        val band = shimmerBandWidthPx(totalW, minBandWidthPx)
-                        val sweepX = shimmerSweepCenterX(totalW, band, currentWipeProgress)
-                        if (sweepX > 0f) {
-                            clipRect(right = sweepX.coerceIn(0f, size.width)) {
-                                this@drawWithContent.drawContent()
+                Modifier.drawWithCache {
+                    val minBandWidthPx = 72.dp.toPx()
+                    onDrawWithContent {
+                        if (hasPrevious) {
+                            val totalW = sharedBounds.widthPx
+                            val band = shimmerBandWidthPx(totalW, minBandWidthPx)
+                            val sweepX = shimmerSweepCenterX(totalW, band, readWipeProgress())
+                            if (sweepX > 0f) {
+                                clipRect(right = sweepX.coerceIn(0f, size.width)) {
+                                    this@onDrawWithContent.drawContent()
+                                }
                             }
+                        } else {
+                            drawContent()
                         }
-                    } else {
-                        drawContent()
                     }
                 },
             ) {
@@ -322,18 +332,24 @@ internal fun LiveStatusShimmerRow(
         },
         modifier = modifier
             .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-            .drawWithContent {
-                drawContent()
+            .drawWithCache {
                 val w = size.width
+                val h = size.height
+                val minBandWidthPx = 72.dp.toPx()
                 val band = shimmerBandWidthPx(w, minBandWidthPx)
-                val progress = if (activePrevious != null) {
-                    currentWipeProgress
-                } else {
-                    (ambientProgress / SHIMMER_ACTIVE_FRACTION).coerceIn(0f, 1f)
-                }
-                val brush = createShimmerBrush(w, size.height, band, progress, highlightColor)
-                if (brush != null) {
-                    drawRect(brush = brush, blendMode = BlendMode.SrcAtop)
+                onDrawWithContent {
+                    drawContent()
+                    val progress = if (hasPrevious) {
+                        readWipeProgress()
+                    } else {
+                        val ambient = ambientProgressState.value
+                        if (ambient >= SHIMMER_ACTIVE_FRACTION) return@onDrawWithContent
+                        (ambient / SHIMMER_ACTIVE_FRACTION).coerceIn(0f, 1f)
+                    }
+                    val brush = brushCache.getOrCreate(w, h, band, progress)
+                    if (brush != null) {
+                        drawRect(brush = brush, blendMode = BlendMode.SrcAtop)
+                    }
                 }
             },
     ) { measurables, constraints ->
@@ -386,21 +402,9 @@ private fun LiveStatusRowContent(
     }
 }
 
-private fun createShimmerBrush(
-    contentWidthPx: Float,
-    contentHeightPx: Float,
-    bandWidthPx: Float,
-    progress: Float,
-    highlightColor: Color,
-): Brush? {
-    if (contentWidthPx <= 0f || bandWidthPx <= 1f) return null
-    val halfBand = bandWidthPx * 0.5f
-    val centerX = shimmerSweepCenterX(contentWidthPx, bandWidthPx, progress)
-    val startX = centerX - halfBand
-    val endX = centerX + halfBand
-    if (endX <= 0f || startX >= contentWidthPx) return null
+private fun buildShimmerColorStops(highlightColor: Color): Array<Pair<Float, Color>> {
     val peakAlpha = highlightColor.alpha
-    return Brush.linearGradient(
+    return arrayOf(
         0.00f to highlightColor.copy(alpha = 0f),
         0.16f to highlightColor.copy(alpha = peakAlpha * 0.22f),
         0.34f to highlightColor.copy(alpha = peakAlpha * 0.78f),
@@ -408,7 +412,41 @@ private fun createShimmerBrush(
         0.66f to highlightColor.copy(alpha = peakAlpha * 0.78f),
         0.84f to highlightColor.copy(alpha = peakAlpha * 0.22f),
         1.00f to highlightColor.copy(alpha = 0f),
-        start = Offset(startX, 0f),
-        end = Offset(endX, contentHeightPx * 0.18f),
     )
+}
+
+private class ShimmerBrushCache(private val colorStops: Array<Pair<Float, Color>>) {
+    private var lastStartX = Float.NaN
+    private var lastEndX = Float.NaN
+    private var lastEndY = Float.NaN
+    private var lastBrush: Brush? = null
+
+    fun getOrCreate(
+        contentWidthPx: Float,
+        contentHeightPx: Float,
+        bandWidthPx: Float,
+        progress: Float,
+    ): Brush? {
+        if (contentWidthPx <= 0f || bandWidthPx <= 1f) return null
+        val halfBand = bandWidthPx * 0.5f
+        val centerX = shimmerSweepCenterX(contentWidthPx, bandWidthPx, progress)
+        val startX = centerX - halfBand
+        val endX = centerX + halfBand
+        if (endX <= 0f || startX >= contentWidthPx) return null
+        val endY = contentHeightPx * 0.18f
+        val cached = lastBrush
+        if (cached != null && startX == lastStartX && endX == lastEndX && endY == lastEndY) {
+            return cached
+        }
+        return Brush.linearGradient(
+            *colorStops,
+            start = Offset(startX, 0f),
+            end = Offset(endX, endY),
+        ).also {
+            lastStartX = startX
+            lastEndX = endX
+            lastEndY = endY
+            lastBrush = it
+        }
+    }
 }

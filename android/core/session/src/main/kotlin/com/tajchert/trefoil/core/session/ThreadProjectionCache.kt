@@ -72,7 +72,7 @@ internal fun threadPresentation(value: JsonObject): ThreadPresentation {
  * already capped by the oversized-frame containment (`EffectRpc.MAX_FRAME_CHARS`), so the row budget bounds what the cache
  * adds on top of the open thread. Not thread-safe: the client guards it with its lifecycle lock.
  */
-internal class ThreadProjectionCache(private val maxThreads: Int = 12, private val maxRows: Int = 6_000) {
+internal class ThreadProjectionCache(private val maxThreads: Int = 20, private val maxRows: Int = 12_000) {
     private val entries = linkedMapOf<Pair<String, String>, CachedThread>()
 
     operator fun get(key: Pair<String, String>): CachedThread? = entries[key]

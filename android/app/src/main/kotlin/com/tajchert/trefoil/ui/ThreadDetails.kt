@@ -8,6 +8,11 @@ import com.tajchert.trefoil.core.model.ProviderInstance
 import com.tajchert.trefoil.core.model.ThreadSummary
 import java.time.Instant
 
+private val camelBoundaryRegex = Regex("([a-z])([A-Z])")
+private val slugSeparatorRegex = Regex("[_-]+")
+private val whitespaceSplitRegex = Regex("\\s+")
+private val nonInitialCharsRegex = Regex("[^\\p{L}\\p{N}'’]+")
+
 internal fun validThreadInstant(value: String?): Long? = value?.let { runCatching { Instant.parse(it).toEpochMilli() }.getOrNull() }
 internal fun threadWorkStartedAt(thread: ThreadSummary): String? {
     fun valid(value: String?) = value?.takeIf { validThreadInstant(it) != null }
@@ -48,10 +53,10 @@ internal fun providerDisplayName(provider: ProviderInstance): String {
     if (provider.instanceId != provider.driver) return humanizeProviderSlug(provider.instanceId).ifBlank { supplied ?: kind }
     return supplied ?: kind
 }
-private fun humanizeProviderSlug(value: String): String = value.replace(Regex("([a-z])([A-Z])"), "$1 $2").replace(Regex("[_-]+"), " ").trim()
-    .split(Regex("\\s+")).joinToString(" ") { it.replaceFirstChar(Char::titlecase) }
+private fun humanizeProviderSlug(value: String): String = value.replace(camelBoundaryRegex, "$1 $2").replace(slugSeparatorRegex, " ").trim()
+    .split(whitespaceSplitRegex).joinToString(" ") { it.replaceFirstChar(Char::titlecase) }
 internal fun providerInitials(label: String): String {
-    val words = label.replace(Regex("[^\\p{L}\\p{N}'’]+"), " ").split(Regex("\\s+"))
+    val words = label.replace(nonInitialCharsRegex, " ").split(whitespaceSplitRegex)
         .map { it.trim('\'', '’') }.filter { it.isNotEmpty() }
     return if (words.size <= 1) words.firstOrNull().orEmpty().take(2).uppercase(java.util.Locale.ROOT)
     else words.take(2).joinToString("") { it.take(1) }.uppercase(java.util.Locale.ROOT)

@@ -468,8 +468,6 @@ internal fun Conversation(
     // Detail reads need the fresh projection (canRead), not only a live socket: a stale one would read the wrong revision.
     val canLoadActivity = state.connection == ConnectionStatus.Connected && state.canRead && !state.busy
     val workStartedAt = thread?.let(::threadWorkStartedAt)?.let(::validThreadInstant)
-    val clock = rememberThreadWorkClock(state.activeRunId != null && workStartedAt != null)
-    val workLabel = tr("Working", "处理中") + if (workStartedAt != null) " ${formatWorkDuration(clock - workStartedAt)}" else ""
     val activeRun = state.runs.firstOrNull { it.id == state.activeRunId }
     val turnStartedAt = workStartedAt ?: validThreadInstant(activeRun?.workStartedAt ?: activeRun?.startedAt)
     // Once per timeline change instead of a scan of every row for each composed message row.
@@ -633,7 +631,7 @@ internal fun Conversation(
                 ConversationHeader(
                     title = if (draft != null) tr("New thread", "新建对话") else thread?.title?.ifBlank { tr("Untitled conversation", "无标题对话") } ?: tr("Conversation", "对话"),
                     projectTitle = project?.title, branch = thread?.branch?.takeIf { it.isNotBlank() },
-                    workLabel = workLabel.takeIf { state.activeRunId != null }, onBack = onBack,
+                    working = state.activeRunId != null, workStartedAt = workStartedAt, onBack = onBack,
                     actions = {
                         if (draft == null && state.messages.isNotEmpty()) {
                             TfIconButton(
@@ -872,7 +870,7 @@ internal fun Conversation(
                     ) {
                         Column {
                             if (!providerSubagent && onOpenThread != null && sideChats.isNotEmpty()) ReadingDock(phoneHorizontal = 12.dp, top = 4.dp) { SideChatsRow(sideChats, onOpenThread, onDelete = deleteSideChat) }
-                            if (providerSubagent) ReadOnlySubagentBar(thread!!, clock, onOpenParent)
+                            if (providerSubagent) ReadOnlySubagentBar(thread!!, onOpenParent)
                             else {
                                 val composerRoster = remember(state.runs, state.subagents) { subagentRoster(state.runs, state.subagents) }
                                 val composerAgentsPill = remember(composerRoster) { subagentPill(composerRoster) }
@@ -904,7 +902,7 @@ internal fun HtmlRenderRow(activity: ToolActivity) {
 }
 
 @Composable
-private fun ConversationHeader(title: String, projectTitle: String?, branch: String?, workLabel: String?, onBack: (() -> Unit)?, actions: @Composable RowScope.() -> Unit, subtitle: String? = null, otherNeedsYou: Int = 0, navigationIcon: (@Composable () -> Unit)? = null, compact: Boolean = false) {
+private fun ConversationHeader(title: String, projectTitle: String?, branch: String?, working: Boolean, workStartedAt: Long?, onBack: (() -> Unit)?, actions: @Composable RowScope.() -> Unit, subtitle: String? = null, otherNeedsYou: Int = 0, navigationIcon: (@Composable () -> Unit)? = null, compact: Boolean = false) {
     val c = Tf.colors
     val leading = onBack != null || navigationIcon != null
     // Wide pane: a 64dp header like the thread list's, and a 48dp Back target (its start inset shrinks so the glyph and the title stay put).
@@ -930,23 +928,23 @@ private fun ConversationHeader(title: String, projectTitle: String?, branch: Str
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(title, Modifier.weight(1f, fill = false), style = TrefoilType.rowTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         if (projectTitle != null) Text(projectTitle, Modifier.widthIn(max = 120.dp), style = TrefoilType.meta, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (workLabel != null) {
+                        if (working) {
                             WorkingSpinner(size = 14.dp)
-                            Text(workLabel, style = TrefoilType.meta, color = c.blue, maxLines = 1)
+                            ConversationHeaderWorkLabel(workStartedAt)
                         }
                     }
                 } else {
                     Text(title, style = TrefoilType.rowTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (subtitle != null) Text(subtitle, style = TrefoilType.meta, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (projectTitle != null || workLabel != null) Row(Modifier.padding(top = 3.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (projectTitle != null || working) Row(Modifier.padding(top = 3.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         if (projectTitle != null) {
                             ProjectTile(projectTitle, size = 20.dp)
                             Text(projectTitle, style = TrefoilType.meta, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                             if (branch != null) BranchLabel(branch, Modifier.weight(1f, fill = false))
                         }
-                        if (workLabel != null) {
+                        if (working) {
                             WorkingSpinner(size = 14.dp)
-                            Text(workLabel, style = TrefoilType.meta, color = c.blue, maxLines = 1)
+                            ConversationHeaderWorkLabel(workStartedAt)
                         }
                     }
                 }
@@ -1472,22 +1470,31 @@ internal fun QueuedMessagesStrip(
 
 /** Provider-native children cannot receive messages: model, status and a way back to the parent replace the composer. */
 @Composable
-internal fun ReadOnlySubagentBar(thread: ThreadSummary, now: Long, onOpenParent: (() -> Unit)?) {
-    // Stateless, so the phone path may keep exactly the old modifiers (the bar then sits directly under its parent's constraints).
-    if (LocalConversationLayout.current.wide) ReadingDock(top = 4.dp, bottom = 16.dp) { ReadOnlySubagentBarCard(thread, now, onOpenParent, Modifier) }
-    else ReadOnlySubagentBarCard(thread, now, onOpenParent, Modifier.padding(start = 12.dp, end = 12.dp, bottom = 16.dp, top = 4.dp))
+internal fun ReadOnlySubagentBar(thread: ThreadSummary, onOpenParent: (() -> Unit)?) {
+    ReadOnlySubagentBarLayout(thread, fixedNow = null, onOpenParent = onOpenParent)
 }
 
 @Composable
-private fun ReadOnlySubagentBarCard(thread: ThreadSummary, now: Long, onOpenParent: (() -> Unit)?, modifier: Modifier) {
+internal fun ReadOnlySubagentBar(thread: ThreadSummary, now: Long, onOpenParent: (() -> Unit)?) {
+    ReadOnlySubagentBarLayout(thread, fixedNow = now, onOpenParent = onOpenParent)
+}
+
+@Composable
+private fun ReadOnlySubagentBarLayout(thread: ThreadSummary, fixedNow: Long?, onOpenParent: (() -> Unit)?) {
+    // Stateless, so the phone path may keep exactly the old modifiers (the bar then sits directly under its parent's constraints).
+    if (LocalConversationLayout.current.wide) ReadingDock(top = 4.dp, bottom = 16.dp) { ReadOnlySubagentBarCard(thread, fixedNow, onOpenParent, Modifier) }
+    else ReadOnlySubagentBarCard(thread, fixedNow, onOpenParent, Modifier.padding(start = 12.dp, end = 12.dp, bottom = 16.dp, top = 4.dp))
+}
+
+@Composable
+private fun ReadOnlySubagentBarCard(thread: ThreadSummary, fixedNow: Long?, onOpenParent: (() -> Unit)?, modifier: Modifier) {
     val c = Tf.colors
     Surface(modifier.fillMaxWidth().testTag("readonly-subagent-bar"),
         shape = RoundedCornerShape(24.dp), color = c.s1, contentColor = c.text, border = BorderStroke(1.dp, c.line)) {
         Row(Modifier.padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Column(Modifier.weight(1f)) {
                 Text(tr("Runs on its own", "独立运行中"), style = MaterialTheme.typography.bodyMedium, color = c.text)
-                val info = listOfNotNull(thread.model?.takeIf { it.isNotBlank() }, threadStatusLabel(thread, now)).joinToString(" · ")
-                Text(info, style = TrefoilType.meta, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                ReadOnlySubagentStatusText(thread, fixedNow)
             }
             if (onOpenParent != null) OutlinedButton(onClick = onOpenParent) { Text(tr("Open parent", "返回父对话")) }
         }

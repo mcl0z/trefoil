@@ -242,6 +242,12 @@ class T3Client(
      * applies before its marker (a catch-up or a full refresh) never become a checkpoint, so a failure keeps the last one.
      */
     val shellCheckpointed: Flow<String> = checkpoints.asSharedFlow()
+    private val threadSnapshots = MutableSharedFlow<Pair<String, String>>(extraBufferCapacity = 8, onBufferOverflow = kotlinx.coroutines.channels.BufferOverflow.DROP_OLDEST)
+    /** Emits `(environmentId, threadId)` whenever an authoritative thread projection is published, for lightweight disk persistence. */
+    val threadSnapshotUpdated: Flow<Pair<String, String>> = threadSnapshots.asSharedFlow()
+    /** Environments whose server answered 404 to `/api/auth/websocket-ticket/rpc`; reconnects skip straight to the legacy ticket route. */
+    private val legacyTicketEnvironments = ConcurrentHashMap.newKeySet<String>()
+    private var prefetchJob: Job? = null
     private val hints = MutableSharedFlow<RouteHints>(extraBufferCapacity = 8, onBufferOverflow = kotlinx.coroutines.channels.BufferOverflow.DROP_OLDEST)
     override val routeHints: Flow<RouteHints> = hints.asSharedFlow()
     /** Last `directEndpoints` reported for the live connection (null: not reported); snapshots emit only on change. */
@@ -671,9 +677,14 @@ class T3Client(
                 (session["permissions"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull },
                 (session["scopes"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty())
             val mayWriteSourceControl = permissions?.any { (it as? JsonPrimitive)?.contentOrNull == "source-control:write" } == true
-            val ticket = try { ticketRequest("/api/auth/websocket-ticket/rpc") } catch (error: HttpFailure) {
-                if (error.status != 404) throw error
+            val ticket = if (environment.id in legacyTicketEnvironments) {
                 ticketRequest("/api/auth/websocket-ticket")
+            } else {
+                try { ticketRequest("/api/auth/websocket-ticket/rpc") } catch (error: HttpFailure) {
+                    if (error.status != 404) throw error
+                    legacyTicketEnvironments.add(environment.id)
+                    ticketRequest("/api/auth/websocket-ticket")
+                }
             }
             require(ticket.string("ticket").isNotBlank()) { "Missing WebSocket ticket" }
             synchronized(lifecycleLock) { check(epoch == generation) { "Connection was cancelled" }; activeBase = base }
@@ -687,9 +698,19 @@ class T3Client(
             socket = http.newWebSocket(Request.Builder().url(endpoint).build(), object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) { synchronized(lifecycleLock) { if (epoch == generation) opened.complete(Unit) else webSocket.cancel() } }
                 override fun onMessage(webSocket: WebSocket, text: String) {
-                    synchronized(lifecycleLock) {
-                        if (epoch == generation) { frameAt = System.currentTimeMillis(); awaitingReply = false; inboundFrames.update { it + 1 } }
-                        if (epoch == generation) try { EffectRpc.decode(text, maxFrameChars).forEach { if (epoch == generation) receive(it) } } catch (error: FrameTooLarge) { oversizedFrame(epoch, error) } catch (_: Exception) { fail(epoch, "Invalid server RPC response") }
+                    val active = synchronized(lifecycleLock) {
+                        if (epoch != generation) false else {
+                            frameAt = System.currentTimeMillis(); awaitingReply = false; inboundFrames.update { it + 1 }; true
+                        }
+                    }
+                    if (!active) return
+                    // Decode large JSON frames outside lifecycleLock so UI/main-thread lock callers are never blocked by parsing.
+                    val decoded = try { EffectRpc.decode(text, maxFrameChars) }
+                        catch (error: FrameTooLarge) { synchronized(lifecycleLock) { if (epoch == generation) oversizedFrame(epoch, error) }; return }
+                        catch (_: Exception) { synchronized(lifecycleLock) { if (epoch == generation) fail(epoch, "Invalid server RPC response") }; return }
+                    for (frame in decoded) {
+                        if (epoch != generation) break
+                        synchronized(lifecycleLock) { if (epoch == generation) receive(frame) }
                     }
                 }
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) { opened.completeExceptionally(IllegalStateException("Connection failed")); fail(epoch, "Connection lost; any pending command outcome is uncertain. Reconnect to refresh.") }
@@ -1243,7 +1264,7 @@ class T3Client(
         pullRequestSessionLost()
     }
     private fun stopReplyWatch() { replyWatch?.cancel(); replyWatch = null; awaitingReply = false }
-    private fun resetRoute() { endDiscovery(); tunnelConfig = PreviewTunnelConfig(); activeBase = null; liveShellOrigin = null; pendingRouteHints = null; directEndpoints = null; initialHintSent = false; endpointsProvisional = false; configSubscription = null
+    private fun resetRoute() { prefetchJob?.cancel(); prefetchJob = null; endDiscovery(); tunnelConfig = PreviewTunnelConfig(); activeBase = null; liveShellOrigin = null; pendingRouteHints = null; directEndpoints = null; initialHintSent = false; endpointsProvisional = false; configSubscription = null
         firstConfig?.completeExceptionally(IllegalStateException("Connection was cancelled")); firstConfig = null; configPublished = false; earlyConfigEvents.clear(); configProviders = emptyList(); scratchRoot = null; settingsProviderInstances = null; linkStateJob?.cancel(); linkStateJob = null; renewJob?.cancel(); renewJob = null
         // The socket is gone with its streams; the next connection reads the setting again.
         promptSuggestionsEnabled = false; stopPromptSuggestion()
@@ -1486,16 +1507,37 @@ class T3Client(
         var appliedRevision = 0L
         var synchronizedSeen = false
         refreshSignals = signals
-        refreshJob = scope.launch {
+        refreshJob = scope.launch(Dispatchers.Default) {
+            var lastRefreshAt = 0L
             for (signal in signals) {
+                val now = System.currentTimeMillis()
+                val elapsed = now - lastRefreshAt
+                if (lastRefreshAt > 0L && elapsed < THREAD_REFRESH_DEBOUNCE_MS) {
+                    delay(THREAD_REFRESH_DEBOUNCE_MS - elapsed)
+                }
                 val startedRevision = synchronized(lifecycleLock) { revision }
                 try {
                     val window = boundedWindow(threadId, epoch)
+                    val snap = synchronized(lifecycleLock) {
+                        if (epoch != generation || selection != threadGeneration || state.value.selectedThreadId != threadId) null
+                        else PreparedWindowSnap(historyResetPending, if (historyResetPending) HeldHistory.EMPTY else heldHistory, projection)
+                    } ?: continue
+                    // Run history merge, hydrated activity retention and presentation derivation off-lock on Dispatchers.Default.
+                    val (mergedValue, reconciled) = ThreadHistoryMerge.reconcileWindow(window.projection, snap.held, window.cursor, window.hasMore)
+                    val top = ThreadHistoryMerge.topKey(if (reconciled.expanded) reconciled.olderRows else ThreadHistoryMerge.visibleRows(mergedValue))
+                    val hydrated = retainHydratedActivities(mergedValue, snap.projection)
+                    val derived = threadPresentation(hydrated)
                     synchronized(lifecycleLock) {
                         if (epoch == generation && selection == threadGeneration && state.value.selectedThreadId == threadId) {
-                            applyWindow(window.projection, window.cursor, window.hasMore); appliedRevision = startedRevision; threadReady = synchronizedSeen && appliedRevision == revision; writable()
+                            val unchanged = historyResetPending == snap.reset && (snap.reset || heldHistory === snap.held) && projection === snap.projection
+                            if (unchanged) applyPreparedWindow(window.projection, reconciled, top, snap.reset, window.hasMore, hydrated, derived)
+                            else applyWindow(window.projection, window.cursor, window.hasMore)
+                            appliedRevision = startedRevision
+                            threadReady = synchronizedSeen
+                            writable()
                         }
                     }
+                    lastRefreshAt = System.currentTimeMillis()
                 } catch (error: CancellationException) { throw error }
                 catch (_: FrameTooLarge) { synchronized(lifecycleLock) { if (epoch == generation && selection == threadGeneration) threadTooLarge() }; break }
                 catch (_: Exception) { synchronized(lifecycleLock) { if (epoch == generation && selection == threadGeneration) fail(epoch, "Thread refresh failed; reconnect before writing") }; break }
@@ -1506,8 +1548,12 @@ class T3Client(
             if (generation == epoch && selection == threadGeneration && state.value.selectedThreadId == threadId) {
                 when (item.string("kind")) {
                     "snapshot" -> { applyWindow(item.obj("projection"), item.cursor("historyCursor"), item.flagTrue("hasMoreHistory")); appliedRevision = revision }
-                    "synchronized" -> { synchronizedSeen = true; threadReady = appliedRevision == revision; writable() }
-                    "event" -> { revision++; projectionRevision++; threadReady = false; writable(); signals.trySend(Unit) }
+                    "synchronized" -> { synchronizedSeen = true; threadReady = true; writable() }
+                    "event" -> {
+                        revision++; projectionRevision++
+                        if (!synchronizedSeen) { threadReady = false; writable() }
+                        signals.trySend(Unit)
+                    }
                 }
             }
         }
@@ -1599,6 +1645,30 @@ class T3Client(
         historyResetPending = false
         heldHistory = next; historyTopKey = top
         applyProjection(value)
+        publishHistory()
+    }
+    private class PreparedWindowSnap(val reset: Boolean, val held: HeldHistory, val projection: JsonObject)
+    /** Commits a bounded window already reconciled and derived off-lock on [Dispatchers.Default]. Caller holds [lifecycleLock]. */
+    private fun applyPreparedWindow(
+        window: JsonObject,
+        reconciled: HeldHistory,
+        top: String?,
+        reset: Boolean,
+        hasMore: Boolean,
+        hydrated: JsonObject,
+        derived: ThreadPresentation,
+    ) {
+        historyWindow = window
+        val sameTop = !reset && top != null && top == historyTopKey && heldHistory.cursor != null && (reconciled.expanded || hasMore)
+        val next = if (sameTop && !reconciled.expanded) reconciled.copy(cursor = heldHistory.cursor, hasMore = heldHistory.hasMore) else reconciled
+        if (!sameTop && (next.cursor != heldHistory.cursor || top != historyTopKey)) {
+            historyLoading = false
+            historyCursorKey++
+        }
+        historyResetPending = false
+        heldHistory = next; historyTopKey = top
+        projectionRevision++; projectionLive = true
+        showProjection(hydrated, derived, state.value.selectedThreadId)
         publishHistory()
     }
     /** A page merged: a new history top. Caller holds [lifecycleLock]. */
@@ -1936,9 +2006,9 @@ class T3Client(
                     update { it.copy(projects = projects, threads = snapshot.objects("threads").map { threadSummary(it) } + snapshot.objects("archivedThreads").map { threadSummary(it, archived = true) }, shellLoaded = true) }
                 }
             }
-            "project.updated" -> { val value = project(item.obj("project")); update { it.copy(projects = it.projects.filterNot { p -> p.id == value.id } + value) } }
+            "project.updated" -> { val value = project(item.obj("project")); update { it.copy(projects = it.projects.replaceById(value) { p -> p.id }) } }
             "project.removed" -> update { it.copy(projects = it.projects.filterNot { p -> p.id == item.string("projectId") }) }
-            "thread.updated" -> { val value = threadSummary(item.obj("thread"), archived = item.string("location") == "archive"); update { it.copy(threads = it.threads.filterNot { t -> t.id == value.id } + value) } }
+            "thread.updated" -> { val value = threadSummary(item.obj("thread"), archived = item.string("location") == "archive"); update { it.copy(threads = it.threads.replaceById(value) { t -> t.id }) } }
             // Archive moves send `thread.removed` for the old location; it must not drop the row now in the other one.
             "thread.removed" -> {
                 val archived = when (item.string("location")) { "archive" -> true; "active" -> false; else -> null }
@@ -1954,6 +2024,7 @@ class T3Client(
                         if (state.value.threads.any { it.id == id }) selectThreadNow(id) else clearThreadSelection()
                     }
                 }
+                scheduleThreadPrefetch(generation)
             }
         }
         // After the rows changed: an item that failed to apply never moves the cursor.
@@ -1998,7 +2069,10 @@ class T3Client(
             backgroundWork = stableValue(current.backgroundWork, derived.backgroundWork), queuedMessages = stableValue(current.queuedMessages, derived.queuedMessages),
         )
         val environmentId = current.environment?.id
-        if (environmentId != null && threadId != null) threadProjections.put(environmentId to threadId, CachedThread(value, shown))
+        if (environmentId != null && threadId != null) {
+            threadProjections.put(environmentId to threadId, CachedThread(value, shown))
+            if (projectionLive) threadSnapshots.tryEmit(environmentId to threadId)
+        }
         // Small lists read straight from the projection (a cached repaint parses them again); unchanged ones keep their instances.
         val sameThread = current.selectedThreadId == threadId
         val thread = value.obj("thread")
@@ -3552,6 +3626,82 @@ class T3Client(
     /** Test hook: whether the connected environment's refresh stream is open. */
     internal val pullRequestStreamOpen: Boolean get() = state.value.environment?.id?.let(pullRequestEnvironments::get)?.reads?.streamOpen == true
 
+    /**
+     * Background prefetch of the top recently updated main threads into [threadProjections] once the shell is
+     * synchronized, so tapping them paints instantly from memory. Best-effort: failures never affect the live session.
+     */
+    private fun scheduleThreadPrefetch(epoch: Long) {
+        prefetchJob?.cancel()
+        prefetchJob = scope.launch(Dispatchers.Default) {
+            delay(PREFETCH_INITIAL_DELAY_MS)
+            val targets = synchronized(lifecycleLock) {
+                if (epoch != generation || !shellReady) return@launch
+                val current = state.value
+                val envId = current.environment?.id ?: return@launch
+                val selected = current.selectedThreadId
+                current.threads.asSequence()
+                    .filter { !it.archived && it.archivedAt == null && it.deletedAt == null && it.parentThreadId == null && !it.sideChat }
+                    .filter { it.id != selected && threadProjections[envId to it.id] == null }
+                    .sortedByDescending { it.updatedAt ?: it.createdAt ?: "" }
+                    .take(PREFETCH_THREAD_LIMIT)
+                    .map { envId to it.id }
+                    .toList()
+            }
+            if (targets.isEmpty()) return@launch
+            for ((envId, id) in targets) {
+                if (epoch != generation) break
+                val skip = synchronized(lifecycleLock) {
+                    epoch != generation || state.value.environment?.id != envId || state.value.selectedThreadId == id || threadProjections[envId to id] != null
+                }
+                if (skip) continue
+                try {
+                    val window = boundedWindow(id, epoch)
+                    val derived = threadPresentation(window.projection)
+                    synchronized(lifecycleLock) {
+                        if (epoch == generation && state.value.environment?.id == envId && threadProjections[envId to id] == null) {
+                            val keep = state.value.selectedThreadId?.let { envId to it }
+                            threadProjections.put(envId to id, CachedThread(window.projection, derived), keep = keep)
+                        }
+                    }
+                } catch (e: CancellationException) { throw e }
+                catch (_: Exception) { /* Best-effort cache warm-up. */ }
+            }
+        }
+    }
+
+    /** Serializes the cached projection of `(environmentId, threadId)` for lightweight encrypted persistence, or null if absent/too large. */
+    fun exportThreadSnapshot(environmentId: String, threadId: String): ByteArray? {
+        val raw = synchronized(lifecycleLock) {
+            val current = state.value
+            if (current.environment?.id == environmentId && current.selectedThreadId == threadId && historyWindow != null) historyWindow
+            else threadProjections[environmentId to threadId]?.projection
+        } ?: return null
+        val bytes = raw.toString().toByteArray(Charsets.UTF_8)
+        return bytes.takeIf { it.size <= MAX_THREAD_SNAPSHOT_BYTES }
+    }
+
+    /**
+     * Restores a persisted snapshot into [threadProjections] (decoding off-lock). If `(environmentId, threadId)` is
+     * currently selected without live data yet, paints it immediately so cold-start reopens show content at 0ms.
+     */
+    fun restoreThreadSnapshot(environmentId: String, threadId: String, payload: ByteArray) {
+        if (payload.isEmpty() || payload.size > MAX_THREAD_SNAPSHOT_BYTES) return
+        val parsed = try {
+            EffectRpc.json.parseToJsonElement(payload.decodeToString()) as? JsonObject
+        } catch (_: Exception) { null } ?: return
+        val derived = try { threadPresentation(parsed) } catch (_: Exception) { return }
+        val entry = CachedThread(parsed, derived)
+        synchronized(lifecycleLock) {
+            if (threadProjections[environmentId to threadId] != null) return
+            val current = state.value
+            val keep = current.environment?.id?.let { e -> current.selectedThreadId?.let { e to it } }
+            threadProjections.put(environmentId to threadId, entry, keep = keep)
+            if (current.environment?.id == environmentId && current.selectedThreadId == threadId && !projectionLive && current.messages.isEmpty()) {
+                applyCachedThread(entry, threadId)
+            }
+        }
+    }
+
     override fun close() {
         disconnectNow(); forgetPullRequests { true }; environmentStates.clear(); shellCheckpoints.clear(); shellResume.forget(null); threadProjections.clear()
         // Only this client's own calls and socket end above; a pool shared with the probe, the renewer and sibling clients keeps its warm connections.
@@ -3621,9 +3771,23 @@ internal fun promptSuggestion(item: JsonObject): PromptSuggestion? {
 /** Stable per launch command, so an explicit resend of the same draft names the same first message. */
 internal fun initialMessageId(commandId: String): String = UUID.nameUUIDFromBytes("$commandId:initial-message".toByteArray()).toString()
 
+private const val THREAD_REFRESH_DEBOUNCE_MS = 180L
+private const val PREFETCH_INITIAL_DELAY_MS = 350L
+private const val PREFETCH_THREAD_LIMIT = 4
+private const val MAX_THREAD_SNAPSHOT_BYTES = 512 * 1024
+private val WHITESPACE_REGEX = Regex("\\s+")
+
+private inline fun <T> List<T>.replaceById(item: T, idOf: (T) -> String): List<T> {
+    val targetId = idOf(item)
+    val next = ArrayList<T>(size + 1)
+    for (existing in this) if (idOf(existing) != targetId) next.add(existing)
+    next.add(item)
+    return next
+}
+
 /** T3 client-runtime `deriveThreadTitleSeed`: whitespace-normalized, at most 50 code points plus "...". */
 internal fun threadTitleSeed(text: String, maxLength: Int = 50): String {
-    val normalized = text.trim().replace(Regex("\\s+"), " ")
+    val normalized = text.trim().replace(WHITESPACE_REGEX, " ")
     if (normalized.isEmpty()) return "New thread"
     val count = normalized.codePointCount(0, normalized.length)
     if (count <= maxLength) return normalized

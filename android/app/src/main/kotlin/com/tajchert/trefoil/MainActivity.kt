@@ -66,7 +66,8 @@ class MainActivity : ComponentActivity() {
         setIntent(Intent(Intent.ACTION_MAIN))
     }
     private fun handleOpenThreadIntent(intent: Intent?) {
-        val request = parseOpenThreadIntent(intent, AgentAlertNotifier.tapToken(this)) ?: return
+        if (intent?.action != AgentAlertNotifier.ACTION_OPEN_THREAD) return
+        val request = parseOpenThreadIntent(intent) { AgentAlertNotifier.tapToken(this) } ?: return
         // Held by the view model, so a cold start (machines still loading) or a rotation while the machine connects keeps it.
         model.openThreadFromNotification(request)
         // Consumed once: recreation or a later resume must not reopen the thread.
@@ -444,10 +445,14 @@ private const val MAX_OPEN_THREAD_ID_LENGTH = 512
  * notification PendingIntents hold) is accepted. Even then the ids are only used to look up a saved machine and one of its listed
  * threads, never to reach a thread by id alone.
  */
-internal fun parseOpenThreadIntent(intent: Intent?, tapToken: String): OpenThreadRequest? {
+internal fun parseOpenThreadIntent(intent: Intent?, tapToken: String): OpenThreadRequest? =
+    parseOpenThreadIntent(intent) { tapToken }
+
+internal inline fun parseOpenThreadIntent(intent: Intent?, tapToken: () -> String): OpenThreadRequest? {
     if (intent?.action != AgentAlertNotifier.ACTION_OPEN_THREAD || intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return null
     val presented = intent.getStringExtra(AgentAlertNotifier.EXTRA_TAP_TOKEN) ?: return null
-    if (tapToken.isEmpty() || !java.security.MessageDigest.isEqual(presented.toByteArray(), tapToken.toByteArray())) return null
+    val expectedToken = tapToken()
+    if (expectedToken.isEmpty() || !java.security.MessageDigest.isEqual(presented.toByteArray(), expectedToken.toByteArray())) return null
     val environmentId = intent.getStringExtra(AgentAlertNotifier.EXTRA_ENVIRONMENT_ID)?.takeIf { it.isNotBlank() && it.length <= MAX_OPEN_THREAD_ID_LENGTH } ?: return null
     val threadId = intent.getStringExtra(AgentAlertNotifier.EXTRA_THREAD_ID)?.takeIf { it.isNotBlank() && it.length <= MAX_OPEN_THREAD_ID_LENGTH } ?: return null
     return OpenThreadRequest(environmentId, threadId)

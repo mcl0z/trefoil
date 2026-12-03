@@ -1,5 +1,6 @@
 package com.tajchert.trefoil.ui
 
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -10,6 +11,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.text.style.TextOverflow
 import com.tajchert.trefoil.core.model.ConversationMessage
 import com.tajchert.trefoil.core.model.RuntimeMode
 import com.tajchert.trefoil.core.model.ThreadSummary
@@ -173,4 +175,36 @@ internal fun ComposerMentionHost(
     if (items.isNotEmpty() || loading) {
         MentionCompletionMenu(items = items, loading = loading, onSelect = onSelect)
     }
+}
+
+/**
+ * Isolated leaf text for the conversation header work timer so 1Hz clock ticks only recompose this label,
+ * never the surrounding Conversation() screen.
+ */
+@Composable
+internal fun ConversationHeaderWorkLabel(workStartedAt: Long?) {
+    val c = Tf.colors
+    val label = if (workStartedAt != null) {
+        val clock = rememberThreadWorkClock(true)
+        tr("Working", "处理中") + " ${formatWorkDuration(clock - workStartedAt)}"
+    } else {
+        tr("Working", "处理中")
+    }
+    Text(label, style = TrefoilType.meta, color = c.blue, maxLines = 1)
+}
+
+/**
+ * Isolated leaf text for [ReadOnlySubagentBarCard] so active subagent duration ticks recompose only this line.
+ */
+@Composable
+internal fun ReadOnlySubagentStatusText(thread: ThreadSummary, fixedNow: Long? = null) {
+    val c = Tf.colors
+    val now = fixedNow ?: run {
+        val kind = threadIndicator(thread).kind
+        val needsTick = (kind == "working" && threadWorkStartedAt(thread) != null) ||
+            (kind == "waiting" && validThreadInstant(thread.latestRunCompletedAt) != null)
+        if (needsTick) rememberThreadWorkClock(true) else 0L
+    }
+    val info = listOfNotNull(thread.model?.takeIf { it.isNotBlank() }, threadStatusLabel(thread, now)).joinToString(" · ")
+    Text(info, style = TrefoilType.meta, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
 }

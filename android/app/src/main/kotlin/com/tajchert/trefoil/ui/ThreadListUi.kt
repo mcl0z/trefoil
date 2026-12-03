@@ -25,6 +25,7 @@ import com.tajchert.trefoil.core.model.*
 import com.tajchert.trefoil.core.session.ComposerDraft
 import com.tajchert.trefoil.core.session.ComposerDraftKey
 import com.tajchert.trefoil.core.session.hasContent
+import com.tajchert.trefoil.core.session.isIndefiniteSnooze
 import java.time.Instant
 import java.util.Locale
 import kotlinx.coroutines.delay
@@ -121,20 +122,24 @@ internal fun threadListRows(threads: List<ThreadSummary>, environmentId: String?
 }
 
 private fun parsedTimestamp(value: String?): Long? = runCatching { Instant.parse(value).toEpochMilli() }.getOrNull()
-private fun threadIsSnoozed(thread: ThreadSummary, now: Long): Boolean {
-    if ((parsedTimestamp(thread.snoozedUntil) ?: return false) <= now) return false
+private fun threadIsSnoozed(
+    thread: ThreadSummary,
+    now: Long,
+    parse: (String?) -> Long? = ::parsedTimestamp,
+): Boolean {
+    if ((parse(thread.snoozedUntil) ?: return false) <= now) return false
     val request = thread.pendingRequestKind
     if (request != null && request != "user_input") return false
     if (request == "user_input") {
-        val question = parsedTimestamp(thread.pendingRequestCreatedAt)
-        val snoozed = parsedTimestamp(thread.snoozedAt)
+        val question = parse(thread.pendingRequestCreatedAt)
+        val snoozed = parse(thread.snoozedAt)
         if (question == null || snoozed == null || question > snoozed) return false
     }
     if (thread.pendingChildRequestKind != null || thread.pendingGuestMessageCount > 0) return false
     val runtimeStatus = if (thread.completionHeldBackgroundWork && thread.status != "failed") "idle" else thread.activityRunStatus ?: thread.status
     if (runtimeStatus in setOf("failed", "error")) {
-        val failed = if (thread.latestRunId != null && thread.status == "failed") parsedTimestamp(thread.latestRunCompletedAt) else parsedTimestamp(thread.updatedAt)
-        val snoozed = parsedTimestamp(thread.snoozedAt)
+        val failed = if (thread.latestRunId != null && thread.status == "failed") parse(thread.latestRunCompletedAt) else parse(thread.updatedAt)
+        val snoozed = parse(thread.snoozedAt)
         if (snoozed == null || failed != null && failed > snoozed) return false
     }
     return true
@@ -151,10 +156,17 @@ internal fun threadIsWorking(thread: ThreadSummary): Boolean {
 }
 
 internal fun threadShelves(threads: List<ThreadSummary>, now: Long = System.currentTimeMillis()): List<ThreadShelf> {
+    val parsedCache = HashMap<String, Long?>()
+    fun parseCached(value: String?): Long? {
+        if (value == null) return null
+        return parsedCache.getOrPut(value) { parsedTimestamp(value) }
+    }
+    fun tsCached(value: String?): Long = parseCached(value) ?: 0L
+
     val groups = threadListRows(threads).groupBy {
         when {
             it.archived || it.archivedAt != null -> "Archived"
-            threadIsSnoozed(it, now) -> "Snoozed"
+            threadIsSnoozed(it, now, ::parseCached) -> "Snoozed"
             it.settledOverride == "settled" -> "Settled"
             it.pinnedAt != null -> "Pinned"
             threadIsWorking(it) -> "Working"
@@ -163,16 +175,45 @@ internal fun threadShelves(threads: List<ThreadSummary>, now: Long = System.curr
     }
     return listOf("Pinned", "Threads", "Working", "Snoozed", "Settled", "Archived").mapNotNull { title ->
         val rows = groups[title] ?: return@mapNotNull null
-        val sorted = if (title == "Pinned") rows.sortedWith(compareBy<ThreadSummary> { it.pinOrderKey == null }.thenBy { it.pinOrderKey.orEmpty() }.thenByDescending { timestamp(it.createdAt) }.thenBy { it.id })
-        else rows.sortedWith(compareByDescending<ThreadSummary> {
-            when (title) {
-                "Working" -> maxOf(timestamp(if (it.latestUserAuthoredMessageAtPresent || it.latestUserAuthoredMessageAt != null) it.latestUserAuthoredMessageAt else it.latestRunRequestedAt), timestamp(it.createdAt))
-                "Settled" -> parsedTimestamp(it.settledAt) ?: listOfNotNull(parsedTimestamp(it.latestUserMessageAt), parsedTimestamp(it.latestRunRequestedAt), parsedTimestamp(it.latestRunStartedAt), parsedTimestamp(it.latestRunCompletedAt)).maxOrNull() ?: timestamp(it.updatedAt)
-                "Snoozed" -> -timestamp(it.snoozedUntil)
-                "Threads" -> maxOf(timestamp(it.createdAt), timestamp(it.unsettledAt), timestamp(it.latestRunRequestedAt), timestamp(it.latestRunCompletedAt))
-                else -> timestamp(it.updatedAt)
-            }
-        }.thenBy { it.id })
+        val sorted = if (title == "Pinned") {
+            rows.map { it to tsCached(it.createdAt) }
+                .sortedWith(
+                    compareBy<Pair<ThreadSummary, Long>> { it.first.pinOrderKey == null }
+                        .thenBy { it.first.pinOrderKey.orEmpty() }
+                        .thenByDescending { it.second }
+                        .thenBy { it.first.id },
+                )
+                .map { it.first }
+        } else {
+            rows.map { row ->
+                val sortKey = when (title) {
+                    "Working" -> maxOf(
+                        tsCached(if (row.latestUserAuthoredMessageAtPresent || row.latestUserAuthoredMessageAt != null) row.latestUserAuthoredMessageAt else row.latestRunRequestedAt),
+                        tsCached(row.createdAt),
+                    )
+                    "Settled" -> parseCached(row.settledAt)
+                        ?: listOfNotNull(
+                            parseCached(row.latestUserMessageAt),
+                            parseCached(row.latestRunRequestedAt),
+                            parseCached(row.latestRunStartedAt),
+                            parseCached(row.latestRunCompletedAt),
+                        ).maxOrNull()
+                        ?: tsCached(row.updatedAt)
+                    "Snoozed" -> -tsCached(row.snoozedUntil)
+                    "Threads" -> maxOf(
+                        tsCached(row.createdAt),
+                        tsCached(row.unsettledAt),
+                        tsCached(row.latestRunRequestedAt),
+                        tsCached(row.latestRunCompletedAt),
+                    )
+                    else -> tsCached(row.updatedAt)
+                }
+                row to sortKey
+            }.sortedWith(
+                compareByDescending<Pair<ThreadSummary, Long>> { it.second }
+                    .thenBy { it.first.id },
+            ).map { it.first }
+        }
         ThreadShelf(title, sorted)
     }
 }
@@ -288,8 +329,36 @@ internal fun ThreadList(
     }
     var expanded by rememberSaveable(state.environment?.id) { mutableStateOf(defaultExpanded) }
     val fixedClock = LocalFixedClock.current
-    var now by remember { mutableLongStateOf(fixedClock ?: System.currentTimeMillis()) }
-    val shelves = remember(filtered, now) { threadShelves(filtered, now) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var snoozeTick by remember { mutableIntStateOf(0) }
+    val snoozeDeadlines = remember(filtered) {
+        filtered.mapNotNull { thread ->
+            thread.snoozedUntil?.takeUnless(::isIndefiniteSnooze)?.let(::validThreadInstant)
+        }.sorted()
+    }
+    var lastSnoozeCheckedAt by remember(filtered, fixedClock) {
+        mutableLongStateOf(fixedClock ?: System.currentTimeMillis())
+    }
+    LaunchedEffect(lifecycle, snoozeDeadlines, fixedClock) {
+        if (fixedClock != null || snoozeDeadlines.isEmpty()) return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (coroutineContext.isActive) {
+                val current = System.currentTimeMillis()
+                if (snoozeDeadlines.any { it in (lastSnoozeCheckedAt + 1)..current }) {
+                    lastSnoozeCheckedAt = current
+                    snoozeTick++
+                }
+                val nextDeadline = snoozeDeadlines.firstOrNull { it > current } ?: break
+                delay((nextDeadline - current).coerceAtLeast(1L))
+                val wokeAt = System.currentTimeMillis()
+                lastSnoozeCheckedAt = wokeAt
+                snoozeTick++
+            }
+        }
+    }
+    val shelves = remember(filtered, fixedClock, snoozeTick) {
+        threadShelves(filtered, fixedClock ?: System.currentTimeMillis())
+    }
     val sections = remember(shelves, filter) { threadSections(shelves, filter) }
     // Drafts belong to "All": the Needs you and Working chips are about threads.
     // Keyed on the new-thread drafts only (equal maps): typing a reply does not rebuild the shelf.
@@ -298,20 +367,6 @@ internal fun ThreadList(
         if (filter == ThreadFilter.All) threadDraftRows(newThreadDrafts, state.environment?.id, projects, projectId, query) else emptyList()
     }
     val counts = remember(shelves) { threadFilterCounts(shelves) }
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val liveTiming = remember(filtered) { filtered.any { thread ->
-        (threadIndicator(thread).kind == "working" && threadWorkStartedAt(thread) != null) ||
-            (threadIndicator(thread).kind == "waiting" && validThreadInstant(thread.latestRunCompletedAt) != null)
-    } }
-    LaunchedEffect(lifecycle, liveTiming, state.threads) {
-        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            while (coroutineContext.isActive) {
-                val current = fixedClock ?: System.currentTimeMillis()
-                now = current
-                delay(nextThreadClockDelay(current, liveTiming, state.threads.mapNotNull { validThreadInstant(it.snoozedUntil) }))
-            }
-        }
-    }
     // Creating a thread depends on the shell, not on the open thread's refresh state.
     val canCreate = state.canLaunchThreads && state.projects.isNotEmpty() && state.models.isNotEmpty()
     val c = Tf.colors
@@ -341,7 +396,7 @@ internal fun ThreadList(
                         ShelfLabel("Drafts", draftRows.size, draftsOpen, dot = null) { expanded = if ("Drafts" in expanded) expanded - "Drafts" else expanded + "Drafts" }
                     }
                     if (draftsOpen) items(draftRows, key = { (draft, _) -> "draft:${(draft.key as ComposerDraftKey.NewThread).projectId}" }, contentType = { "draft" }) { (draft, project) ->
-                        DraftRow(draft, project, now, { onOpenDraft(project.id) }, tabletChrome = chrome != ThreadListChrome()) { onDiscardDraft(draft) }
+                        DraftRowItem(draft, project, { onOpenDraft(project.id) }, tabletChrome = chrome != ThreadListChrome()) { onDiscardDraft(draft) }
                     }
                 }
                 sections.forEach { section ->
@@ -352,16 +407,181 @@ internal fun ThreadList(
                         else ShelfLabel(section.title, section.threads.size, open, dot = if (section.title == "Needs you") c.amber else null, toggle = toggle)
                     }
                     if (open) items(section.threads, key = { "thread:${section.title}:${it.id}" }, contentType = { "thread" }) { thread ->
-                        ThreadRow(state, thread, projects[thread.projectId], now, selected = thread.id == selectedId, onAction = onAction,
+                        ThreadRowItem(state, thread, projects[thread.projectId], selected = thread.id == selectedId, onAction = onAction,
                             replyDraft = composerDrafts.drafts[ComposerDraftKey.Reply(state.environment?.id.orEmpty(), thread.id)]?.takeIf { it.hasContent() },
                             tabletChrome = chrome != ThreadListChrome()) { select(thread.id) }
                     }
                 }
             }
             // The FAB sits at the end; the pill leaves room for it and for the system bars.
-            HostPressureHost(state, now, select, Modifier.align(Alignment.BottomStart).navigationBarsPadding()
+            HostPressureHostItem(state, select, Modifier.align(Alignment.BottomStart).navigationBarsPadding()
                 .padding(start = 16.dp, end = if (railBeside) 16.dp else 88.dp, bottom = 16.dp).avoidSnackbar())
             if (!railBeside) NewThreadFab(canCreate, create, Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(end = 16.dp, bottom = 16.dp).avoidSnackbar())
         }
     }
+}
+
+private fun nextWorkDurationDelay(now: Long, anchorMillis: Long): Long {
+    val elapsed = (now - anchorMillis).coerceAtLeast(0L)
+    return if (elapsed < 60_000L) 1_000L - (elapsed % 1_000L) else 60_000L - (elapsed % 60_000L)
+}
+
+private fun nextRelativeTimeDelay(now: Long, anchorMillis: Long): Long {
+    val elapsed = (now - anchorMillis).coerceAtLeast(0L)
+    return when {
+        elapsed < 60_000L -> 60_000L - elapsed
+        elapsed < 3_600_000L -> 60_000L - (elapsed % 60_000L)
+        elapsed < 86_400_000L -> 3_600_000L - (elapsed % 3_600_000L)
+        elapsed < 604_800_000L -> 86_400_000L - (elapsed % 86_400_000L)
+        else -> 604_800_000L - (elapsed % 604_800_000L)
+    }
+}
+
+private fun nextSnoozeBadgeDelay(now: Long, snoozeWakeMillis: Long): Long? {
+    val remaining = snoozeWakeMillis - now
+    if (remaining <= 0L) return null
+    val step = when {
+        remaining < 3_600_000L -> 60_000L
+        remaining < 86_400_000L -> 3_600_000L
+        else -> 86_400_000L
+    }
+    val mod = remaining % step
+    return if (mod == 0L) step else mod
+}
+
+private fun nextThreadRowClockDelay(
+    now: Long,
+    indicatorKind: String,
+    statusAnchorMillis: Long?,
+    rowTimeAnchorMillis: Long?,
+    snoozeWakeMillis: Long?,
+): Long? {
+    var best: Long? = null
+    fun consider(candidate: Long?) {
+        if (candidate == null) return
+        val clamped = candidate.coerceAtLeast(1L)
+        best = if (best == null) clamped else minOf(best!!, clamped)
+    }
+    if (statusAnchorMillis != null && (indicatorKind == "working" || indicatorKind == "waiting")) {
+        consider(nextWorkDurationDelay(now, statusAnchorMillis))
+    }
+    if (rowTimeAnchorMillis != null) {
+        if (indicatorKind == "working" && statusAnchorMillis != null) {
+            consider(nextWorkDurationDelay(now, statusAnchorMillis))
+        } else {
+            consider(nextRelativeTimeDelay(now, rowTimeAnchorMillis))
+        }
+    }
+    if (snoozeWakeMillis != null) {
+        consider(nextSnoozeBadgeDelay(now, snoozeWakeMillis))
+    }
+    return best
+}
+
+@Composable
+private fun ThreadRowItem(
+    state: ClientState,
+    thread: ThreadSummary,
+    project: Project?,
+    selected: Boolean,
+    onAction: (ThreadTarget, ThreadAction, String?) -> Unit,
+    replyDraft: ComposerDraft?,
+    tabletChrome: Boolean,
+    select: () -> Unit,
+) {
+    val fixedClock = LocalFixedClock.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var now by remember(fixedClock) { mutableLongStateOf(fixedClock ?: System.currentTimeMillis()) }
+    val indicatorKind = remember(thread, state.connection) { threadIndicator(thread, state.connection).kind }
+    val statusAnchorMillis = remember(thread, indicatorKind) {
+        when (indicatorKind) {
+            "working" -> threadWorkStartedAt(thread)?.let(::validThreadInstant)
+            "waiting" -> validThreadInstant(thread.latestRunCompletedAt)
+            else -> null
+        }
+    }
+    val rowTimeAnchorMillis = remember(thread) {
+        validThreadInstant(thread.updatedAt ?: thread.latestRunCompletedAt ?: thread.createdAt)
+    }
+    val snoozeWakeMillis = remember(thread.snoozedUntil) {
+        thread.snoozedUntil?.takeUnless(::isIndefiniteSnooze)?.let(::validThreadInstant)
+    }
+    LaunchedEffect(lifecycle, fixedClock, indicatorKind, statusAnchorMillis, rowTimeAnchorMillis, snoozeWakeMillis) {
+        if (fixedClock != null) {
+            now = fixedClock
+            return@LaunchedEffect
+        }
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (coroutineContext.isActive) {
+                val current = System.currentTimeMillis()
+                now = current
+                val delayMs = nextThreadRowClockDelay(current, indicatorKind, statusAnchorMillis, rowTimeAnchorMillis, snoozeWakeMillis) ?: break
+                delay(delayMs)
+            }
+        }
+    }
+    ThreadRow(
+        state = state,
+        thread = thread,
+        project = project,
+        now = now,
+        selected = selected,
+        onAction = onAction,
+        replyDraft = replyDraft,
+        tabletChrome = tabletChrome,
+        select = select,
+    )
+}
+
+@Composable
+private fun DraftRowItem(
+    draft: ComposerDraft,
+    project: Project,
+    onOpen: () -> Unit,
+    tabletChrome: Boolean,
+    onDiscard: () -> Unit,
+) {
+    val fixedClock = LocalFixedClock.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var now by remember(fixedClock) { mutableLongStateOf(fixedClock ?: System.currentTimeMillis()) }
+    LaunchedEffect(lifecycle, fixedClock, draft.updatedAtMillis) {
+        if (fixedClock != null) {
+            now = fixedClock
+            return@LaunchedEffect
+        }
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (coroutineContext.isActive) {
+                val current = System.currentTimeMillis()
+                now = current
+                delay(nextRelativeTimeDelay(current, draft.updatedAtMillis).coerceAtLeast(1L))
+            }
+        }
+    }
+    DraftRow(draft, project, now, onOpen, tabletChrome = tabletChrome, onDiscard = onDiscard)
+}
+
+@Composable
+private fun HostPressureHostItem(
+    state: ClientState,
+    onOpenThread: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    if (state.hostPressure == null || state.connection != ConnectionStatus.Connected) return
+    val fixedClock = LocalFixedClock.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var now by remember(fixedClock) { mutableLongStateOf(fixedClock ?: System.currentTimeMillis()) }
+    LaunchedEffect(lifecycle, fixedClock) {
+        if (fixedClock != null) {
+            now = fixedClock
+            return@LaunchedEffect
+        }
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (coroutineContext.isActive) {
+                val current = System.currentTimeMillis()
+                now = current
+                delay((60_000L - Math.floorMod(current, 60_000L)).coerceAtLeast(1L))
+            }
+        }
+    }
+    HostPressureHost(state, now, onOpenThread, modifier)
 }

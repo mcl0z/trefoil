@@ -14,6 +14,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.Immutable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -45,46 +46,90 @@ import androidx.compose.ui.unit.sp
 import com.tajchert.trefoil.ui.adaptive.TfIconButton
 import kotlin.math.roundToInt
 
+private val fenceRegex = Regex("^(`{3,}|~{3,})(.*)$")
+
 internal data class MarkdownBlock(val text: String, val code: Boolean = false, val language: String = "")
-internal fun markdownBlocks(text: String): List<MarkdownBlock> {
-    val result = mutableListOf<MarkdownBlock>()
+internal data class MarkdownBlockSlice(val block: MarkdownBlock, val nextOffset: Int)
+
+internal fun markdownBlocksWithOffsets(text: String): List<MarkdownBlockSlice> {
+    if (text.isEmpty()) return emptyList()
+    val result = mutableListOf<MarkdownBlockSlice>()
     val lines = mutableListOf<String>()
     var code = false
     var language = ""
     var fenceCharacter = '`'
     var fenceLength = 0
-    fun flush() { if (lines.isNotEmpty()) { result += MarkdownBlock(lines.joinToString("\n"), code, language); lines.clear() } }
-    text.lines().forEach { line ->
+    fun flush(nextOffset: Int) {
+        if (lines.isNotEmpty()) {
+            result += MarkdownBlockSlice(MarkdownBlock(lines.joinToString("\n"), code, language), nextOffset)
+            lines.clear()
+        }
+    }
+    var pos = 0
+    while (true) {
+        var lineEnd = pos
+        while (lineEnd < text.length && text[lineEnd] != '\n' && text[lineEnd] != '\r') lineEnd++
+        val hasNewline = lineEnd < text.length
+        val nextPos = if (!hasNewline) {
+            text.length
+        } else if (text[lineEnd] == '\r' && lineEnd + 1 < text.length && text[lineEnd + 1] == '\n') {
+            lineEnd + 2
+        } else {
+            lineEnd + 1
+        }
+        val line = text.substring(pos, lineEnd)
         val trimmed = line.trimStart()
-        val fence = Regex("^(`{3,}|~{3,})(.*)$").matchEntire(trimmed)
+        val fence = fenceRegex.matchEntire(trimmed)
         val marker = fence?.groupValues?.get(1)
         if (!code && marker != null) {
-            flush()
+            flush(pos)
             code = true
             fenceCharacter = marker.first()
             fenceLength = marker.length
             language = fence.groupValues[2].trim()
         } else if (code && marker != null && marker.first() == fenceCharacter && marker.length >= fenceLength && fence.groupValues[2].isBlank()) {
-            flush()
+            flush(nextPos)
             code = false
             language = ""
-        } else if (!code && line.isBlank()) flush() else lines += line
+        } else if (!code && line.isBlank()) {
+            flush(nextPos)
+        } else {
+            lines += line
+        }
+        if (!hasNewline) break
+        pos = nextPos
     }
-    flush()
+    flush(text.length)
     return result
 }
 
+internal fun markdownBlocks(text: String): List<MarkdownBlock> =
+    markdownBlocksWithOffsets(text).map { it.block }
+
+internal fun MarkdownBlock.toMdNodes(): List<MdNode> =
+    if (code) listOf(MdNode.Code(text, language)) else parseProse(text.lines())
+
 internal enum class MdAlign { Start, Center, End }
+@Immutable
 internal data class MdListItem(val depth: Int, val marker: String, val checked: Boolean?, val text: String)
 
+@Immutable
 internal sealed interface MdNode {
+    @Immutable
     data class Code(val text: String, val language: String) : MdNode
+    @Immutable
     data class Heading(val level: Int, val text: String) : MdNode
+    @Immutable
     data class Paragraph(val text: String) : MdNode
+    @Immutable
     data class Image(val alt: String, val src: String) : MdNode
+    @Immutable
     data class ListBlock(val items: List<MdListItem>) : MdNode
+    @Immutable
     data class Quote(val text: String) : MdNode
+    @Immutable
     data object Rule : MdNode
+    @Immutable
     data class Table(val header: List<String>, val align: List<MdAlign>, val rows: List<List<String>>) : MdNode
 }
 
@@ -212,9 +257,7 @@ internal fun parseProse(lines: List<String>): List<MdNode> {
     return out
 }
 
-internal fun parseMarkdown(text: String): List<MdNode> = markdownBlocks(text).flatMap { block ->
-    if (block.code) listOf(MdNode.Code(block.text, block.language)) else parseProse(block.text.lines())
-}
+internal fun parseMarkdown(text: String): List<MdNode> = markdownBlocks(text).flatMap { it.toMdNodes() }
 
 /** Host image paths already rendered inline inside [MarkdownContent], so [MessageFileCards] does not duplicate them below. */
 internal fun inlineMarkdownImagePaths(text: String): Set<String> = buildSet {
@@ -361,6 +404,10 @@ private val codeTokenRegex = Regex(
     """(//[^\n]*|/\*[\s\S]*?\*/|#[^\n]*)|("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\\n])*`)|(@[A-Za-z_]\w*)|(\b\d+(?:\.\d+)?(?:[uUlLfF]*)\b)|(\b[A-Za-z_]\w*\b)"""
 )
 
+private val hashCommentLanguages = setOf(
+    "py", "python", "sh", "bash", "zsh", "shell", "yaml", "yml", "toml", "ruby", "rb", "dockerfile", "makefile", "",
+)
+
 private fun highlightCodeBlock(code: String, language: String, c: TrefoilColors): AnnotatedString {
     if (code.length > 24_000) return AnnotatedString(code)
     val commentColor = c.muted.copy(alpha = 0.82f)
@@ -369,7 +416,7 @@ private fun highlightCodeBlock(code: String, language: String, c: TrefoilColors)
     val numberColor = Color(if (c.isDark) 0xFFF5C26B else 0xFFB45309)
     val typeColor = Color(if (c.isDark) 0xFF7DD3FC else 0xFF0369A1)
     val annotationColor = Color(if (c.isDark) 0xFFF4B55B else 0xFF955700)
-    val hashIsComment = language.lowercase() in setOf("py", "python", "sh", "bash", "zsh", "shell", "yaml", "yml", "toml", "ruby", "rb", "dockerfile", "makefile", "")
+    val hashIsComment = language.lowercase() in hashCommentLanguages
     return buildAnnotatedString {
         var cursor = 0
         codeTokenRegex.findAll(code).forEach { m ->
@@ -456,7 +503,7 @@ internal fun MarkdownContent(
         if (streaming && streamingId != null) ShownStreamingIds.mark(streamingId)
     }
 
-    val nodes = remember(text) { parseMarkdown(text) }
+    val nodes = rememberStreamingMarkdownNodes(text = text, streaming = streaming)
     val initialNodeCount = remember(streamingId) { if (textAtMount.isEmpty()) 0 else nodes.size }
     val streamingAnimActive = shouldAnimateStreaming(
         streaming = streaming,

@@ -24,12 +24,15 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -47,6 +50,23 @@ import com.tajchert.trefoil.core.model.Subagent
 import com.tajchert.trefoil.core.model.ToolActivity
 import com.tajchert.trefoil.ui.adaptive.handPointer
 import com.tajchert.trefoil.ui.adaptive.focusRing
+
+private val LocalSharedWorkingPulse = staticCompositionLocalOf<State<Float>?> { null }
+
+@Composable
+private fun rememberWorkingPulseAlphaState(active: Boolean): State<Float>? {
+    val animationsOff = rememberAnimationsOff()
+    if (!active || animationsOff) return null
+    return rememberInfiniteTransition(label = "subagent-dot-pulse").animateFloat(
+        initialValue = 0.45f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1000, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "subagent-dot-alpha",
+    )
+}
 
 /**
  * "Working for 1m 11s" at the top of the active turn: the same quiet row and divider as the "Worked for" fold it becomes
@@ -117,10 +137,10 @@ internal fun ComposerWorkTimerPill(
     val now = rememberThreadWorkClock(true)
     val elapsed = workingTimerLabel(now - startedAt)
     val animationsOff = rememberAnimationsOff()
-    val dotAlpha = if (animationsOff) {
-        0.9f
+    val dotAlphaState: State<Float>? = if (animationsOff) {
+        null
     } else {
-        val pulse by rememberInfiniteTransition(label = "composer-timer-pulse").animateFloat(
+        rememberInfiniteTransition(label = "composer-timer-pulse").animateFloat(
             initialValue = 0.42f,
             targetValue = 1f,
             animationSpec = infiniteRepeatable(
@@ -129,7 +149,6 @@ internal fun ComposerWorkTimerPill(
             ),
             label = "composer-timer-dot",
         )
-        pulse
     }
     val accessibility = tr("Working for $elapsed", "已工作 $elapsed")
     Surface(
@@ -150,7 +169,7 @@ internal fun ComposerWorkTimerPill(
             Box(
                 Modifier
                     .size(5.5.dp)
-                    .graphicsLayer { alpha = dotAlpha }
+                    .graphicsLayer { alpha = dotAlphaState?.value ?: 0.9f }
                     .clip(CircleShape)
                     .background(c.accent),
             )
@@ -181,10 +200,10 @@ internal fun ComposerAgentsPill(
 ) {
     val c = Tf.colors
     val animationsOff = rememberAnimationsOff()
-    val dotAlpha = if (!running || animationsOff) {
-        0.9f
+    val dotAlphaState: State<Float>? = if (!running || animationsOff) {
+        null
     } else {
-        val pulse by rememberInfiniteTransition(label = "composer-agents-pulse").animateFloat(
+        rememberInfiniteTransition(label = "composer-agents-pulse").animateFloat(
             initialValue = 0.42f,
             targetValue = 1f,
             animationSpec = infiniteRepeatable(
@@ -193,7 +212,6 @@ internal fun ComposerAgentsPill(
             ),
             label = "composer-agents-dot",
         )
-        pulse
     }
     val displayLabel = if (pill.label.endsWith(" done")) {
         tr(pill.label, "${pill.label.removeSuffix(" done")} 已完成")
@@ -229,7 +247,7 @@ internal fun ComposerAgentsPill(
                 Box(
                     Modifier
                         .size(5.dp)
-                        .graphicsLayer { alpha = dotAlpha }
+                        .graphicsLayer { alpha = dotAlphaState?.value ?: 0.9f }
                         .clip(CircleShape)
                         .background(c.blue),
                 )
@@ -364,6 +382,7 @@ internal fun BackgroundWorkRow(
                 )
             }
             if (expanded) {
+                val sharedPulse = rememberWorkingPulseAlphaState(anyActive)
                 Surface(
                     Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 4.dp),
                     shape = RoundedCornerShape(14.dp),
@@ -371,76 +390,78 @@ internal fun BackgroundWorkRow(
                     contentColor = c.text,
                     border = BorderStroke(1.dp, c.line),
                 ) {
-                    Column(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
-                        subagentItems.forEachIndexed { index, item ->
-                            if (index > 0) {
-                                HorizontalDivider(
-                                    modifier = Modifier.padding(start = 50.dp, end = 12.dp),
-                                    thickness = 0.5.dp,
-                                    color = c.line.copy(alpha = 0.55f),
-                                )
+                    CompositionLocalProvider(LocalSharedWorkingPulse provides sharedPulse) {
+                        Column(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+                            subagentItems.forEachIndexed { index, item ->
+                                if (index > 0) {
+                                    HorizontalDivider(
+                                        modifier = Modifier.padding(start = 50.dp, end = 12.dp),
+                                        thickness = 0.5.dp,
+                                        color = c.line.copy(alpha = 0.55f),
+                                    )
+                                }
+                                val matched = matchedAgents[index]
+                                val threadId = item.childThreadId ?: matched.childThreadId
+                                val open = if (threadId != null && onOpenThread != null) ({ onOpenThread(threadId) }) else openAgents
+                                val rowClockKey = if (matched.isActive && live) now else 0L
+                                val row = remember(matched, rowClockKey, isChineseLocale()) { subagentTimelineRow(matched, now) }
+                                val failedColor = c.red.copy(alpha = .85f)
+                                val trailing = TrefoilType.meta.copy(fontSize = 12.sp, fontWeight = FontWeight.Normal, fontFeatureSettings = "tnum")
+                                Row(
+                                    Modifier.fillMaxWidth()
+                                        .heightIn(min = 46.dp)
+                                        .testTag("background-work-item-${item.taskId}")
+                                        .then(
+                                            if (open != null) {
+                                                Modifier.focusRing().handPointer().clickable(
+                                                    role = Role.Button,
+                                                    onClickLabel = tr("Open ${row.title}", "打开 ${row.title}"),
+                                                    onClick = open,
+                                                )
+                                            } else Modifier,
+                                        )
+                                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    SubagentAvatar(row.driver, row.tone, ringColor = c.s1)
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                        Text(
+                                            text = row.title,
+                                            style = TrefoilType.meta.copy(fontSize = 13.5.sp, fontWeight = FontWeight.Medium),
+                                            color = c.text,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        val subline = listOfNotNull(
+                                            row.detail ?: row.statusLabel,
+                                            row.runsOn?.let { tr("on $it", "运行于 $it") },
+                                        ).joinToString(" · ")
+                                        Text(
+                                            text = subline,
+                                            style = TrefoilType.meta.copy(fontSize = 11.5.sp, lineHeight = 15.sp, fontWeight = FontWeight.Normal),
+                                            color = if (row.failed) failedColor else c.muted,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    if (row.elapsed != null) {
+                                        Text(row.elapsed, style = trailing, color = c.muted, maxLines = 1)
+                                    }
+                                    if (open != null) {
+                                        Icon(TfIcons.ChevronRight, null, Modifier.size(14.dp), tint = c.muted.copy(alpha = .7f))
+                                    }
+                                }
                             }
-                            val matched = matchedAgents[index]
-                            val threadId = item.childThreadId ?: matched.childThreadId
-                            val open = if (threadId != null && onOpenThread != null) ({ onOpenThread(threadId) }) else openAgents
-                            val rowNow = rememberThreadWorkClock(matched.isActive && live)
-                            val row = remember(matched, rowNow, isChineseLocale()) { subagentTimelineRow(matched, rowNow) }
-                            val failedColor = c.red.copy(alpha = .85f)
-                            val trailing = TrefoilType.meta.copy(fontSize = 12.sp, fontWeight = FontWeight.Normal, fontFeatureSettings = "tnum")
-                            Row(
-                                Modifier.fillMaxWidth()
-                                    .heightIn(min = 46.dp)
-                                    .testTag("background-work-item-${item.taskId}")
-                                    .then(
-                                        if (open != null) {
-                                            Modifier.focusRing().handPointer().clickable(
-                                                role = Role.Button,
-                                                onClickLabel = tr("Open ${row.title}", "打开 ${row.title}"),
-                                                onClick = open,
-                                            )
-                                        } else Modifier,
-                                    )
-                                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                SubagentAvatar(row.driver, row.tone, ringColor = c.s1)
-                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                                    Text(
-                                        text = row.title,
-                                        style = TrefoilType.meta.copy(fontSize = 13.5.sp, fontWeight = FontWeight.Medium),
-                                        color = c.text,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    val subline = listOfNotNull(
-                                        row.detail ?: row.statusLabel,
-                                        row.runsOn?.let { tr("on $it", "运行于 $it") },
-                                    ).joinToString(" · ")
-                                    Text(
-                                        text = subline,
-                                        style = TrefoilType.meta.copy(fontSize = 11.5.sp, lineHeight = 15.sp, fontWeight = FontWeight.Normal),
-                                        color = if (row.failed) failedColor else c.muted,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                                if (row.elapsed != null) {
-                                    Text(row.elapsed, style = trailing, color = c.muted, maxLines = 1)
-                                }
-                                if (open != null) {
-                                    Icon(TfIcons.ChevronRight, null, Modifier.size(14.dp), tint = c.muted.copy(alpha = .7f))
-                                }
-                            }
-                        }
-                        if (openAgents != null) {
-                            HorizontalDivider(thickness = 0.5.dp, color = c.line.copy(alpha = 0.55f))
-                            Row(
-                                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp),
-                                horizontalArrangement = Arrangement.End,
-                            ) {
-                                TextButton(onClick = openAgents, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)) {
-                                    Text(tr("Manage agents", "管理代理"), style = TrefoilType.meta.copy(fontWeight = FontWeight.Medium))
+                            if (openAgents != null) {
+                                HorizontalDivider(thickness = 0.5.dp, color = c.line.copy(alpha = 0.55f))
+                                Row(
+                                    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp),
+                                    horizontalArrangement = Arrangement.End,
+                                ) {
+                                    TextButton(onClick = openAgents, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)) {
+                                        Text(tr("Manage agents", "管理代理"), style = TrefoilType.meta.copy(fontWeight = FontWeight.Medium))
+                                    }
                                 }
                             }
                         }
@@ -485,26 +506,35 @@ internal fun BackgroundWorkRow(
                 }
             }
             if (work.items.isNotEmpty()) {
-                HorizontalDivider(color = c.line.copy(alpha = 0.7f))
-                Column(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
-                    work.items.forEachIndexed { index, item ->
-                        if (index > 0) {
-                            HorizontalDivider(
-                                modifier = Modifier.padding(start = 50.dp, end = 12.dp),
-                                thickness = 0.5.dp,
-                                color = c.line.copy(alpha = 0.55f),
-                            )
-                        }
-                        val matched = if (item.kind == "subagent") {
+                val matchedList = remember(work.items, subagentsById, subagentsByChildThread) {
+                    work.items.map { item ->
+                        if (item.kind == "subagent") {
                             subagentsById[item.taskId] ?: item.childThreadId?.let(subagentsByChildThread::get)
                         } else {
                             null
                         }
-                        val threadId = item.childThreadId ?: matched?.childThreadId
-                        val open = if (threadId != null && onOpenThread != null) ({ onOpenThread(threadId) }) else null
-                        if (matched != null) {
-                            val now = rememberThreadWorkClock(matched.isActive && live)
-                            val row = remember(matched, now, isChineseLocale()) { subagentTimelineRow(matched, now) }
+                    }
+                }
+                val anyMatchedActive = remember(matchedList, live) { live && matchedList.any { it?.isActive == true } }
+                val sharedNow = rememberThreadWorkClock(anyMatchedActive)
+                val sharedPulse = rememberWorkingPulseAlphaState(anyMatchedActive)
+                HorizontalDivider(color = c.line.copy(alpha = 0.7f))
+                CompositionLocalProvider(LocalSharedWorkingPulse provides sharedPulse) {
+                    Column(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+                        work.items.forEachIndexed { index, item ->
+                            if (index > 0) {
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(start = 50.dp, end = 12.dp),
+                                    thickness = 0.5.dp,
+                                    color = c.line.copy(alpha = 0.55f),
+                                )
+                            }
+                            val matched = matchedList[index]
+                            val threadId = item.childThreadId ?: matched?.childThreadId
+                            val open = if (threadId != null && onOpenThread != null) ({ onOpenThread(threadId) }) else null
+                            if (matched != null) {
+                                val rowClockKey = if (matched.isActive && live) sharedNow else 0L
+                                val row = remember(matched, rowClockKey, isChineseLocale()) { subagentTimelineRow(matched, sharedNow) }
                             val failedColor = c.red.copy(alpha = .85f)
                             val trailing = TrefoilType.meta.copy(fontSize = 12.sp, fontWeight = FontWeight.Normal, fontFeatureSettings = "tnum")
                             Row(
@@ -611,6 +641,7 @@ internal fun BackgroundWorkRow(
         }
     }
 }
+}
 
 /**
  * A run of `subagent` items: 1 renders inline; 2+ mirror T3 Code's `V2SubagentGroup` —
@@ -708,6 +739,7 @@ internal fun SubagentActivityRows(activities: List<ToolActivity>, subagents: Lis
             )
         }
         if (expanded) {
+            val sharedPulse = rememberWorkingPulseAlphaState(anyActive)
             Surface(
                 Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 4.dp),
                 shape = RoundedCornerShape(14.dp),
@@ -715,16 +747,18 @@ internal fun SubagentActivityRows(activities: List<ToolActivity>, subagents: Lis
                 contentColor = c.text,
                 border = BorderStroke(1.dp, c.line),
             ) {
-                Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp)) {
-                    agents.forEachIndexed { index, agent ->
-                        if (index > 0) {
-                            HorizontalDivider(
-                                modifier = Modifier.padding(start = 36.dp),
-                                thickness = 0.5.dp,
-                                color = c.line.copy(alpha = 0.55f),
-                            )
+                CompositionLocalProvider(LocalSharedWorkingPulse provides sharedPulse) {
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp)) {
+                        agents.forEachIndexed { index, agent ->
+                            if (index > 0) {
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(start = 36.dp),
+                                    thickness = 0.5.dp,
+                                    color = c.line.copy(alpha = 0.55f),
+                                )
+                            }
+                            key(agent.id) { SubagentTimelineRowWithClock(agent, now, onOpenThread, onOpenAgents) }
                         }
-                        key(agent.id) { SubagentTimelineRow(agent, onOpenThread, onOpenAgents) }
                     }
                 }
             }
@@ -783,7 +817,13 @@ private fun SubagentAvatarStack(agents: List<Subagent>, ringColor: androidx.comp
 @Composable
 internal fun SubagentTimelineRow(subagent: Subagent, onOpenThread: ((String) -> Unit)?, onOpenAgents: (() -> Unit)?) {
     val now = rememberThreadWorkClock(subagent.isActive)
-    val row = remember(subagent, now, isChineseLocale()) { subagentTimelineRow(subagent, now) }
+    SubagentTimelineRowWithClock(subagent, now, onOpenThread, onOpenAgents)
+}
+
+@Composable
+private fun SubagentTimelineRowWithClock(subagent: Subagent, now: Long, onOpenThread: ((String) -> Unit)?, onOpenAgents: (() -> Unit)?) {
+    val clockKey = if (subagent.isActive) now else 0L
+    val row = remember(subagent, clockKey, isChineseLocale()) { subagentTimelineRow(subagent, now) }
     val threadId = row.openThreadId
     val open = if (threadId != null && onOpenThread != null) ({ onOpenThread(threadId) }) else onOpenAgents
     SubagentTimelineRowContent(row, open)
@@ -826,19 +866,10 @@ internal fun SubagentAvatar(
 ) {
     val c = Tf.colors
     val dot = when (tone) { SubagentTone.Working -> c.blue; SubagentTone.Completed -> c.green; SubagentTone.Failed -> c.red; SubagentTone.Stopped -> c.muted.copy(alpha = .6f) }
-    val animationsOff = rememberAnimationsOff()
-    val dotAlpha = if (tone == SubagentTone.Working && !animationsOff) {
-        val pulse by rememberInfiniteTransition(label = "subagent-dot-pulse").animateFloat(
-            initialValue = 0.45f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 1000, easing = LinearEasing),
-                repeatMode = RepeatMode.Reverse,
-            ),
-            label = "subagent-dot-alpha",
-        )
-        pulse
-    } else 1f
+    val sharedPulse = LocalSharedWorkingPulse.current
+    val dotAlphaState = if (tone == SubagentTone.Working) {
+        sharedPulse ?: rememberWorkingPulseAlphaState(true)
+    } else null
     Box(Modifier.size(26.dp)) {
         Box(Modifier.size(24.dp).background(c.s2, CircleShape).border(1.dp, c.line, CircleShape), contentAlignment = Alignment.Center) {
             ProviderMark(driver, null, Modifier.size(14.dp))
@@ -848,7 +879,7 @@ internal fun SubagentAvatar(
                 .size(10.dp)
                 .background(ringColor, CircleShape)
                 .padding(1.5.dp)
-                .graphicsLayer { alpha = dotAlpha }
+                .graphicsLayer { alpha = dotAlphaState?.value ?: 1f }
                 .background(dot, CircleShape),
         )
     }

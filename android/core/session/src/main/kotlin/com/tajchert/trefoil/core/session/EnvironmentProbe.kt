@@ -10,7 +10,10 @@ import com.tajchert.trefoil.core.protocol.EffectRpc
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -48,29 +51,83 @@ class EnvironmentProbe(
     suspend fun probe(environment: SavedEnvironment, baseUrl: String = environment.baseUrl): MachineProbe = probeAt(environment, baseUrl, timeoutMillis)
 
     /**
-     * Probes [routes] in order (`Ssh` placeholders are skipped; the caller opens SSH itself). The first `Online`
-     * wins and `AuthFailed` stops, since the token belongs to the host. An identity mismatch or blocked address
-     * moves on but is reported as `NeedsAttention` when no route is online. Local and Tailnet routes get at most
-     * 3 s each; an empty plan is `Unknown`.
+     * Races [routes] concurrently in preference order (`Ssh` placeholders are skipped; the caller opens SSH itself).
+     * Higher-priority routes start first and later routes stagger in after [ROUTE_STAGGER_MS] if earlier ones are still
+     * in flight. The first `Online` wins and cancels remaining routes, and `AuthFailed` stops, since the token belongs
+     * to the host. An identity mismatch or blocked address moves on but is reported as `NeedsAttention` when no route is
+     * online. Local and Tailnet routes get at most 3 s each; an empty plan is `Unknown`.
      */
     suspend fun probe(environment: SavedEnvironment, routes: List<EnvironmentRoute>): RouteProbe {
-        var attention: EnvironmentRoute? = null
-        var tried = false
-        for (route in routes) {
-            if (route.kind == RouteKind.Ssh) continue
-            tried = true
-            val limit = if (route.kind == RouteKind.Lan || route.kind == RouteKind.Tailnet) minOf(timeoutMillis, LOCAL_TIMEOUT_MS) else timeoutMillis
-            when (probeAt(environment, route.baseUrl, limit)) {
-                MachineProbe.Online -> return RouteProbe(MachineProbe.Online, route)
-                MachineProbe.AuthFailed -> return RouteProbe(MachineProbe.AuthFailed, route)
-                MachineProbe.NeedsAttention -> if (attention == null) attention = route
-                else -> Unit
+        val directRoutes = routes.filter { it.kind != RouteKind.Ssh }
+        if (directRoutes.isEmpty()) return RouteProbe(MachineProbe.Unknown, null)
+        return coroutineScope {
+            val results = Channel<IndexedValue<MachineProbe>>(Channel.UNLIMITED)
+            val jobs = ArrayList<Job>(directRoutes.size)
+            var inFlight = 0
+            var nextIndex = 0
+            var latestIndex = -1
+            var attentionIndex: Int? = null
+
+            fun launchNext() {
+                val index = nextIndex++
+                latestIndex = index
+                val route = directRoutes[index]
+                inFlight++
+                jobs += launch(start = CoroutineStart.UNDISPATCHED) {
+                    val limit = if (route.kind == RouteKind.Lan || route.kind == RouteKind.Tailnet) minOf(timeoutMillis, LOCAL_TIMEOUT_MS) else timeoutMillis
+                    val result = probeAt(environment, route.baseUrl, limit)
+                    results.trySend(IndexedValue(index, result))
+                }
             }
-        }
-        return when {
-            attention != null -> RouteProbe(MachineProbe.NeedsAttention, attention)
-            tried -> RouteProbe(MachineProbe.Unreachable, null)
-            else -> RouteProbe(MachineProbe.Unknown, null)
+
+            fun recordNonDecisive(index: Int, result: MachineProbe) {
+                inFlight--
+                if (result == MachineProbe.NeedsAttention) {
+                    attentionIndex = minOf(attentionIndex ?: index, index)
+                }
+            }
+
+            launchNext()
+            while (inFlight > 0 || nextIndex < directRoutes.size) {
+                while (true) {
+                    val immediate = results.tryReceive().getOrNull() ?: break
+                    if (immediate.value == MachineProbe.Online || immediate.value == MachineProbe.AuthFailed) {
+                        jobs.forEach { it.cancel() }
+                        return@coroutineScope RouteProbe(immediate.value, directRoutes[immediate.index])
+                    }
+                    recordNonDecisive(immediate.index, immediate.value)
+                }
+                if (nextIndex < directRoutes.size) {
+                    if (inFlight == 0) {
+                        launchNext()
+                        continue
+                    }
+                    val arrived = withTimeoutOrNull(ROUTE_STAGGER_MS) { results.receive() }
+                    if (arrived != null) {
+                        if (arrived.value == MachineProbe.Online || arrived.value == MachineProbe.AuthFailed) {
+                            jobs.forEach { it.cancel() }
+                            return@coroutineScope RouteProbe(arrived.value, directRoutes[arrived.index])
+                        }
+                        recordNonDecisive(arrived.index, arrived.value)
+                        if (inFlight == 0 || arrived.index == latestIndex) {
+                            launchNext()
+                        }
+                    } else {
+                        launchNext()
+                    }
+                } else {
+                    val arrived = results.receive()
+                    if (arrived.value == MachineProbe.Online || arrived.value == MachineProbe.AuthFailed) {
+                        jobs.forEach { it.cancel() }
+                        return@coroutineScope RouteProbe(arrived.value, directRoutes[arrived.index])
+                    }
+                    recordNonDecisive(arrived.index, arrived.value)
+                }
+            }
+
+            val attention = attentionIndex?.let { directRoutes[it] }
+            if (attention != null) RouteProbe(MachineProbe.NeedsAttention, attention)
+            else RouteProbe(MachineProbe.Unreachable, null)
         }
     }
 
@@ -150,5 +207,5 @@ class EnvironmentProbe(
         })
     }
 
-    private companion object { const val MAX_BODY = 65_536L; const val LOCAL_TIMEOUT_MS = 3_000L }
+    private companion object { const val MAX_BODY = 65_536L; const val LOCAL_TIMEOUT_MS = 3_000L; const val ROUTE_STAGGER_MS = 300L }
 }
