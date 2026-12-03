@@ -861,6 +861,7 @@ private fun AppearanceSettingsSection(
                 AppUiFont.Monospace to tr("Monospace", "等宽"),
                 AppUiFont.ComicSans to "Comic Sans",
                 AppUiFont.ComicSansBold to tr("Comic Sans Bold", "Comic Sans 粗体"),
+                AppUiFont.Huninn to tr("Huninn (Rounded)", "粉圆体"),
             )
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 uiFonts.chunked(2).forEach { rowFonts ->
@@ -919,6 +920,7 @@ private fun AppearanceSettingsSection(
                 AppCodeFont.SystemMono to tr("System Mono", "系统等宽"),
                 AppCodeFont.ComicSans to "Comic Sans",
                 AppCodeFont.ComicSansBold to tr("Comic Sans Bold", "Comic Sans 粗体"),
+                AppCodeFont.Huninn to tr("Huninn (Rounded)", "粉圆体"),
             )
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 codeFonts.chunked(2).forEach { rowFonts ->

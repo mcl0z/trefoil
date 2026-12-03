@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.tajchert.trefoil.ui.platform.platformComicBoldFontFamily
 import com.tajchert.trefoil.ui.platform.platformComicFontFamily
+import com.tajchert.trefoil.ui.platform.platformHuninnFontFamily
 import com.tajchert.trefoil.ui.platform.platformInterFontFamily
 import com.tajchert.trefoil.ui.platform.platformMonoFontFamily
 import com.tajchert.trefoil.ui.settings.AppCodeFont
@@ -85,6 +86,7 @@ val InterFamily: FontFamily = platformInterFontFamily()
 val MonoFamily: FontFamily = platformMonoFontFamily()
 val ComicFamily: FontFamily = platformComicFontFamily()
 val ComicBoldFamily: FontFamily = platformComicBoldFontFamily()
+val HuninnFamily: FontFamily = platformHuninnFontFamily()
 
 val LocalCodeFontFamily = staticCompositionLocalOf { MonoFamily }
 val LocalCodeFontSizeSp = staticCompositionLocalOf { 13 }
@@ -173,6 +175,7 @@ internal fun resolveUiFontFamily(uiFont: AppUiFont): FontFamily = when (uiFont) 
     AppUiFont.Monospace -> MonoFamily
     AppUiFont.ComicSans -> ComicFamily
     AppUiFont.ComicSansBold -> ComicBoldFamily
+    AppUiFont.Huninn -> HuninnFamily
 }
 
 internal fun resolveCodeFontFamily(codeFont: AppCodeFont): FontFamily = when (codeFont) {
@@ -180,6 +183,7 @@ internal fun resolveCodeFontFamily(codeFont: AppCodeFont): FontFamily = when (co
     AppCodeFont.SystemMono -> FontFamily.Monospace
     AppCodeFont.ComicSans -> ComicFamily
     AppCodeFont.ComicSansBold -> ComicBoldFamily
+    AppCodeFont.Huninn -> HuninnFamily
 }
 
 @Composable

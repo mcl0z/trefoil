@@ -251,10 +251,19 @@ private val desktopComicBoldFamily by lazy {
     }.getOrDefault(FontFamily.Cursive)
 }
 
+private val desktopHuninnFamily by lazy {
+    runCatching {
+        FontFamily(
+            Font("font/jf_openhuninn.ttf", FontWeight.Normal),
+        )
+    }.getOrDefault(FontFamily.SansSerif)
+}
+
 internal fun platformInterFontFamily(): FontFamily = desktopInterFamily
 internal fun platformMonoFontFamily(): FontFamily = desktopMonoFamily
 internal fun platformComicFontFamily(): FontFamily = desktopComicFamily
 internal fun platformComicBoldFontFamily(): FontFamily = desktopComicBoldFamily
+internal fun platformHuninnFontFamily(): FontFamily = desktopHuninnFamily
 
 @Composable
 internal fun platformProviderColorPainter(driver: String): Painter? = null
