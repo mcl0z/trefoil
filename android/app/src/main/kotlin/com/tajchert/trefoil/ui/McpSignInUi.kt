@@ -100,10 +100,10 @@ internal fun McpSignInContent(sheet: McpSignInSheetUi, ui: McpSignInUi) {
     var callback by remember(sheet.token, sheet.challenge) { mutableStateOf("") }
     val pasting = sheet.step == McpSignInStep.Paste
     Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp).testTag("mcp-sign-in"), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Sign in to ${sheet.server}", style = MaterialTheme.typography.titleMedium)
-        Text("Approve access in your browser. It then opens a page that may not load: copy that page's address and paste it here.",
+        Text(tr("Sign in to ${sheet.server}", "登录 ${sheet.server}"), style = MaterialTheme.typography.titleMedium)
+        Text(tr("Approve access in your browser. It then opens a page that may not load: copy that page's address and paste it here.", "请在浏览器中批准访问。批准后会打开一个可能无法加载的页面：请复制该页面的网址并粘贴到此处。"),
             style = MaterialTheme.typography.bodySmall, color = c.muted)
-        HandoffButton(if (sheet.busy && !pasting) "Opening…" else "Open sign-in page", ui.onOpenPage, enabled = ui.canSignIn && !sheet.busy, primary = !pasting)
+        HandoffButton(if (sheet.busy && !pasting) tr("Opening…", "正在打开…") else tr("Open sign-in page", "打开登录页面"), ui.onOpenPage, enabled = ui.canSignIn && !sheet.busy, primary = !pasting)
         if (pasting) {
             OutlinedTextField(callback, { callback = it }, Modifier.fillMaxWidth().testTag("mcp-sign-in-callback"), enabled = !sheet.busy, singleLine = true,
                 placeholder = { Text("http://127.0.0.1:…/callback?code=…", color = c.muted) },
@@ -111,9 +111,9 @@ internal fun McpSignInContent(sheet: McpSignInSheetUi, ui: McpSignInUi) {
         }
         sheet.error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = c.red) }
         Row(Modifier.padding(bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (pasting) HandoffButton(if (sheet.busy) "Finishing…" else "Finish sign-in", { ui.onFinish(callback) },
+            if (pasting) HandoffButton(if (sheet.busy) tr("Finishing…", "正在完成…") else tr("Finish sign-in", "完成登录"), { ui.onFinish(callback) },
                 enabled = ui.canSignIn && !sheet.busy && callback.isNotBlank(), primary = true)
-            HandoffButton("Cancel", ui.onClose, enabled = true, primary = false)
+            HandoffButton(tr("Cancel", "取消"), ui.onClose, enabled = true, primary = false)
         }
     }
 }

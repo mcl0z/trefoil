@@ -36,6 +36,8 @@ import com.tajchert.trefoil.ui.TrefoilType
 import com.tajchert.trefoil.ui.threadIndicator
 import com.tajchert.trefoil.ui.adaptive.handPointer
 import com.tajchert.trefoil.ui.adaptive.focusRing
+import com.tajchert.trefoil.ui.l10n
+import com.tajchert.trefoil.ui.tr
 
 /** Longest line of cards and the button; the block stays this narrow however wide the pane is. */
 private val EmptyDetailMaxWidth = 440.dp
@@ -43,9 +45,9 @@ private const val MaxNeedsYouCards = 3
 
 /** Heading of the empty detail pane: the number of waiting threads when some wait, otherwise the invitation to pick one. */
 internal fun emptyDetailHeading(needsYou: Int): String = when {
-    needsYou <= 0 -> "Pick a thread"
-    needsYou == 1 -> "1 thread needs you"
-    else -> "$needsYou threads need you"
+    needsYou <= 0 -> l10n("Pick a thread", "选择一个对话")
+    needsYou == 1 -> l10n("1 thread needs you", "1 个对话需要处理")
+    else -> l10n("$needsYou threads need you", "$needsYou 个对话需要处理")
 }
 
 /**
@@ -68,7 +70,7 @@ internal fun EmptyDetail(
                 TrefoilMark(Modifier.size(48.dp))
                 Text(emptyDetailHeading(needsYou.size), style = MaterialTheme.typography.titleLarge, color = c.text, textAlign = TextAlign.Center,
                     modifier = Modifier.padding(top = 20.dp).semantics { heading() })
-                if (needsYou.isEmpty()) Text("Choose a thread from the list, or start a new one.", style = TrefoilType.preview, color = c.muted,
+                if (needsYou.isEmpty()) Text(tr("Choose a thread from the list, or start a new one.", "从列表中选择一个对话，或发起新对话。"), style = TrefoilType.preview, color = c.muted,
                     textAlign = TextAlign.Center, modifier = Modifier.padding(top = 6.dp))
                 if (needsYou.isNotEmpty()) Column(Modifier.fillMaxWidth().padding(top = 20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     needsYou.take(MaxNeedsYouCards).forEach { NeedsYouCard(it) { onOpenThread(it.id) } }
@@ -76,7 +78,7 @@ internal fun EmptyDetail(
                 Button(onNewThread, Modifier.padding(top = 24.dp).heightIn(min = 48.dp), enabled = newThreadEnabled,
                     colors = ButtonDefaults.buttonColors(containerColor = c.accent, contentColor = c.onAccent, disabledContainerColor = c.s2, disabledContentColor = c.muted)) {
                     Icon(TfIcons.Plus, null, Modifier.size(18.dp))
-                    Text("New thread", Modifier.padding(start = 8.dp))
+                    Text(tr("New thread", "新建对话"), Modifier.padding(start = 8.dp))
                 }
             }
         }

@@ -248,9 +248,11 @@ fun TrefoilApp(
         var rootHasFocus by remember { mutableStateOf(false) }
         val backDispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
         val snackbar = remember { SnackbarHostState() }
+        val threadSettledMsg by rememberUpdatedState(tr("Thread settled", "对话已结束"))
+        val undoLabel by rememberUpdatedState(tr("Undo", "撤销"))
         LaunchedEffect(state.settlementUndo) {
             state.settlementUndo?.let { undo ->
-                if (snackbar.showSnackbar("Thread settled", "Undo", duration = SnackbarDuration.Long) == SnackbarResult.ActionPerformed) onUndoSettlement(undo)
+                if (snackbar.showSnackbar(threadSettledMsg, undoLabel, duration = SnackbarDuration.Long) == SnackbarResult.ActionPerformed) onUndoSettlement(undo)
             }
         }
         var sshConnecting by rememberSaveable { mutableStateOf(false) }
@@ -325,10 +327,11 @@ fun TrefoilApp(
         // Project of the draft row that opened the sheet; null when opened from "+".
         var creatingProject by rememberSaveable { mutableStateOf<String?>(null) }
         val uiScope = rememberCoroutineScope()
+        val draftDiscardedMsg by rememberUpdatedState(tr("Draft discarded", "草稿已丢弃"))
         val discardDraft: (com.tajchert.trefoil.core.session.ComposerDraft) -> Unit = { discarded ->
             // The token restores only while nothing replaced the draft meanwhile.
             val undo = composerDrafts.discard(discarded.key)
-            if (undo != null) uiScope.launch { if (snackbar.showSnackbar("Draft discarded", "Undo", duration = SnackbarDuration.Long) == SnackbarResult.ActionPerformed) composerDrafts.restore(undo) }
+            if (undo != null) uiScope.launch { if (snackbar.showSnackbar(draftDiscardedMsg, undoLabel, duration = SnackbarDuration.Long) == SnackbarResult.ActionPerformed) composerDrafts.restore(undo) }
         }
         // First prompt typed in the new-thread sheet; the draft conversation sends it via its composer.
         var seedPrompt by rememberSaveable { mutableStateOf<String?>(null) }
@@ -404,12 +407,14 @@ fun TrefoilApp(
             }
         }
         // A thread linked from an issue opens inside the issue's own machine; an archived one says so instead of failing.
+        val archivedThreadMsg by rememberUpdatedState(tr("That thread is archived", "该对话已归档"))
+        val openThreadErrorMsg by rememberUpdatedState(tr("Could not open that thread", "无法打开该对话"))
         val openLinkedThread: (IssueLinkedThread) -> Unit = { thread ->
             val owner = issues.detail.environmentId
-            if (thread.archived) uiScope.launch { snackbar.showSnackbar("That thread is archived") }
+            if (thread.archived) uiScope.launch { snackbar.showSnackbar(archivedThreadMsg) }
             else if (owner != null && owner == environmentId) uiScope.launch {
                 if (issues.onOpenThread(owner, thread.id)) { navigate(ShellDestination.Threads); onClosePortBrowser(); showThread = true }
-                else snackbar.showSnackbar("Could not open that thread")
+                else snackbar.showSnackbar(openThreadErrorMsg)
             }
         }
         val roster = remember(state.runs, state.subagents) { if (state.subagents.isEmpty()) null else subagentRoster(state.runs, state.subagents) }
@@ -489,13 +494,14 @@ fun TrefoilApp(
             state.connection == ConnectionStatus.Connected && attentionStillRelevant(it, needsYouThreads, openThreadId)
         }
         // Messages belong to one environment: switching or losing it drops what is queued and dismisses what is showing.
+        val openActionLabel by rememberUpdatedState(tr("Open", "打开"))
         LaunchedEffect(attention, state.environment?.id) {
             while (attention.tryReceive().isSuccess) { /* drop messages queued for the previous environment */ }
             for (message in attention) {
                 if (!attentionRelevant(message)) continue
                 // Only this message's presentation is cancelled when it stops being relevant, queued or showing; the Undo snackbar is its own coroutine.
                 coroutineScope {
-                    val shown = async { snackbar.showSnackbar(message.text, "Open", duration = SnackbarDuration.Short) }
+                    val shown = async { snackbar.showSnackbar(message.text, openActionLabel, duration = SnackbarDuration.Short) }
                     val guard = launch { snapshotFlow { attentionRelevant(message) }.first { !it }; shown.cancel() }
                     shown.join(); guard.cancel()
                     if (!shown.isCancelled && shown.getCompleted() == SnackbarResult.ActionPerformed) openAttention(message.threadId)
@@ -513,7 +519,7 @@ fun TrefoilApp(
         var inPanel by remember { mutableStateOf(false) }
         val devServersSurface = rememberMovableSurface { m ->
             DevServersPane(portsUi, portsActions, portBrowser, onClosePortBrowser, { portBrowser?.let { onOpenPortExternal(it.remotePort) } }, hosted = besideChrome, modifier = m,
-                browserActions = if (canDockBrowser) ({ TfIconButton(TfIcons.PanelRight, "Dock beside thread", dockBrowserBesideThread, tint = Tf.colors.text, iconSize = 22.dp) }) else null,
+                browserActions = if (canDockBrowser) ({ TfIconButton(TfIcons.PanelRight, tr("Dock beside thread", "停靠在对话旁"), dockBrowserBesideThread, tint = Tf.colors.text, iconSize = 22.dp) }) else null,
                 panel = if (inPanel) panelHost else null)
         }
         val screensSurface = rememberMovableSurface { m ->
@@ -676,7 +682,7 @@ fun TrefoilApp(
                 val trackFocus: (PaneFocus) -> Modifier = { pane ->
                     Modifier.onFocusChanged { if (it.hasFocus) paneFocus = pane else if (paneFocus == pane) paneFocus = PaneFocus.None }
                 }
-                val detailTitle = if (draft != null) "New thread" else selectedThread?.title
+                val detailTitle = if (draft != null) tr("New thread", "新建对话") else selectedThread?.title
                 // Destinations that are not the thread list and conversation; the full-window screen viewer stays full-window even beside a hinge.
                 val secondaryHosted = showUsage || machines || browserHosted || (showPorts && portsAvailable) || showScreens || showIssues
                 val fullscreenViewer = showScreens && screenFullscreen && !showUsage && !machines && !browserHosted && !(showPorts && portsAvailable)
@@ -734,7 +740,7 @@ fun TrefoilApp(
                 // A pick from the list beside another destination goes to Threads with that thread, as the rail's Threads entry does.
                 val listSelect: (String) -> Unit = if (secondaryHosted) ({ id -> navigate(ShellDestination.Threads); onClosePortBrowser(); select(id) }) else select
                 val list: @Composable (Modifier) -> Unit = { modifier ->
-                    Box(modifier.statusBarsPadding().then(if (twoPane) Modifier.paneGroup("Thread list", PaneOrder.List).then(trackFocus(PaneFocus.List)) else Modifier)) {
+                    Box(modifier.statusBarsPadding().then(if (twoPane) Modifier.paneGroup(tr("Thread list", "对话列表"), PaneOrder.List).then(trackFocus(PaneFocus.List)) else Modifier)) {
                         conversationState.SaveableStateProvider("thread-list:${state.environment?.id}") {
                             ThreadList(state, listSelect, { creatingProject = null; creating = true }, onThreadAction,
                                 selectedId = if (twoPane && draft == null) state.selectedThreadId else null,
@@ -766,8 +772,8 @@ fun TrefoilApp(
                                     onOpenThread = openSideThread,
                                     otherNeedsYou = otherNeedsYou,
                                     subtitle = selectedThread?.takeIf { draft == null && (it.relationshipToParent == "subagent" || it.sideChat) }?.let { t ->
-                                        val label = if (t.sideChat) "Side chat" else "Subagent"
-                                        parentThread?.let { "$label of ${it.title}" } ?: label
+                                        val label = if (t.sideChat) tr("Side chat", "旁支对话") else tr("Subagent", "子代理")
+                                        parentThread?.let { tr("$label of ${it.title}", "${it.title} 的$label") } ?: label
                                     },
                                     actions = {
                                         if (selectedThreadActionsVisible(twoPane, showThread, draft, state.selectedThreadId)) {
@@ -779,9 +785,9 @@ fun TrefoilApp(
                                             // Chips that do not fit lead the thread menu and do exactly what the chip would do.
                                             val prInMenu = hasPullRequests && !prChipInHeader
                                             val demoted: (@Composable ColumnScope.(() -> Unit) -> Unit)? = if (!budget.menuAgents && !budget.menuServers && !prInMenu && !budget.menuIssues) null else ({ close ->
-                                                if (prInMenu) DropdownMenuItem(text = { Text("Pull request #${state.threadPullRequests.first().key.number}") },
+                                                if (prInMenu) DropdownMenuItem(text = { Text(tr("Pull request #${state.threadPullRequests.first().key.number}", "拉取请求 #${state.threadPullRequests.first().key.number}")) },
                                                     leadingIcon = { Icon(TfIcons.Branch, null, Modifier.size(18.dp)) }, onClick = { close(); openPullRequest() })
-                                                if (budget.menuAgents && pill != null) DropdownMenuItem(text = { Text("Agents (${pill.label})") },
+                                                if (budget.menuAgents && pill != null) DropdownMenuItem(text = { Text(tr("Agents (${pill.label})", "代理 (${pill.label})")) },
                                                     leadingIcon = { Icon(TfIcons.Agents, null, Modifier.size(18.dp)) }, onClick = { close(); openAgents() })
                                                 if (budget.menuServers) DropdownMenuItem(text = { Text(serversMenuLabel(threadPorts)) },
                                                     leadingIcon = { Icon(TfIcons.Globe, null, Modifier.size(18.dp)) }, onClick = { close(); openServers() })
@@ -830,7 +836,7 @@ fun TrefoilApp(
                 }
                 val issueDetail: @Composable (Modifier) -> Unit = { m ->
                     if (issueOpen) IssueDetailContent(issues.detail, issueDetailActions { if (issuesTwoPane) navigate(ShellDestination.Threads) else { issueDetailOpen = false; if (issueFromPanel) closePanel() } }, m, issueLinkExtras)
-                    else Box(m, contentAlignment = Alignment.Center) { Text("Select an issue", style = TrefoilType.preview, color = Tf.colors.muted) }
+                    else Box(m, contentAlignment = Alignment.Center) { Text(tr("Select an issue", "选择一个议题"), style = TrefoilType.preview, color = Tf.colors.muted) }
                 }
                 val animationsOff = rememberAnimationsOff()
                 val secondaryRoute = resolveSecondaryRoute(
@@ -898,7 +904,7 @@ fun TrefoilApp(
                         // A separating hinge splits every destination: Threads' start region on the left (a brand panel without a machine), the destination on the right.
                         // Issues beside the rail or drawer: the list and the opened issue side by side, with a width of their own (not the thread list's).
                         ShellRoute.IssuesTwoPane -> ShellPanes(policy.copy(listCollapsible = false), panes, issuesPaneState, banner = { ConnectionBanner(state, onReconnect) },
-                            list = { issueList(Modifier.fillMaxSize().statusBarsPadding().paneGroup("Issues", PaneOrder.List)) },
+                            list = { issueList(Modifier.fillMaxSize().statusBarsPadding().paneGroup(tr("Issues", "议题"), PaneOrder.List)) },
                             detail = { issueDetail(Modifier.fillMaxSize().statusBarsPadding().windowInsetsPadding(BottomBarsAndIme).paneGroup(detailPaneTitle(destination, null), PaneOrder.Detail)) })
                         is ShellRoute.SecondarySplit -> ShellPanes(policy, panes, listState, banner = {},
                             list = { if (connected) list(Modifier.fillMaxSize()) else BrandPanel(Modifier.fillMaxSize()) }, detail = { secondary(secondaryModifier, target.route) })
@@ -921,8 +927,8 @@ fun TrefoilApp(
                                         // The read-only inspector of a subagent or side chat; its header actions are offered to the tab bar while it shows.
                                         SidePanelTab.Thread -> inspectorThreadId?.let { id ->
                                             val addToChat = addToChatReference(state, id)
-                                            PanelActionsEffect(panelHost, panelTab == SidePanelTab.Thread, listOfNotNull(PanelAction(InspectorIcons.Maximize, "Maximize thread", true) { maximizeInspector(id) },
-                                                addToChat?.let { insert -> PanelAction(TfIcons.Link, "Add to chat", true) { referenceInsert = insert } }))
+                                            PanelActionsEffect(panelHost, panelTab == SidePanelTab.Thread, listOfNotNull(PanelAction(InspectorIcons.Maximize, tr("Maximize thread", "最大化对话"), true) { maximizeInspector(id) },
+                                                addToChat?.let { insert -> PanelAction(TfIcons.Link, tr("Add to chat", "添加到对话"), true) { referenceInsert = insert } }))
                                             InspectorThreadPane(state, id, inspectorKind, onRetry = { onOpenInspector(id) }, onMaximize = { maximizeInspector(id) }, onClose = leaveInspector, modifier = Modifier.fillMaxSize())
                                         }
                                         SidePanelTab.Changes -> changesSurface(Modifier.fillMaxSize(), null)
@@ -988,12 +994,12 @@ fun TrefoilApp(
             }
         }
         }
-        if (adding) AlertDialog(onDismissRequest = { adding = false }, title = { Text("Add environment") }, text = {
+        if (adding) AlertDialog(onDismissRequest = { adding = false }, title = { Text(tr("Add environment", "添加环境")) }, text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Button(onClick = { adding = false; sshConnecting = true }, modifier = Modifier.fillMaxWidth()) { Text("Connect over SSH") }
-                OutlinedButton(onClick = { adding = false; pairing = true }, modifier = Modifier.fillMaxWidth()) { Text("Pair with link") }
+                Button(onClick = { adding = false; sshConnecting = true }, modifier = Modifier.fillMaxWidth()) { Text(tr("Connect over SSH", "通过 SSH 连接")) }
+                OutlinedButton(onClick = { adding = false; pairing = true }, modifier = Modifier.fillMaxWidth()) { Text(tr("Pair with link", "通过链接配对")) }
             }
-        }, confirmButton = {}, dismissButton = { TextButton(onClick = { adding = false }) { Text("Cancel") } })
+        }, confirmButton = {}, dismissButton = { TextButton(onClick = { adding = false }) { Text(tr("Cancel", "取消")) } })
         if (sshConnecting || sshLogin != null) key(sshLogin?.savedEnvironmentId) {
             SshConnectionDialog(state.busy, sshLogin, { sshConnecting = false; submittedSsh = false; onCancelSsh() }, onSshKeyPickerActive, connectionAttempt.takeIf { it.kind == ConnectionKind.Ssh } ?: ConnectionAttempt()) {
                 submittedSsh = true
@@ -1011,10 +1017,10 @@ fun TrefoilApp(
         val issueStart = issues.startRequest
         LaunchedEffect(issueStart) { if (issueStart != null && !issueStart.askReplace) { creatingProject = issueStart.projectId; creating = true } }
         if (issueStart?.askReplace == true) AlertDialog(
-            onDismissRequest = issues.onCancelStart, title = { Text("Replace your draft?") },
-            text = { Text("This project already has an unsent new-thread draft. Replace it with the issue's key, title and link, or keep it.") },
-            confirmButton = { TextButton(issues.onReplaceStartDraft) { Text("Replace") } },
-            dismissButton = { TextButton(issues.onKeepStartDraft) { Text("Keep current") } },
+            onDismissRequest = issues.onCancelStart, title = { Text(tr("Replace your draft?", "替换当前草稿？")) },
+            text = { Text(tr("This project already has an unsent new-thread draft. Replace it with the issue's key, title and link, or keep it.", "该项目已有未发送的新建对话草稿。要替换为该议题的编号、标题和链接，还是保留当前草稿？")) },
+            confirmButton = { TextButton(issues.onReplaceStartDraft) { Text(tr("Replace", "替换")) } },
+            dismissButton = { TextButton(issues.onKeepStartDraft) { Text(tr("Keep current", "保留当前")) } },
         )
         // A rejected link after the launch: one explicit retry, never an automatic resend.
         val linkNotice = issues.linkNotice

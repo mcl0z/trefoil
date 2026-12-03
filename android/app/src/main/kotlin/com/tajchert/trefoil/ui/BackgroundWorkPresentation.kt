@@ -12,24 +12,33 @@ internal data class BackgroundWorkItemUi(val taskId: String, val kind: String, v
 
 /** [waiting] is false when only unawaited commands or monitors run: the thread is done, they just keep going. */
 internal data class BackgroundWorkUi(val title: String, val items: List<BackgroundWorkItemUi>, val waiting: Boolean) {
-    val accessibilityLabel: String get() = "$title: ${items.joinToString(", ") { it.label }}"
+    val accessibilityLabel: String get() = "$title${l10n(": ", "：")}${items.joinToString(l10n(", ", "，")) { it.label }}"
     /** Details opens the Agents sheet, which lists only subagents. */
     val hasSubagents: Boolean get() = items.any { it.kind == "subagent" }
 }
 
-private data class BackgroundWorkKind(val order: Int, val singular: String, val plural: String)
+private data class BackgroundWorkKind(
+    val order: Int,
+    val singular: String,
+    val plural: String,
+    val zhName: String,
+    val zhCounter: String,
+)
 
 private val BACKGROUND_WORK_KINDS = mapOf(
-    "subagent" to BackgroundWorkKind(0, "subagent", "subagents"),
-    "command" to BackgroundWorkKind(1, "command", "commands"),
-    "monitor" to BackgroundWorkKind(2, "monitor", "monitors"),
-    "background_task" to BackgroundWorkKind(3, "background task", "background tasks"),
+    "subagent" to BackgroundWorkKind(0, "subagent", "subagents", "子代理", "个"),
+    "command" to BackgroundWorkKind(1, "command", "commands", "命令", "条"),
+    "monitor" to BackgroundWorkKind(2, "monitor", "monitors", "监视器", "个"),
+    "background_task" to BackgroundWorkKind(3, "background task", "background tasks", "后台任务", "个"),
 )
 
 private fun kindOf(kind: String) = BACKGROUND_WORK_KINDS.getValue(backgroundWorkKind(kind))
 
 private fun joinWithAnd(parts: List<String>): String =
     if (parts.size <= 1) parts.joinToString("") else "${parts.dropLast(1).joinToString(", ")} and ${parts.last()}"
+
+private fun joinWithZhAnd(parts: List<String>): String =
+    if (parts.size <= 1) parts.joinToString("") else "${parts.dropLast(1).joinToString("、")}和${parts.last()}"
 
 /** T3 `presentPendingBackgroundWork`: "Waiting on a subagent", "Waiting · <label>", "Waiting on 3 subagents and 2 commands", or "Running …". */
 internal fun presentPendingBackgroundWork(tasks: List<PendingBackgroundTask>): BackgroundWorkUi? {
@@ -44,21 +53,36 @@ internal fun presentPendingBackgroundWork(tasks: List<PendingBackgroundTask>): B
             kind == "command" || kind == "monitor" -> commandDisplayText(description)
             else -> description
         }
-        BackgroundWorkItemUi(task.taskId, kind, label?.takeIf { it.isNotEmpty() } ?: kindOf(kind).singular,
+        val names = kindOf(kind)
+        BackgroundWorkItemUi(task.taskId, kind, label?.takeIf { it.isNotEmpty() } ?: l10n(names.singular, names.zhName),
             if (kind == "subagent") task.childThreadId else null)
     }.sortedBy { kindOf(it.kind).order }
     val only = items.singleOrNull()
     if (only != null) {
-        val noun = kindOf(only.kind).singular
-        val title = if (only.label != noun) "${if (waiting) "Waiting" else "Running"} · ${only.label}"
-            else if (waiting) "Waiting on a $noun" else "Running a $noun"
+        val names = kindOf(only.kind)
+        val fallback = l10n(names.singular, names.zhName)
+        val title = if (only.label != fallback) {
+            val verb = if (waiting) l10n("Waiting", "等待中") else l10n("Running", "运行中")
+            "$verb · ${only.label}"
+        } else if (waiting) {
+            l10n("Waiting on a ${names.singular}", "等待${names.zhName}中")
+        } else {
+            l10n("Running a ${names.singular}", "正在运行${names.zhName}")
+        }
         return BackgroundWorkUi(title, items, waiting)
     }
-    val groups = items.groupingBy { it.kind }.eachCount().map { (kind, count) ->
+    val counts = items.groupingBy { it.kind }.eachCount()
+    val enGroups = counts.map { (kind, count) ->
         val names = kindOf(kind)
         "$count ${if (count == 1) names.singular else names.plural}"
     }
-    return BackgroundWorkUi("${if (waiting) "Waiting on" else "Running"} ${joinWithAnd(groups)}", items, waiting)
+    val zhGroups = counts.map { (kind, count) ->
+        val names = kindOf(kind)
+        "$count ${names.zhCounter}${names.zhName}"
+    }
+    val enTitle = "${if (waiting) "Waiting on" else "Running"} ${joinWithAnd(enGroups)}"
+    val zhTitle = "${if (waiting) "正在等待 " else "正在运行 "}${joinWithZhAnd(zhGroups)}"
+    return BackgroundWorkUi(l10n(enTitle, zhTitle), items, waiting)
 }
 
 /**

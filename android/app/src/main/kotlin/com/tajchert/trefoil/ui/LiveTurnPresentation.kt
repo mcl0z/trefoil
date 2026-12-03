@@ -69,7 +69,11 @@ internal fun orphanSubagents(entries: List<ConversationEntry>, roster: SubagentR
 }
 
 /** T3 `waitingOnSubagentsLabel`. */
-internal fun waitingOnSubagentsLabel(count: Int): String = if (count == 1) "Waiting on a subagent" else "Waiting on $count subagents"
+internal fun waitingOnSubagentsLabel(count: Int): String = if (count == 1) {
+    l10n("Waiting on a subagent", "等待子代理中")
+} else {
+    l10n("Waiting on $count subagents", "等待 $count 个子代理中")
+}
 
 /**
  * T3 thinking row: shown while a run is active, no message streams, no request waits on the user and the tail is not
@@ -90,7 +94,7 @@ internal fun thinkingRowLabel(
         if (entry !is ConversationEntry.Activities || !entry.isSubagentGroup || entry.activities.first().runId != activeRunId) break
         waiting += subagentsForGroup(entry.activities, subagents).count { it.isActive }
     }
-    return if (waiting > 0) waitingOnSubagentsLabel(waiting) else "Thinking"
+    return if (waiting > 0) waitingOnSubagentsLabel(waiting) else l10n("Thinking", "思考中")
 }
 
 /** T3 `formatWorkingTimerNow`: whole seconds under a minute, then `formatDuration` ("1m 11s"). */
@@ -111,8 +115,13 @@ internal fun formatAgentElapsed(elapsedMillis: Long): String {
 
 /** T3 `STATUS_VISUALS` labels for the inline agent row. */
 internal fun subagentTimelineStatusLabel(status: String): String = when (status) {
-    "pending" -> "Queued"; "running" -> "Running"; "waiting" -> "Waiting"; "idle" -> "Idle · resumable"
-    "completed" -> "Completed"; "failed" -> "Failed"; else -> "Stopped"
+    "pending" -> l10n("Queued", "排队中")
+    "running" -> l10n("Running", "运行中")
+    "waiting" -> l10n("Waiting", "等待中")
+    "idle" -> l10n("Idle · resumable", "空闲 · 可恢复")
+    "completed" -> l10n("Completed", "已完成")
+    "failed" -> l10n("Failed", "失败")
+    else -> l10n("Stopped", "已停止")
 }
 
 /** One inline agent row (T3 `SubagentTimelineLink`): the second line is the agent's activity, or its status when it has none. */
@@ -123,7 +132,7 @@ internal data class SubagentTimelineRowUi(
     /** The trailing status label; when there is no detail the status already fills the second line. */
     val showStatus: Boolean get() = detail != null
     val failed: Boolean get() = tone == SubagentTone.Failed
-    val accessibilityLabel: String get() = listOfNotNull(title, statusLabel, elapsed, detail).joinToString(", ")
+    val accessibilityLabel: String get() = listOfNotNull(title, statusLabel, elapsed, detail).joinToString(l10n(", ", "，"))
 }
 
 internal fun subagentTimelineRow(subagent: Subagent, now: Long): SubagentTimelineRowUi = SubagentTimelineRowUi(

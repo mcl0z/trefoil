@@ -55,7 +55,7 @@ private fun isModelScopedWindow(driver: String, window: UsageLimitWindow): Boole
     driver == "claudeAgent" && window.id.startsWith("seven_day_")
 
 internal fun limitChipDescription(percent: Int?): String =
-    if (percent == null) "Limits and usage" else "Limits and usage, lowest limit $percent% left"
+    if (percent == null) l10n("Limits and usage", "额度与用量") else l10n("Limits and usage, lowest limit $percent% left", "额度与用量，最低剩余额度 $percent%")
 
 /**
  * Thread-list header entry to Limits & usage: ring gauge plus the tightest "NN% left", or the gauge icon alone
@@ -64,7 +64,8 @@ internal fun limitChipDescription(percent: Int?): String =
 @Composable
 internal fun LimitChip(percent: Int?, showNumber: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val c = Tf.colors
-    Box(modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).semantics(mergeDescendants = true) { contentDescription = limitChipDescription(percent) }
+    val desc = if (percent == null) tr("Limits and usage", "额度与用量") else tr("Limits and usage, lowest limit $percent% left", "额度与用量，最低剩余额度 $percent%")
+    Box(modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).semantics(mergeDescendants = true) { contentDescription = desc }
         .focusRing().handPointer().clickable(role = Role.Button, onClick = onClick), contentAlignment = Alignment.Center) {
         Row(Modifier.height(32.dp).background(c.s2, RoundedCornerShape(16.dp)).padding(horizontal = 9.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {

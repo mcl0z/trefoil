@@ -154,7 +154,7 @@ private fun RemoteUrlImage(url: String, alt: String, modifier: Modifier = Modifi
     when (val current = load) {
         ImageLoad.Loading -> InlineImageLoading(canDownload = true, modifier = modifier)
         ImageLoad.Failed -> RemoteImageFallback(url, alt, modifier)
-        is ImageLoad.Ready -> RemoteLoadedImageContent(alt.ifBlank { url.substringAfterLast('/').ifBlank { "Image" } }, remember(current.bitmap) { current.bitmap.asImageBitmap() }, modifier)
+        is ImageLoad.Ready -> RemoteLoadedImageContent(alt.ifBlank { url.substringAfterLast('/').ifBlank { tr("Image", "图片") } }, remember(current.bitmap) { current.bitmap.asImageBitmap() }, modifier)
     }
 }
 
@@ -214,7 +214,7 @@ private fun decodeBoundedBitmap(bytes: ByteArray, maxEdgePx: Int): Bitmap? {
 private fun RemoteImageFallback(url: String, alt: String, modifier: Modifier = Modifier) {
     val c = Tf.colors
     val uri = LocalUriHandler.current
-    val label = listOf("Image unavailable", alt.trim().takeIf { it.isNotEmpty() }).filterNotNull().joinToString(" · ")
+    val label = listOf(tr("Image unavailable", "图片不可用"), alt.trim().takeIf { it.isNotEmpty() }).filterNotNull().joinToString(" · ")
     Surface(
         onClick = { runCatching { uri.openUri(url) } },
         modifier = modifier.focusRing(RoundedCornerShape(12.dp)).handPointer(),
@@ -244,7 +244,7 @@ private fun RemoteLoadedImageContent(label: String, image: ImageBitmap, modifier
         val targetH = (targetW / ratio).coerceAtMost(INLINE_IMAGE_MAX_HEIGHT)
         Box(
             Modifier.width(targetW).height(targetH).clip(shape).background(Tf.colors.s1).border(1.dp, Tf.colors.line, shape)
-                .clickable(onClickLabel = "Open image full screen") { fullScreen = true }.focusRing().handPointer(),
+                .clickable(onClickLabel = tr("Open image full screen", "全屏查看图片")) { fullScreen = true }.focusRing().handPointer(),
             contentAlignment = Alignment.Center,
         ) {
             Image(image, label, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
@@ -277,14 +277,14 @@ internal fun LoadedImageContent(reference: RemoteFileReference, image: ImageBitm
         val targetW = minOf(maxWidth, INLINE_IMAGE_MAX_HEIGHT * ratio).coerceAtLeast(minOf(maxWidth, 120.dp))
         val targetH = (targetW / ratio).coerceAtMost(INLINE_IMAGE_MAX_HEIGHT)
         Box(Modifier.width(targetW).height(targetH).clip(shape).background(Tf.colors.s1).border(1.dp, Tf.colors.line, shape)
-            .clickable(onClickLabel = "Open image full screen") { fullScreen = true }.focusRing().handPointer()) {
+            .clickable(onClickLabel = tr("Open image full screen", "全屏查看图片")) { fullScreen = true }.focusRing().handPointer()) {
             Image(image, reference.fileName, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
             Box(Modifier.align(Alignment.BottomEnd).padding(8.dp).size(36.dp).clip(CircleShape).background(Color.Black.copy(alpha = .55f)), contentAlignment = Alignment.Center) {
                 when {
                     saving -> CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
-                    saved -> Icon(Icons.Default.Check, "Saved ${reference.fileName} to Downloads", Modifier.size(18.dp), tint = Color.White)
+                    saved -> Icon(Icons.Default.Check, tr("Saved ${reference.fileName} to Downloads", "已将 ${reference.fileName} 保存到下载文件夹"), Modifier.size(18.dp), tint = Color.White)
                     else -> TfIconButton(
-                        Icons.Default.Download, "Download ${reference.fileName}",
+                        Icons.Default.Download, tr("Download ${reference.fileName}", "下载 ${reference.fileName}"),
                         onClick = { ui.environmentId?.let { e -> ui.threadId?.let { t -> ui.onDownload(e, t, reference) } } },
                         enabled = ui.canDownload && key != null, iconSize = 18.dp, tint = Color.White,
                     )
@@ -311,7 +311,7 @@ private fun FullScreenImage(name: String, image: ImageBitmap, onClose: () -> Uni
                 }
                 .graphicsLayer(scaleX = scale, scaleY = scale, translationX = offsetX, translationY = offsetY),
                 contentScale = ContentScale.Fit)
-            Box(Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(8.dp)) { TfIconButton(Icons.Default.Close, "Close image", onClose, tint = Color.White) }
+            Box(Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(8.dp)) { TfIconButton(Icons.Default.Close, tr("Close image", "关闭图片"), onClose, tint = Color.White) }
         }
     }
 }

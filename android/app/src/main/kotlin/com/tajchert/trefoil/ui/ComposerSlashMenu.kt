@@ -42,10 +42,17 @@ internal sealed interface SlashMenuAction {
     data class InsertText(val replacement: String) : SlashMenuAction
 }
 
-internal enum class SlashMenuCategory(val order: Int, val badge: String) {
-    BuiltIn(0, "Built-in"),
-    Provider(1, "Command"),
-    Skill(2, "Skill"),
+internal enum class SlashMenuCategory(val order: Int) {
+    BuiltIn(0),
+    Provider(1),
+    Skill(2);
+
+    val badge: String
+        get() = when (this) {
+            BuiltIn -> l10n("Built-in", "内置")
+            Provider -> l10n("Command", "命令")
+            Skill -> l10n("Skill", "技能")
+        }
 }
 
 internal data class SlashMenuItem(
@@ -107,7 +114,7 @@ internal fun buildSlashMenuItems(
         category = SlashMenuCategory.BuiltIn,
         matchName = "model",
         label = "/model",
-        description = "Switch response model for this thread",
+        description = l10n("Switch response model for this thread", "切换当前对话的回复模型"),
         action = SlashMenuAction.OpenModelPicker,
     )
     if (atStart && !hasAttachments && sideChatsAvailable(state, isDraft)) {
@@ -116,7 +123,7 @@ internal fun buildSlashMenuItems(
             category = SlashMenuCategory.BuiltIn,
             matchName = "side",
             label = "/side",
-            description = "Ask a side question in a new side chat",
+            description = l10n("Ask a side question in a new side chat", "在新的旁支对话中提问"),
             action = SlashMenuAction.InsertText("/side "),
         )
         items += SlashMenuItem(
@@ -124,7 +131,7 @@ internal fun buildSlashMenuItems(
             category = SlashMenuCategory.BuiltIn,
             matchName = "btw",
             label = "/btw",
-            description = "Same as /side",
+            description = l10n("Same as /side", "同 /side"),
             action = SlashMenuAction.InsertText("/btw "),
         )
     }
@@ -139,7 +146,7 @@ internal fun buildSlashMenuItems(
                 category = SlashMenuCategory.Provider,
                 matchName = cmd.name,
                 label = "/${cmd.name}",
-                description = cmd.description ?: cmd.inputHint ?: "Run provider command",
+                description = cmd.description ?: cmd.inputHint ?: l10n("Run provider command", "运行提供方命令"),
                 action = SlashMenuAction.InsertText("/${cmd.name} "),
             )
         }
@@ -150,7 +157,7 @@ internal fun buildSlashMenuItems(
             category = SlashMenuCategory.Skill,
             matchName = skill.name,
             label = "/skill:${skill.name}",
-            description = skill.shortDescription ?: skill.description ?: skill.scope?.let { "$it skill" } ?: "Run provider skill",
+            description = skill.shortDescription ?: skill.description ?: skill.scope?.let { l10n("$it skill", "$it 技能") } ?: l10n("Run provider skill", "运行提供方技能"),
             action = SlashMenuAction.InsertText("$${skill.name} "),
         )
     }
@@ -210,7 +217,7 @@ internal fun SlashCommandMenu(
     ) {
         if (items.isEmpty()) {
             Text(
-                "No matching command.",
+                tr("No matching command.", "没有匹配的命令。"),
                 Modifier.padding(horizontal = 14.dp, vertical = 12.dp).testTag("slash-command-empty"),
                 style = TrefoilType.meta,
                 color = c.muted,

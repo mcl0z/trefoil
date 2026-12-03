@@ -37,19 +37,30 @@ internal fun usageElapsedShare(window: UsageLimitWindow, now: Long): Double? {
 internal fun usagePace(window: UsageLimitWindow, now: Long): String? {
     val elapsed = usageElapsedShare(window, now) ?: return null
     val gap = window.usedPercent - elapsed * 100
-    return when { gap > 5 -> "ahead of pace"; gap < -5 -> "under pace"; else -> "on pace" }
+    return when { gap > 5 -> l10n("ahead of pace", "进度超前"); gap < -5 -> l10n("under pace", "进度偏慢"); else -> l10n("on pace", "进度正常") }
 }
 
 internal fun formatUsageDuration(ms: Long): String {
     val minutes = ms.coerceAtLeast(0) / 60_000
     val days = minutes / 1440
     val hours = minutes % 1440 / 60
-    return when { days > 0 -> "${days}d ${hours}h"; hours > 0 -> "${hours}h ${minutes % 60}m"; else -> "${minutes}m" }
+    return when {
+        days > 0 -> l10n("${days}d ${hours}h", "${days}天${hours}小时")
+        hours > 0 -> l10n("${hours}h ${minutes % 60}m", "${hours}小时${minutes % 60}分钟")
+        else -> l10n("${minutes}m", "${minutes}分钟")
+    }
 }
 
 internal fun formatUsageReset(window: UsageLimitWindow, now: Long): String? {
     val reset = resetMillis(window) ?: return null
-    return when { reset <= now -> "resets now"; reset - now < 60_000 -> "Resets momentarily"; else -> "resets in ${formatUsageDuration(reset - now)}" }
+    return when {
+        reset <= now -> l10n("resets now", "即将重置")
+        reset - now < 60_000 -> l10n("Resets momentarily", "马上重置")
+        else -> {
+            val dur = formatUsageDuration(reset - now)
+            l10n("resets in $dur", "${dur}后重置")
+        }
+    }
 }
 
 /** Usage page state owned by the ViewModel. [reports] keeps the last answer per range so switching back is instant. */
@@ -76,6 +87,20 @@ data class UsageUiState(
 /** One agent the Usage screen asks usage access for. */
 data class UsageAccessPrompt(val request: UsageAccessRequest, val label: String, val reads: String)
 
+internal fun localizedUsageAccessReadsLabel(driver: String): String = when (driver) {
+    "claudeAgent" -> l10n("Session history and sign-in", "会话历史与登录信息")
+    "opencode" -> l10n("Usage database and Go key", "用量数据库与 Go 密钥")
+    "antigravity" -> l10n("Conversation history", "对话历史")
+    "cursor" -> l10n("Account usage from Grok Build", "来自 Grok Build 的账号用量")
+    else -> l10n("Session history", "会话历史")
+}
+
+internal fun usageRangeLabel(range: UsageRange): String = when (range) {
+    UsageRange.Today -> l10n("Today", "今日")
+    UsageRange.Week -> l10n("7 days", "近 7 天")
+    UsageRange.Month -> l10n("30 days", "近 30 天")
+}
+
 /**
  * The agents to ask on the Usage screen: the unanswered requests of every loaded report (and limits that need access),
  * answerable only with `providers:manage`. Empty while the settings or the session are not known.
@@ -84,7 +109,7 @@ internal fun usageAccessPrompts(state: ClientState, usage: UsageUiState): List<U
     val requests = usage.reports.values.flatMap { it.accessRequests }
     return unansweredUsageAccessRequests(state.canManageProviders, requests, state.usageAccessAnswers, state.providers).map { request ->
         val instance = state.providers.firstOrNull { it.instanceId == request.instanceId }
-        UsageAccessPrompt(request, instance?.let(::providerDisplayName) ?: usageProviderLabel(request.driver), usageAccessReadsLabel(request.driver))
+        UsageAccessPrompt(request, instance?.let(::providerDisplayName) ?: usageProviderLabel(request.driver), localizedUsageAccessReadsLabel(request.driver))
     }
 }
 
@@ -93,12 +118,15 @@ internal fun usageAccessBlockedNote(state: ClientState, usage: UsageUiState): St
     if (state.canManageProviders) return null
     val requests = usage.reports.values.flatMap { it.accessRequests }
     if (unansweredUsageAccessRequests(true, requests, state.usageAccessAnswers ?: emptyMap(), state.providers).isEmpty()) return null
-    return "Usage access is off for some agents. This connection can't change it; allow it in T3 Code's Settings → Providers."
+    return l10n(
+        "Usage access is off for some agents. This connection can't change it; allow it in T3 Code's Settings → Providers.",
+        "部分 Agent 未开启用量访问权限，当前连接无法修改；请在 T3 Code 的“设置 → 提供商”中允许。",
+    )
 }
 
 internal fun usageProviderLabel(driver: String): String = when (driver) {
     "cursor" -> "Grok Build"
-    "grok" -> "Grok Build (legacy ACP)"
+    "grok" -> l10n("Grok Build (legacy ACP)", "Grok Build（旧版 ACP）")
     else -> driver.replaceFirstChar { it.titlecase(Locale.ROOT) }
 }
 
@@ -109,7 +137,7 @@ internal fun usageCheckedMinutes(checkedAt: String, now: Long): Long? = try {
     (now - Instant.parse(checkedAt).toEpochMilli()).coerceAtLeast(0) / 60_000
 } catch (_: Exception) { null }
 
-internal fun usageCheckedAgo(checkedAt: String, now: Long): String? = usageCheckedMinutes(checkedAt, now)?.let { "Checked $it min ago" }
+internal fun usageCheckedAgo(checkedAt: String, now: Long): String? = usageCheckedMinutes(checkedAt, now)?.let { l10n("Checked $it min ago", "$it 分钟前已检查") }
 
 /** Where the "checked N min ago" freshness belongs: once under the list, on each card, or nowhere. */
 internal sealed interface UsageFreshness {
@@ -123,14 +151,17 @@ internal fun usageFreshness(limits: List<ProviderUsageLimits>, now: Long): Usage
     val minutes = limits.mapNotNull { usageCheckedMinutes(it.checkedAt, now) }
     val first = minutes.firstOrNull() ?: return UsageFreshness.None
     if (minutes.any { it != first }) return UsageFreshness.PerProvider
-    val subject = if (minutes.size == 1) "Limits" else "All limits"
-    return UsageFreshness.Shared(if (first < 1) "$subject checked just now" else "$subject checked $first min ago")
+    val subject = if (minutes.size == 1) l10n("Limits", "额度") else l10n("All limits", "所有额度")
+    return UsageFreshness.Shared(
+        if (first < 1) l10n("$subject checked just now", "刚刚已检查$subject")
+        else l10n("$subject checked $first min ago", "$first 分钟前已检查$subject")
+    )
 }
 
 internal fun usageLimitReached(window: UsageLimitWindow): Boolean = window.remainingPercent == 0
 
 internal fun usageRemainingLabel(window: UsageLimitWindow): String =
-    if (usageLimitReached(window)) "Limit reached" else "${window.remainingPercent}% left"
+    if (usageLimitReached(window)) l10n("Limit reached", "已达额度上限") else l10n("${window.remainingPercent}% left", "剩余 ${window.remainingPercent}%")
 
 /** Sentence-case reset time ("Resets in 40m"). */
 internal fun usageResetLabel(window: UsageLimitWindow, now: Long): String? =
@@ -164,8 +195,8 @@ internal fun usageDayTitle(day: String, locale: Locale, patterns: UsageDatePatte
     usageDayFormat(day, patterns.weekdayMonthDay, locale)
 
 internal fun usageOfflineNotice(connection: ConnectionStatus, canReadUsage: Boolean): String? = when {
-    connection != ConnectionStatus.Connected -> "Offline · showing last known data"
-    !canReadUsage -> "Usage can't be read on this connection · showing last known data"
+    connection != ConnectionStatus.Connected -> l10n("Offline · showing last known data", "离线 · 显示上次已知数据")
+    !canReadUsage -> l10n("Usage can't be read on this connection · showing last known data", "当前连接无法读取用量 · 显示上次已知数据")
     else -> null
 }
 

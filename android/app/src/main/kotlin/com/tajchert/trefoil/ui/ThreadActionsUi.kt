@@ -49,7 +49,7 @@ internal fun ThreadActionsMenu(
     key(environmentId, thread.id) {
         var open by remember { mutableStateOf(false) }
         Box {
-            TfIconButton(TfIcons.More, "Thread actions for ${thread.title}", { open = true }, iconSize = 22.dp, tooltip = "Thread actions")
+            TfIconButton(TfIcons.More, tr("Thread actions for ${thread.title}", "${thread.title} 的对话操作"), { open = true }, iconSize = 22.dp, tooltip = tr("Thread actions", "对话操作"))
             ThreadActionsDropdown(state, thread, onAction, open, { open = it }, onOpenAgents = onOpenAgents, onOpenChanges = onOpenChanges, leadingItems = leadingItems, onContinueElsewhere = onContinueElsewhere, onChangeProject = onChangeProject)
         }
     }
@@ -83,40 +83,44 @@ internal fun ThreadActionsDropdown(
         DropdownMenu(expanded, { close() }, offset = offset) {
             if (leadingItems != null) { leadingItems { close() }; HorizontalDivider() }
             if (onOpenAgents != null) {
-                DropdownMenuItem(text = { Text("Agents") }, leadingIcon = { Icon(TfIcons.Agents, null, Modifier.size(18.dp)) }, onClick = { close(); onOpenAgents() })
+                DropdownMenuItem(text = { Text(tr("Agents", "代理")) }, leadingIcon = { Icon(TfIcons.Agents, null, Modifier.size(18.dp)) }, onClick = { close(); onOpenAgents() })
             }
             if (onOpenChanges != null) {
-                DropdownMenuItem(text = { Text("Changes") }, leadingIcon = { Icon(TfIcons.Changes, null, Modifier.size(18.dp)) }, onClick = { close(); onOpenChanges() })
+                DropdownMenuItem(text = { Text(tr("Changes", "变更")) }, leadingIcon = { Icon(TfIcons.Changes, null, Modifier.size(18.dp)) }, onClick = { close(); onOpenChanges() })
             }
             if (onContinueElsewhere != null) {
-                DropdownMenuItem(text = { Text("Continue on another machine…") }, leadingIcon = { Icon(TfIcons.Laptop, null, Modifier.size(18.dp)) }, onClick = { close(); onContinueElsewhere() })
+                DropdownMenuItem(text = { Text(tr("Continue on another machine…", "在其他设备上继续…")) }, leadingIcon = { Icon(TfIcons.Laptop, null, Modifier.size(18.dp)) }, onClick = { close(); onContinueElsewhere() })
             }
             if (onChangeProject != null) {
-                DropdownMenuItem(text = { Text("Change project…") }, leadingIcon = { Icon(TfIcons.File, null, Modifier.size(18.dp)) }, onClick = { close(); onChangeProject() })
+                DropdownMenuItem(text = { Text(tr("Change project…", "更换项目…")) }, leadingIcon = { Icon(TfIcons.File, null, Modifier.size(18.dp)) }, onClick = { close(); onChangeProject() })
             }
             if (onOpenAgents != null || onOpenChanges != null || onContinueElsewhere != null || onChangeProject != null) HorizontalDivider()
-            DropdownMenuItem(text = { Text(if (thread.settledOverride == "settled") "Un-settle" else "Settle") }, enabled = writable,
+            DropdownMenuItem(text = { Text(if (thread.settledOverride == "settled") tr("Un-settle", "恢复对话") else tr("Settle", "结束对话")) }, enabled = writable,
                 onClick = { act(if (thread.settledOverride == "settled") ThreadAction.Unsettle else ThreadAction.Settle) })
-            DropdownMenuItem(text = { Text(if (thread.pinnedAt != null) "Unpin" else "Pin") }, enabled = configured,
+            DropdownMenuItem(text = { Text(if (thread.pinnedAt != null) tr("Unpin", "取消置顶") else tr("Pin", "置顶")) }, enabled = configured,
                 onClick = { act(if (thread.pinnedAt != null) ThreadAction.Unpin else ThreadAction.Pin) })
-            DropdownMenuItem(text = { Text("Rename") }, enabled = writable, onClick = { close(); rename = true })
+            DropdownMenuItem(text = { Text(tr("Rename", "重命名")) }, enabled = writable, onClick = { close(); rename = true })
             val sleeping = runCatching { Instant.parse(thread.snoozedUntil).isAfter(Instant.now()) }.getOrDefault(false)
-            DropdownMenuItem(text = { Text(if (sleeping) "Wake" else "Snooze…") }, enabled = configured && (sleeping || canSnoozeThread(thread)),
+            DropdownMenuItem(text = { Text(if (sleeping) tr("Wake", "唤醒") else tr("Snooze…", "延后…")) }, enabled = configured && (sleeping || canSnoozeThread(thread)),
                 onClick = { if (sleeping) act(ThreadAction.Wake) else { close(); snooze = true } })
             HorizontalDivider()
-            DropdownMenuItem(text = { Text("Copy thread") }, onClick = { clipboard.setText(AnnotatedString(threadCopyReference(target))); close() })
-            DropdownMenuItem(text = { Text("Copy thread ID") }, onClick = { clipboard.setText(AnnotatedString(target.threadId)); close() })
+            DropdownMenuItem(text = { Text(tr("Copy thread", "复制对话")) }, onClick = { clipboard.setText(AnnotatedString(threadCopyReference(target))); close() })
+            DropdownMenuItem(text = { Text(tr("Copy thread ID", "复制对话 ID")) }, onClick = { clipboard.setText(AnnotatedString(target.threadId)); close() })
         }
-        if (rename) AlertDialog(onDismissRequest = { rename = false }, title = { Text("Rename thread") }, text = {
-            OutlinedTextField(title, { title = it }, label = { Text("Title") }, singleLine = true)
-        }, confirmButton = { TextButton(enabled = writable && title.isNotBlank(), onClick = { rename = false; act(ThreadAction.Rename, title) }) { Text("Save") } },
-            dismissButton = { TextButton(onClick = { rename = false }) { Text("Cancel") } })
-        if (snooze) AlertDialog(onDismissRequest = { snooze = false }, title = { Text("Snooze thread") }, text = {
+        if (rename) AlertDialog(onDismissRequest = { rename = false }, title = { Text(tr("Rename thread", "重命名对话")) }, text = {
+            OutlinedTextField(title, { title = it }, label = { Text(tr("Title", "标题")) }, singleLine = true)
+        }, confirmButton = { TextButton(enabled = writable && title.isNotBlank(), onClick = { rename = false; act(ThreadAction.Rename, title) }) { Text(tr("Save", "保存")) } },
+            dismissButton = { TextButton(onClick = { rename = false }) { Text(tr("Cancel", "取消")) } })
+        if (snooze) AlertDialog(onDismissRequest = { snooze = false }, title = { Text(tr("Snooze thread", "延后对话")) }, text = {
             Column {
-                listOf("For one hour" to ZonedDateTime.now().plusHours(1), "Tomorrow at 9 AM" to LocalDate.now().plusDays(1).atTime(9, 0).atZone(ZoneId.systemDefault()), "In one week" to ZonedDateTime.now().plusWeeks(1)).forEach { (label, time) ->
+                listOf(
+                    tr("For one hour", "1 小时后") to ZonedDateTime.now().plusHours(1),
+                    tr("Tomorrow at 9 AM", "明天上午 9 点") to LocalDate.now().plusDays(1).atTime(9, 0).atZone(ZoneId.systemDefault()),
+                    tr("In one week", "1 周后") to ZonedDateTime.now().plusWeeks(1),
+                ).forEach { (label, time) ->
                     TextButton(enabled = configured, onClick = { snooze = false; act(ThreadAction.Snooze, time.toInstant().toString()) }) { Text(label) }
                 }
-                TextButton(enabled = configured, onClick = { snooze = false; act(ThreadAction.Snooze, INDEFINITE_SNOOZE_UNTIL) }) { Text("Indefinitely") }
+                TextButton(enabled = configured, onClick = { snooze = false; act(ThreadAction.Snooze, INDEFINITE_SNOOZE_UNTIL) }) { Text(tr("Indefinitely", "无限期")) }
                 TextButton(enabled = configured, onClick = {
                     snooze = false
                     val now = LocalDateTime.now()
@@ -126,8 +130,8 @@ internal fun ThreadActionsDropdown(
                             act(ThreadAction.Snooze, time.toString())
                         }, now.hour, now.minute, android.text.format.DateFormat.is24HourFormat(context)).show()
                     }, now.year, now.monthValue - 1, now.dayOfMonth).apply { datePicker.minDate = System.currentTimeMillis() }.show()
-                }) { Text("Custom date and time…") }
+                }) { Text(tr("Custom date and time…", "自定义日期和时间…")) }
             }
-        }, confirmButton = {}, dismissButton = { TextButton(onClick = { snooze = false }) { Text("Cancel") } })
+        }, confirmButton = {}, dismissButton = { TextButton(onClick = { snooze = false }) { Text(tr("Cancel", "取消")) } })
     }
 }

@@ -5,8 +5,16 @@ import com.tajchert.trefoil.core.model.FollowUpMode
 import com.tajchert.trefoil.core.model.threadBusy
 
 /** What the composer's primary (trailing) button does for the current text and thread state. */
-internal enum class ComposerPrimary(val description: String) {
-    Send("Send message"), Steer("Steer message"), Queue("Queue message"), Stop("Stop");
+internal enum class ComposerPrimary {
+    Send, Steer, Queue, Stop;
+
+    val description: String
+        get() = when (this) {
+            Send -> l10n("Send message", "发送消息")
+            Steer -> l10n("Steer message", "转向引导消息")
+            Queue -> l10n("Queue message", "排队发送消息")
+            Stop -> l10n("Stop", "停止")
+        }
 
     /** The follow-up delivery this action sends with, or null for a plain send / stop. */
     val followUp: FollowUpMode? get() = when (this) { Steer -> FollowUpMode.Steer; Queue -> FollowUpMode.Queue; else -> null }
@@ -93,9 +101,13 @@ internal fun resolveComposerButton(
 }
 
 internal fun composerPlaceholder(state: ClientState, isDraft: Boolean): String = when {
-    isDraft -> "What should the agent do?"
-    state.runningFollowUp(isDraft) -> if (state.canSteer) "Steer or queue a message…" else "Queue a message…"
-    else -> "Reply…"
+    isDraft -> l10n("What should the agent do?", "需要代理做什么？")
+    state.runningFollowUp(isDraft) -> if (state.canSteer) {
+        l10n("Steer or queue a message…", "转向引导或排队发送消息…")
+    } else {
+        l10n("Queue a message…", "排队发送消息…")
+    }
+    else -> l10n("Reply…", "回复…")
 }
 
 /**

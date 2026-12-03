@@ -53,16 +53,16 @@ internal fun attentionStillRelevant(message: AttentionMessage, needsYou: List<Th
 internal fun attentionMessage(announce: List<ThreadSummary>): AttentionMessage? = when (announce.size) {
     0 -> null
     1 -> announce[0].let { thread ->
-        val title = thread.title.ifBlank { "Untitled conversation" }.let { if (it.length > 60) it.take(59).trimEnd() + "…" else it }
-        val kind = threadIndicator(thread).label.replaceFirstChar { it.lowercase(Locale.ROOT) }
+        val title = thread.title.ifBlank { l10n("Untitled conversation", "未命名对话") }.let { if (it.length > 60) it.take(59).trimEnd() + "…" else it }
+        val kind = threadIndicator(thread).label.let { if (isChineseLocale()) it else it.replaceFirstChar { ch -> ch.lowercase(Locale.ROOT) } }
         AttentionMessage("$title $kind", thread.id)
     }
-    else -> AttentionMessage("${announce.size} threads need you", null, announce.map { it.id })
+    else -> AttentionMessage(l10n("${announce.size} threads need you", "${announce.size} 个对话需要处理"), null, announce.map { it.id })
 }
 
 /** Content description for the conversation back arrow, naming how many other threads wait. */
 internal fun backDescription(otherNeedsYou: Int): String = when {
-    otherNeedsYou <= 0 -> "Back to threads"
-    otherNeedsYou == 1 -> "Back to threads, 1 thread needs you"
-    else -> "Back to threads, $otherNeedsYou threads need you"
+    otherNeedsYou <= 0 -> l10n("Back to threads", "返回对话列表")
+    otherNeedsYou == 1 -> l10n("Back to threads, 1 thread needs you", "返回对话列表，1 个对话需要处理")
+    else -> l10n("Back to threads, $otherNeedsYou threads need you", "返回对话列表，$otherNeedsYou 个对话需要处理")
 }

@@ -100,7 +100,7 @@ internal fun SshConnectionDialog(busy: Boolean, initial: SshConnectionInput?, di
                         } ?: kotlin.error("Cannot open file")
                     }
                 }
-                imported.onSuccess { privateKey = it; error = privateKeyValidationError(it) }.onFailure { error = "Could not read private key. Choose a readable file of at most 256 KiB, or paste it below." }
+                imported.onSuccess { privateKey = it; error = privateKeyValidationError(it) }.onFailure { error = l10n("Could not read private key. Choose a readable file of at most 256 KiB, or paste it below.", "无法读取私钥。请选择不超过 256 KiB 的可读文件，或在下方直接粘贴。") }
                 importing = false
             }
         }
@@ -113,15 +113,15 @@ internal fun SshConnectionDialog(busy: Boolean, initial: SshConnectionInput?, di
     // enough that two columns would clip labels. Below 600dp it is the AlertDialog it has always been, one field per row.
     val wide = usesDialog(windowSizeDp().width.value)
     val twoColumn = wide && LocalDensity.current.fontScale <= TWO_COLUMN_MAX_FONT_SCALE
-    val title = if (initial == null) "Connect over SSH" else "SSH login required"
-    val nameField: @Composable (Modifier) -> Unit = { OutlinedTextField(name, { name = it; error = null }, label = { Text("Display name") }, singleLine = true, enabled = enabled, shape = TfFieldShape, colors = tfFieldColors(), modifier = it) }
-    val hostField: @Composable (Modifier) -> Unit = { OutlinedTextField(host, { host = it; error = null }, label = { Text("IP address or hostname") }, textStyle = mono14(), singleLine = true, enabled = enabled, shape = TfFieldShape, colors = tfFieldColors(), modifier = it) }
-    val usernameField: @Composable (Modifier) -> Unit = { OutlinedTextField(username, { username = it; error = null }, label = { Text("SSH username") }, textStyle = mono14(), singleLine = true, enabled = enabled, shape = TfFieldShape, colors = tfFieldColors(), modifier = it) }
-    val portField: @Composable (Modifier) -> Unit = { OutlinedTextField(port, { port = it; error = null }, label = { Text("SSH port") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, enabled = enabled, shape = TfFieldShape, colors = tfFieldColors(), modifier = it) }
+    val title = if (initial == null) tr("Connect over SSH", "通过 SSH 连接") else tr("SSH login required", "需要 SSH 登录")
+    val nameField: @Composable (Modifier) -> Unit = { OutlinedTextField(name, { name = it; error = null }, label = { Text(tr("Display name", "显示名称")) }, singleLine = true, enabled = enabled, shape = TfFieldShape, colors = tfFieldColors(), modifier = it) }
+    val hostField: @Composable (Modifier) -> Unit = { OutlinedTextField(host, { host = it; error = null }, label = { Text(tr("IP address or hostname", "IP 地址或主机名")) }, textStyle = mono14(), singleLine = true, enabled = enabled, shape = TfFieldShape, colors = tfFieldColors(), modifier = it) }
+    val usernameField: @Composable (Modifier) -> Unit = { OutlinedTextField(username, { username = it; error = null }, label = { Text(tr("SSH username", "SSH 用户名")) }, textStyle = mono14(), singleLine = true, enabled = enabled, shape = TfFieldShape, colors = tfFieldColors(), modifier = it) }
+    val portField: @Composable (Modifier) -> Unit = { OutlinedTextField(port, { port = it; error = null }, label = { Text(tr("SSH port", "SSH 端口")) }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, enabled = enabled, shape = TfFieldShape, colors = tfFieldColors(), modifier = it) }
     val scroll = rememberScrollState()
     val body: @Composable () -> Unit = {
         Column(Modifier.verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(if (initial == null) "Connect to an installed, running T3 Code server through an encrypted SSH tunnel." else "Enter credentials to reconnect to ${initial.name}.", color = Tf.colors.muted)
+            Text(if (initial == null) tr("Connect to an installed, running T3 Code server through an encrypted SSH tunnel.", "通过加密的 SSH 隧道连接到已安装且正在运行的 T3 Code 服务器。") else tr("Enter credentials to reconnect to ${initial.name}.", "请输入凭据以重新连接到 ${initial.name}。"), color = Tf.colors.muted)
             if (twoColumn) {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) { nameField(Modifier.weight(1f)); usernameField(Modifier.weight(1f)) }
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) { hostField(Modifier.weight(7f)); portField(Modifier.weight(3f)) }
@@ -130,29 +130,29 @@ internal fun SshConnectionDialog(busy: Boolean, initial: SshConnectionInput?, di
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 RadioButton(method == SshAuthMethod.Password, { method = SshAuthMethod.Password; error = null }, enabled = enabled)
-                Text("Password")
+                Text(tr("Password", "密码"))
                 RadioButton(method == SshAuthMethod.PrivateKey, { method = SshAuthMethod.PrivateKey; error = null }, enabled = enabled)
-                Text("Private key")
+                Text(tr("Private key", "私钥"))
             }
             if (method == SshAuthMethod.Password) {
-                OutlinedTextField(password, { password = it; error = null }, label = { Text("SSH password") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, enabled = enabled, shape = TfFieldShape, colors = tfFieldColors(), modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(password, { password = it; error = null }, label = { Text(tr("SSH password", "SSH 密码")) }, visualTransformation = PasswordVisualTransformation(), singleLine = true, enabled = enabled, shape = TfFieldShape, colors = tfFieldColors(), modifier = Modifier.fillMaxWidth())
             } else {
-                OutlinedButton(onClick = { pickerActive(true); runCatching { importer.launch(arrayOf("*/*")) }.onFailure { pickerActive(false); error = "No file picker is available. Paste the private key instead." } }, enabled = enabled) { Text(if (importing) "Reading key…" else "Import private key file") }
-                OutlinedTextField(privateKey, { privateKey = it; error = privateKeyValidationError(it) }, label = { Text("Paste private key") }, textStyle = mono14(), visualTransformation = PasswordVisualTransformation(), minLines = 2, maxLines = 4, enabled = enabled, shape = TfFieldShape, colors = tfFieldColors(), modifier = Modifier.fillMaxWidth())
-                Text("OpenSSH or PEM private key, up to 256 KiB.", style = MaterialTheme.typography.bodySmall)
-                OutlinedTextField(passphrase, { passphrase = it; error = null }, label = { Text("Key passphrase (optional)") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, enabled = enabled, shape = TfFieldShape, colors = tfFieldColors(), modifier = Modifier.fillMaxWidth())
+                OutlinedButton(onClick = { pickerActive(true); runCatching { importer.launch(arrayOf("*/*")) }.onFailure { pickerActive(false); error = l10n("No file picker is available. Paste the private key instead.", "没有可用的文件选择器，请直接粘贴私钥。") } }, enabled = enabled) { Text(if (importing) tr("Reading key…", "正在读取密钥…") else tr("Import private key file", "导入私钥文件")) }
+                OutlinedTextField(privateKey, { privateKey = it; error = privateKeyValidationError(it) }, label = { Text(tr("Paste private key", "粘贴私钥")) }, textStyle = mono14(), visualTransformation = PasswordVisualTransformation(), minLines = 2, maxLines = 4, enabled = enabled, shape = TfFieldShape, colors = tfFieldColors(), modifier = Modifier.fillMaxWidth())
+                Text(tr("OpenSSH or PEM private key, up to 256 KiB.", "支持 OpenSSH 或 PEM 格式私钥，最大 256 KiB。"), style = MaterialTheme.typography.bodySmall)
+                OutlinedTextField(passphrase, { passphrase = it; error = null }, label = { Text(tr("Key passphrase (optional)", "密钥口令（可选）")) }, visualTransformation = PasswordVisualTransformation(), singleLine = true, enabled = enabled, shape = TfFieldShape, colors = tfFieldColors(), modifier = Modifier.fillMaxWidth())
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(saveLogin, { saveLogin = it }, enabled = enabled)
-                Text("Save login credentials on this device", Modifier.weight(1f))
+                Text(tr("Save login credentials on this device", "在此设备上保存登录凭据"), Modifier.weight(1f))
             }
-            Text("Saved login credentials are encrypted. Otherwise, you will be asked again when reconnecting.", style = MaterialTheme.typography.bodySmall)
-            TextButton(onClick = { advanced = !advanced }, enabled = enabled) { Text(if (advanced) "Hide advanced settings" else "Advanced settings") }
+            Text(tr("Saved login credentials are encrypted. Otherwise, you will be asked again when reconnecting.", "保存的登录凭据会加密存储；若不保存，下次重连时需要重新输入。"), style = MaterialTheme.typography.bodySmall)
+            TextButton(onClick = { advanced = !advanced }, enabled = enabled) { Text(if (advanced) tr("Hide advanced settings", "隐藏高级设置") else tr("Advanced settings", "高级设置")) }
             if (advanced) {
-                OutlinedTextField(home, { home = it; error = null }, label = { Text("T3 data directory") }, textStyle = mono14(), singleLine = true, enabled = enabled, shape = TfFieldShape, colors = tfFieldColors(), modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(executable, { executable = it; error = null }, label = { Text("T3 executable (optional)") }, textStyle = mono14(), singleLine = true, enabled = enabled, shape = TfFieldShape, colors = tfFieldColors(), modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(home, { home = it; error = null }, label = { Text(tr("T3 data directory", "T3 数据目录")) }, textStyle = mono14(), singleLine = true, enabled = enabled, shape = TfFieldShape, colors = tfFieldColors(), modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(executable, { executable = it; error = null }, label = { Text(tr("T3 executable (optional)", "T3 可执行文件路径（可选）")) }, textStyle = mono14(), singleLine = true, enabled = enabled, shape = TfFieldShape, colors = tfFieldColors(), modifier = Modifier.fillMaxWidth())
             }
-            if (busy) Row(verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(20.dp), color = Tf.colors.accent, strokeWidth = 2.dp); Spacer(Modifier.width(8.dp)); Text(attempt.message.ifBlank { "Testing connection…" }) }
+            if (busy) Row(verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(20.dp), color = Tf.colors.accent, strokeWidth = 2.dp); Spacer(Modifier.width(8.dp)); Text(attempt.message.ifBlank { tr("Testing connection…", "正在测试连接…") }) }
             shownError?.let { Text(it, color = Tf.colors.red, modifier = Modifier.bringIntoViewRequester(errorReveal)) }
         }
     }
@@ -169,10 +169,10 @@ internal fun SshConnectionDialog(busy: Boolean, initial: SshConnectionInput?, di
             ))
         }) {
             if (busy) { CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = Tf.colors.onAccent); Spacer(Modifier.width(8.dp)) }
-            Text(if (busy) "Testing connection…" else "Connect")
+            Text(if (busy) tr("Testing connection…", "正在测试连接…") else tr("Connect", "连接"))
         }
     }
-    val cancel: @Composable () -> Unit = { TextButton(onClick = dismiss) { Text("Cancel", color = Tf.colors.muted) } }
+    val cancel: @Composable () -> Unit = { TextButton(onClick = dismiss) { Text(tr("Cancel", "取消"), color = Tf.colors.muted) } }
     if (wide) SshWideDialog(dismiss, AdaptiveSpec.DialogSshWidth.dp, TfIcons.Terminal, title, scroll, body, confirm, cancel)
     else AlertDialog(onDismissRequest = dismiss, containerColor = Tf.colors.sheet, shape = RoundedCornerShape(28.dp), icon = { Icon(TfIcons.Terminal, null, tint = Tf.colors.accent) }, title = { Text(title) }, text = body, confirmButton = confirm, dismissButton = cancel)
 }
@@ -236,16 +236,17 @@ internal fun SshHostKeyDialog(key: SshHostKey, trust: () -> Unit, cancel: () -> 
     val scroll = rememberScrollState()
     val body: @Composable () -> Unit = {
         Column(Modifier.verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Confirm this fingerprint with the server before sending your login credentials.", color = Tf.colors.muted)
+            Text(tr("Confirm this fingerprint with the server before sending your login credentials.", "在发送登录凭据之前，请先与服务器核对此指纹。"), color = Tf.colors.muted)
             SelectionContainer { Text("${key.host}:${key.port}\n${key.keyType}\n${key.fingerprint}", style = TrefoilType.code, modifier = Modifier.fillMaxWidth().background(Tf.colors.s1, RoundedCornerShape(14.dp)).border(1.dp, Tf.colors.line, RoundedCornerShape(14.dp)).padding(12.dp)) }
-            Text("On the server, compare with:")
+            Text(tr("On the server, compare with:", "在服务器上运行以下命令进行比对："))
             SelectionContainer { Text("for key in /etc/ssh/ssh_host_*_key.pub; do ssh-keygen -lf \"\$key\" -E sha256; done", style = TrefoilType.code, modifier = Modifier.fillMaxWidth().background(Tf.colors.s1, RoundedCornerShape(14.dp)).border(1.dp, Tf.colors.line, RoundedCornerShape(14.dp)).padding(12.dp)) }
-            Text("Trust only if the key type and SHA256 fingerprint match.")
+            Text(tr("Trust only if the key type and SHA256 fingerprint match.", "仅当密钥类型与 SHA256 指纹完全匹配时才选择信任。"))
         }
     }
-    val trustButton: @Composable () -> Unit = { Button(onClick = trust) { Text("Trust and connect") } }
-    val cancelButton: @Composable () -> Unit = { TextButton(onClick = cancel) { Text("Cancel", color = Tf.colors.muted) } }
+    val trustButton: @Composable () -> Unit = { Button(onClick = trust) { Text(tr("Trust and connect", "信任并连接")) } }
+    val cancelButton: @Composable () -> Unit = { TextButton(onClick = cancel) { Text(tr("Cancel", "取消"), color = Tf.colors.muted) } }
     // 520dp from 600dp so the fingerprint and the command do not wrap inside a token; the phone keeps the AlertDialog.
-    if (usesDialog(windowSizeDp().width.value)) SshWideDialog(cancel, AdaptiveSpec.DialogHostKeyWidth.dp, TfIcons.Shield, "Verify SSH host key", scroll, body, trustButton, cancelButton)
-    else AlertDialog(onDismissRequest = cancel, containerColor = Tf.colors.sheet, shape = RoundedCornerShape(28.dp), icon = { Icon(TfIcons.Shield, null, tint = Tf.colors.accent) }, title = { Text("Verify SSH host key") }, text = body, confirmButton = trustButton, dismissButton = cancelButton)
+    val titleText = tr("Verify SSH host key", "验证 SSH 主机密钥")
+    if (usesDialog(windowSizeDp().width.value)) SshWideDialog(cancel, AdaptiveSpec.DialogHostKeyWidth.dp, TfIcons.Shield, titleText, scroll, body, trustButton, cancelButton)
+    else AlertDialog(onDismissRequest = cancel, containerColor = Tf.colors.sheet, shape = RoundedCornerShape(28.dp), icon = { Icon(TfIcons.Shield, null, tint = Tf.colors.accent) }, title = { Text(titleText) }, text = body, confirmButton = trustButton, dismissButton = cancelButton)
 }

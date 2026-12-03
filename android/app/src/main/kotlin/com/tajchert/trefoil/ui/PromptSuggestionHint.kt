@@ -137,14 +137,17 @@ internal fun PromptSuggestionGhost(
     val style = MaterialTheme.typography.bodyLarge
     val lineHeight = with(LocalDensity.current) { style.lineHeight.takeIf { it.isSpecified }?.toDp() } ?: 24.dp
     val travel = with(LocalDensity.current) { PROMPT_SUGGESTION_SWIPE_DP.dp.toPx() * 2 }
+    val suggestedDescription = tr("Suggested message: ${suggestion.text}", "建议消息：${suggestion.text}")
+    val useSuggestionLabel = tr("Use suggestion", "使用建议")
+    val dismissSuggestionLabel = tr("Dismiss suggestion", "忽略建议")
     Row(
         modifier.fillMaxWidth()
             .graphicsLayer { val dx = offset(); translationX = dx; alpha = 1f - (abs(dx) / travel).coerceIn(0f, .6f) }
             .semantics(mergeDescendants = true) {
-                contentDescription = "Suggested message: ${suggestion.text}"
+                contentDescription = suggestedDescription
                 customActions = listOf(
-                    CustomAccessibilityAction("Use suggestion") { onAccept(); true },
-                    CustomAccessibilityAction("Dismiss suggestion") { onDismiss(); true },
+                    CustomAccessibilityAction(useSuggestionLabel) { onAccept(); true },
+                    CustomAccessibilityAction(dismissSuggestionLabel) { onDismiss(); true },
                 )
             }.testTag("prompt-suggestion"),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -154,8 +157,8 @@ internal fun PromptSuggestionGhost(
         Box(Modifier.size(width = 28.dp, height = lineHeight), contentAlignment = Alignment.Center) {
             Box(
                 Modifier.requiredSize(28.dp).clip(CircleShape).background(c.s2).focusRing(CircleShape).handPointer()
-                    .semantics { contentDescription = "Use suggestion" }
-                    .clickable(role = Role.Button, onClickLabel = "Use suggestion", onClick = onAccept),
+                    .semantics { contentDescription = useSuggestionLabel }
+                    .clickable(role = Role.Button, onClickLabel = useSuggestionLabel, onClick = onAccept),
                 contentAlignment = Alignment.Center,
             ) { Icon(TfIcons.Insert, null, Modifier.size(14.dp), tint = c.muted) }
         }

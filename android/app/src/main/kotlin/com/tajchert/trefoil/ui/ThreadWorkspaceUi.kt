@@ -57,7 +57,8 @@ class ThreadWorkspaceUi(
 )
 
 /** The composer note while a missing workspace holds sends (T3 placeholder "Workspace folder missing"). */
-internal const val WORKSPACE_MISSING_SEND_NOTICE = "Workspace folder missing · sending paused"
+internal val WORKSPACE_MISSING_SEND_NOTICE: String
+    get() = l10n("Workspace folder missing · sending paused", "工作区目录缺失 · 已暂停发送")
 
 /** Whether [ui] holds the composer's sends for [threadId] of [environmentId]: its folder is reported gone and no check failed to run. */
 internal fun workspaceBlocksSending(ui: ThreadWorkspaceUi, environmentId: String?, threadId: String?): Boolean =
@@ -100,18 +101,18 @@ internal fun MissingWorkspaceCard(missing: WorkspaceMissing, ui: ThreadWorkspace
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Icon(TfIcons.Alert, null, Modifier.size(16.dp), tint = c.amber)
-                Text("Workspace folder missing", Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.titleSmall)
+                Text(tr("Workspace folder missing", "工作区目录缺失"), Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.titleSmall)
             }
             Text(missing.path, style = TrefoilType.mono, color = c.muted, maxLines = 3, overflow = TextOverflow.Ellipsis)
             Text(
-                if (missing.check == WorkspaceCheck.Failed) "Trefoil could not check the folder, so sending stays on."
-                else "Sending is paused until the folder is back or the thread moves.",
+                if (missing.check == WorkspaceCheck.Failed) tr("Trefoil could not check the folder, so sending stays on.", "Trefoil 无法检查该目录，发送功能保持开启。")
+                else tr("Sending is paused until the folder is back or the thread moves.", "在目录恢复或对话迁移前，发送将保持暂停。"),
                 style = MaterialTheme.typography.bodySmall, color = c.muted,
             )
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (ui.canMove && missing.canChangeProject) WorkspaceButton("Change project", { ui.onOpenSheet(WorkspaceMoveMode.Project) }, enabled = !moving, primary = true)
-                if (ui.canMove) WorkspaceButton("Continue without project", { ui.onOpenSheet(WorkspaceMoveMode.Scratch) }, enabled = !moving, primary = !missing.canChangeProject)
-                WorkspaceButton(if (missing.checking) "Checking…" else "Check again", { ui.onCheckAgain(missing) }, enabled = !missing.checking, primary = false,
+                if (ui.canMove && missing.canChangeProject) WorkspaceButton(tr("Change project", "更改项目"), { ui.onOpenSheet(WorkspaceMoveMode.Project) }, enabled = !moving, primary = true)
+                if (ui.canMove) WorkspaceButton(tr("Continue without project", "无项目继续"), { ui.onOpenSheet(WorkspaceMoveMode.Scratch) }, enabled = !moving, primary = !missing.canChangeProject)
+                WorkspaceButton(if (missing.checking) tr("Checking…", "检查中…") else tr("Check again", "重新检查"), { ui.onCheckAgain(missing) }, enabled = !missing.checking, primary = false,
                     modifier = Modifier.testTag("workspace-check-again"))
             }
         }
@@ -143,34 +144,34 @@ internal fun ThreadWorkspaceContent(projects: List<Project>, thread: ThreadSumma
         else -> choices.firstOrNull { it.project.id == picked && it.selectable }?.let { ThreadWorkspaceTarget.Project(it.project.id) }
     }
     Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp).testTag("thread-workspace"), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(if (scratchMode) "Continue without project" else "Change project", style = MaterialTheme.typography.titleMedium)
-        Text(if (scratchMode) "This thread will continue in an empty folder. Its conversation stays here."
-            else "The conversation stays with the thread. Files stay in their current folder.", style = MaterialTheme.typography.bodySmall, color = c.muted)
+        Text(if (scratchMode) tr("Continue without project", "无项目继续") else tr("Change project", "更改项目"), style = MaterialTheme.typography.titleMedium)
+        Text(if (scratchMode) tr("This thread will continue in an empty folder. Its conversation stays here.", "此对话将在空目录中继续，对话记录会保留。")
+            else tr("The conversation stays with the thread. Files stay in their current folder.", "对话记录会保留在当前对话中，文件仍留在原目录。"), style = MaterialTheme.typography.bodySmall, color = c.muted)
         if (!scratchMode) {
             thread.workspaceCwd(projects.firstOrNull { it.id == thread.projectId })?.let { cwd ->
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text("Current folder", style = TrefoilType.meta, color = c.muted)
+                    Text(tr("Current folder", "当前目录"), style = TrefoilType.meta, color = c.muted)
                     Text(cwd, style = TrefoilType.mono, color = c.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Move to", style = TrefoilType.meta, color = c.muted)
+                Text(tr("Move to", "迁移到"), style = TrefoilType.meta, color = c.muted)
                 choices.forEach { choice ->
-                    WorkspaceChoiceRow(choice.project.title, choice.project.path.takeIf { it.isNotBlank() }, badge = if (choice.current) "Current" else null,
+                    WorkspaceChoiceRow(choice.project.title, choice.project.path.takeIf { it.isNotBlank() }, badge = if (choice.current) tr("Current", "当前") else null,
                         selected = picked == choice.project.id && choice.selectable, enabled = !busy && !sheet.settled && choice.selectable,
                         tag = "workspace-project:${choice.project.id}") { picked = choice.project.id }
                 }
-                if (offersScratch) WorkspaceChoiceRow("Scratch", "An empty folder, outside any project", badge = null, pathDetail = false, selected = picked == SCRATCH_CHOICE,
+                if (offersScratch) WorkspaceChoiceRow(tr("Scratch", "临时工作区"), tr("An empty folder, outside any project", "位于任何项目之外的空目录"), badge = null, pathDetail = false, selected = picked == SCRATCH_CHOICE,
                     enabled = !busy && !sheet.settled, tag = "workspace-scratch") { picked = SCRATCH_CHOICE }
             }
         }
         sheet.error?.let { Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag("workspace-error"), style = MaterialTheme.typography.bodySmall, color = c.red) }
         Row(Modifier.padding(bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (!sheet.settled) {
-                val label = when { busy -> "Moving…"; scratchMode -> "Continue"; else -> "Move thread" }
+                val label = when { busy -> tr("Moving…", "正在迁移…"); scratchMode -> tr("Continue", "继续"); else -> tr("Move thread", "迁移对话") }
                 WorkspaceButton(label, { target?.let { ui.onMove(sheet.id, it) } }, enabled = ui.canMove && !busy && target != null, primary = true)
             }
-            WorkspaceButton(if (sheet.settled) "Close" else "Cancel", { ui.onCloseSheet(sheet.id) }, enabled = true, primary = sheet.settled)
+            WorkspaceButton(if (sheet.settled) tr("Close", "关闭") else tr("Cancel", "取消"), { ui.onCloseSheet(sheet.id) }, enabled = true, primary = sheet.settled)
         }
     }
 }

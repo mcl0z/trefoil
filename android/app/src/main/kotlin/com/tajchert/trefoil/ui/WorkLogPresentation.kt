@@ -69,53 +69,62 @@ internal val ToolActivity.reasoningText: String get() = output?.takeIf { it.isNo
  */
 internal fun summarizeWorkGroup(activities: List<ToolActivity>): WorkGroupSummary {
     val tools = activities.filter { it.kind != "reasoning" }
-    if (activities.isNotEmpty() && tools.isEmpty())
-        return WorkGroupSummary(if (activities.size == 1) "Thought" else "Thought (×${activities.size})", WorkIcon.Reasoning, false)
+    if (activities.isNotEmpty() && tools.isEmpty()) {
+        val label = if (activities.size == 1) {
+            l10n("Thought", "已思考")
+        } else {
+            l10n("Thought (×${activities.size})", "已思考 (×${activities.size})")
+        }
+        return WorkGroupSummary(label, WorkIcon.Reasoning, false)
+    }
     val buckets = LinkedHashMap<WorkAction, MutableList<ToolActivity>>()
     tools.forEach { buckets.getOrPut(it.workAction) { mutableListOf() } += it }
     val summaries = buckets.entries.mapIndexed { index, (action, entries) -> Triple(index, action, entries) }
     val selected = summaries.sortedWith(compareBy({ it.second.priority }, { it.first })).take(2).sortedBy { it.first }
-    val labels = selected.map { (_, action, entries) -> actionLabel(action, entries) }.toMutableList()
     val remaining = tools.size - selected.sumOf { it.third.size }
-    if (remaining > 0) labels += "Performed $remaining other ${if (remaining == 1) "action" else "actions"}"
-    val sentence = labels.mapIndexed { index, label -> if (index == 0) label else label.replaceFirstChar { it.lowercaseChar() } }
-    val summary = if (sentence.size < 3) sentence.joinToString(" and ") else sentence.dropLast(1).joinToString(", ") + ", and " + sentence.last()
+    val enLabels = selected.map { (_, action, entries) -> enActionLabel(action, entries) }.toMutableList()
+    if (remaining > 0) enLabels += "Performed $remaining other ${if (remaining == 1) "action" else "actions"}"
+    val enSentence = enLabels.mapIndexed { index, label -> if (index == 0) label else label.replaceFirstChar { it.lowercaseChar() } }
+    val enSummary = if (enSentence.size < 3) enSentence.joinToString(" and ") else enSentence.dropLast(1).joinToString(", ") + ", and " + enSentence.last()
+    val zhLabels = selected.map { (_, action, entries) -> zhActionLabel(action, entries) }.toMutableList()
+    if (remaining > 0) zhLabels += "执行了另外 $remaining 项操作"
+    val zhSummary = if (zhLabels.size < 3) zhLabels.joinToString("并") else zhLabels.dropLast(1).joinToString("、") + "，并" + zhLabels.last()
     val actions = buckets.keys
     val icon = when {
         actions.size != 1 -> WorkIcon.Mixed
         actions.first() == WorkAction.Other -> if (tools.all { it.kind == "subagent" }) WorkIcon.Agent else WorkIcon.Other
         else -> actions.first().icon
     }
-    return WorkGroupSummary(summary, icon, tools.any { it.displayFailure })
+    return WorkGroupSummary(l10n(enSummary, zhSummary), icon, tools.any { it.displayFailure })
 }
 
 /** Label for a group holding exactly one visible activity (no header): T3 `singleToolCallLabel`, with edits summarised ("Changed 1 file"). */
 internal fun singleWorkLabel(activity: ToolActivity): String {
     if (activity.kind == "system_notice") return activity.noticeMessage
-    if (activity.kind == "reasoning") return thoughtPreview(activity.reasoningText).ifBlank { "Thought" }
+    if (activity.kind == "reasoning") return thoughtPreview(activity.reasoningText).ifBlank { l10n("Thought", "已思考") }
     if (activity.workAction == WorkAction.Edit) return summarizeWorkGroup(listOf(activity)).label
     t3ToolDisplayName(activity, activity.lifecycle)?.let { return it }
-    if (activity.kind == "web_search") return activity.meaningfulTitle?.let(::boundedLabel) ?: "Web search"
+    if (activity.kind == "web_search") return activity.meaningfulTitle?.let(::boundedLabel) ?: l10n("Web search", "网页搜索")
     return workEntryLabel(activity)
 }
 
 /** Label for one row inside an expanded group (T3 `workEntryDisplayLabel`): command text, "Read <path>", file path, search, thought preview, tool title. */
 internal fun workEntryLabel(activity: ToolActivity): String {
     if (activity.kind == "system_notice") return activity.noticeMessage
-    if (activity.kind == "reasoning") return thoughtPreview(activity.reasoningText).ifBlank { "Thought" }
+    if (activity.kind == "reasoning") return thoughtPreview(activity.reasoningText).ifBlank { l10n("Thought", "已思考") }
     t3ToolDisplayName(activity, activity.lifecycle)?.let { return it }
     val command = activity.input?.takeIf { activity.kind == "command_execution" && it.isNotBlank() }
     if (command != null) return commandDisplayText(command)
     val action = activity.workAction
     if (action == WorkAction.CodeSearch || action == WorkAction.WebSearch) searchLabel(activity)?.let { return it }
-    if (action == WorkAction.Read) return activity.readPath?.let { "Read $it" } ?: "Read file"
+    if (action == WorkAction.Read) return activity.readPath?.let { l10n("Read $it", "读取 $it") } ?: l10n("Read file", "读取文件")
     if (activity.kind == "file_change") activity.fileName?.takeIf { it.isNotBlank() }?.let { return it }
     activity.meaningfulTitle?.let { title -> return normalizeCompactToolLabel(title).replaceFirstChar { it.uppercaseChar() } }
     return when (activity.kind) {
-        "command_execution" -> "Command"
-        "file_change" -> "File change"
-        "file_search" -> "Searched files"
-        "web_search" -> "Web search"
+        "command_execution" -> l10n("Command", "命令")
+        "file_change" -> l10n("File change", "文件更改")
+        "file_search" -> l10n("Searched files", "已搜索文件")
+        "web_search" -> l10n("Web search", "网页搜索")
         else -> normalizeCompactToolLabel(activity.title).replaceFirstChar { it.uppercaseChar() }
     }
 }
@@ -138,13 +147,20 @@ internal fun workEntryIcon(activity: ToolActivity): WorkIcon = when (activity.ki
  * a T3 tool's present tense ("Previewing an HTML page"), "Running gradlew" for commands, else the entry label.
  */
 internal fun liveWorkLabel(activity: ToolActivity): String {
-    if (activity.kind == "reasoning") return thoughtPreview(activity.reasoningText).ifBlank { "Thinking" }
+    if (activity.kind == "reasoning") return thoughtPreview(activity.reasoningText).ifBlank { l10n("Thinking", "思考中") }
     val status = activity.lifecycle.let { if (it == Lifecycle.Failed || it == Lifecycle.Declined || it == Lifecycle.Stopped) it else Lifecycle.InProgress }
     t3ToolDisplayName(activity, status)?.let { return it }
     val command = activity.input?.trim()?.takeIf { activity.kind == "command_execution" && it.isNotEmpty() }
     if (command != null) {
-        val verb = when (status) { Lifecycle.Failed -> "Failed"; Lifecycle.Declined -> "Declined"; Lifecycle.Stopped -> "Stopped"; else -> "Running" }
-        return "$verb ${commandProgramName(command) ?: "command"}"
+        val program = commandProgramName(command)
+        val enVerb = when (status) { Lifecycle.Failed -> "Failed"; Lifecycle.Declined -> "Declined"; Lifecycle.Stopped -> "Stopped"; else -> "Running" }
+        val zhLabel = when (status) {
+            Lifecycle.Failed -> if (program != null) "$program 执行失败" else "命令执行失败"
+            Lifecycle.Declined -> if (program != null) "已拒绝执行 $program" else "已拒绝执行命令"
+            Lifecycle.Stopped -> if (program != null) "已停止 $program" else "已停止执行命令"
+            else -> if (program != null) "正在运行 $program" else "正在执行命令"
+        }
+        return l10n("$enVerb ${program ?: "command"}", zhLabel)
     }
     return workEntryLabel(activity)
 }
@@ -232,42 +248,42 @@ private val ToolActivity.lifecycle: Lifecycle get() = when {
     else -> Lifecycle.Unknown
 }
 
-/** T3 MCP tools (subset of shared/t3McpToolPresentation): labels are action, running, completed, object. */
-private class T3Tool(val action: WorkAction, val verb: String, val running: String, val completed: String, val detail: String)
+/** T3 MCP tools (subset of shared/t3McpToolPresentation): labels are action, running, completed, object, zhAction. */
+private class T3Tool(val action: WorkAction, val verb: String, val running: String, val completed: String, val detail: String, val zhAction: String)
 
 private val t3Tools: Map<String, T3Tool> = buildMap {
     fun tool(name: String, action: WorkAction, labels: String) {
-        val (verb, running, completed, detail) = labels.split('|')
-        put(name, T3Tool(action, verb, running, completed, detail))
+        val (verb, running, completed, detail, zhAction) = labels.split('|')
+        put(name, T3Tool(action, verb, running, completed, detail, zhAction))
     }
-    tool("html_preview", WorkAction.HtmlPreview, "Preview|Previewing|Previewed|an HTML page")
-    tool("html_render", WorkAction.HtmlRender, "Render|Rendering|Rendered|an HTML page")
-    tool("preview_status", WorkAction.Browser, "Get|Getting|Got|preview browser status")
-    tool("preview_open", WorkAction.Browser, "Open|Opening|Opened|a page in the preview browser")
-    tool("preview_navigate", WorkAction.Browser, "Navigate|Navigating|Navigated|the preview browser")
-    tool("preview_dialog", WorkAction.Browser, "Respond|Responding|Responded|to a preview browser dialog")
-    tool("preview_snapshot", WorkAction.Browser, "Take a snapshot of|Taking a snapshot of|Took a snapshot of|the preview page")
-    tool("preview_act", WorkAction.Browser, "Use|Using|Used|the preview browser")
-    tool("preview_click", WorkAction.Browser, "Click|Clicking|Clicked|in the preview browser")
-    tool("preview_press", WorkAction.Browser, "Press|Pressing|Pressed|a key in the preview browser")
-    tool("preview_type", WorkAction.Browser, "Type|Typing|Typed|in the preview browser")
-    tool("preview_hover", WorkAction.Browser, "Hover|Hovering|Hovered|in the preview browser")
-    tool("preview_select", WorkAction.Browser, "Choose|Choosing|Chose|an option in the preview browser")
-    tool("preview_drag", WorkAction.Browser, "Drag|Dragging|Dragged|in the preview browser")
-    tool("preview_upload", WorkAction.Browser, "Upload|Uploading|Uploaded|files to the preview browser")
-    tool("preview_scroll", WorkAction.Browser, "Scroll|Scrolling|Scrolled|the preview browser")
-    tool("preview_resize", WorkAction.Browser, "Resize|Resizing|Resized|the preview browser")
-    tool("preview_evaluate", WorkAction.Browser, "Evaluate|Evaluating|Evaluated|script in the preview browser")
-    tool("preview_wait_for", WorkAction.Browser, "Wait|Waiting|Waited|for the preview page")
-    tool("preview_set_appearance", WorkAction.Browser, "Set|Setting|Set|preview browser appearance")
-    tool("preview_recording_start", WorkAction.Browser, "Start|Starting|Started|recording the preview browser")
-    tool("preview_recording_stop", WorkAction.Browser, "Stop|Stopping|Stopped|recording the preview browser")
-    tool("t3_preview_list", WorkAction.Browser, "List|Listing|Listed|preview tabs")
-    tool("t3_preview_close", WorkAction.Browser, "Close|Closing|Closed|a preview tab")
-    tool("device_list", WorkAction.Device, "List|Listing|Listed|simulators and emulators")
-    tool("device_open", WorkAction.Device, "Open|Opening|Opened|a device in the Device panel")
-    tool("device_screenshot", WorkAction.Device, "Take a screenshot of|Taking a screenshot of|Took a screenshot of|the device")
-    tool("device_close", WorkAction.Device, "Close|Closing|Closed|a device")
+    tool("html_preview", WorkAction.HtmlPreview, "Preview|Previewing|Previewed|an HTML page|预览 HTML 页面")
+    tool("html_render", WorkAction.HtmlRender, "Render|Rendering|Rendered|an HTML page|渲染 HTML 页面")
+    tool("preview_status", WorkAction.Browser, "Get|Getting|Got|preview browser status|获取预览浏览器状态")
+    tool("preview_open", WorkAction.Browser, "Open|Opening|Opened|a page in the preview browser|在预览浏览器中打开页面")
+    tool("preview_navigate", WorkAction.Browser, "Navigate|Navigating|Navigated|the preview browser|导航预览浏览器")
+    tool("preview_dialog", WorkAction.Browser, "Respond|Responding|Responded|to a preview browser dialog|响应预览浏览器弹窗")
+    tool("preview_snapshot", WorkAction.Browser, "Take a snapshot of|Taking a snapshot of|Took a snapshot of|the preview page|拍摄预览页面快照")
+    tool("preview_act", WorkAction.Browser, "Use|Using|Used|the preview browser|操作预览浏览器")
+    tool("preview_click", WorkAction.Browser, "Click|Clicking|Clicked|in the preview browser|在预览浏览器中点击")
+    tool("preview_press", WorkAction.Browser, "Press|Pressing|Pressed|a key in the preview browser|在预览浏览器中按键")
+    tool("preview_type", WorkAction.Browser, "Type|Typing|Typed|in the preview browser|在预览浏览器中输入")
+    tool("preview_hover", WorkAction.Browser, "Hover|Hovering|Hovered|in the preview browser|在预览浏览器中悬停")
+    tool("preview_select", WorkAction.Browser, "Choose|Choosing|Chose|an option in the preview browser|在预览浏览器中选择选项")
+    tool("preview_drag", WorkAction.Browser, "Drag|Dragging|Dragged|in the preview browser|在预览浏览器中拖拽")
+    tool("preview_upload", WorkAction.Browser, "Upload|Uploading|Uploaded|files to the preview browser|向预览浏览器上传文件")
+    tool("preview_scroll", WorkAction.Browser, "Scroll|Scrolling|Scrolled|the preview browser|滚动预览浏览器")
+    tool("preview_resize", WorkAction.Browser, "Resize|Resizing|Resized|the preview browser|调整预览浏览器大小")
+    tool("preview_evaluate", WorkAction.Browser, "Evaluate|Evaluating|Evaluated|script in the preview browser|在预览浏览器中执行脚本")
+    tool("preview_wait_for", WorkAction.Browser, "Wait|Waiting|Waited|for the preview page|等待预览页面")
+    tool("preview_set_appearance", WorkAction.Browser, "Set|Setting|Set|preview browser appearance|设置预览浏览器外观")
+    tool("preview_recording_start", WorkAction.Browser, "Start|Starting|Started|recording the preview browser|开始录制预览浏览器")
+    tool("preview_recording_stop", WorkAction.Browser, "Stop|Stopping|Stopped|recording the preview browser|停止录制预览浏览器")
+    tool("t3_preview_list", WorkAction.Browser, "List|Listing|Listed|preview tabs|列出预览标签页")
+    tool("t3_preview_close", WorkAction.Browser, "Close|Closing|Closed|a preview tab|关闭预览标签页")
+    tool("device_list", WorkAction.Device, "List|Listing|Listed|simulators and emulators|列出模拟器与仿真器")
+    tool("device_open", WorkAction.Device, "Open|Opening|Opened|a device in the Device panel|在设备面板中打开设备")
+    tool("device_screenshot", WorkAction.Device, "Take a screenshot of|Taking a screenshot of|Took a screenshot of|the device|截取设备屏幕")
+    tool("device_close", WorkAction.Device, "Close|Closing|Closed|a device|关闭设备")
 }
 
 private val t3ServerAliases = setOf("t3-code", "t3_code", "t3code", "t3-code-direct", "t3_code_direct")
@@ -296,7 +312,15 @@ private fun t3ToolDisplayName(activity: ToolActivity, status: Lifecycle): String
         Lifecycle.Declined -> "Declined to ${tool.verb.lowercase()}"
         Lifecycle.Stopped -> "Stopped ${tool.running.lowercase()}"
     }
-    return "$verb ${tool.detail}"
+    val zhRunning = if (tool.zhAction.startsWith("在")) "正在${tool.zhAction.removePrefix("在")}" else "正在${tool.zhAction}"
+    val zhLabel = when (status) {
+        Lifecycle.InProgress -> zhRunning
+        Lifecycle.Completed, Lifecycle.Unknown -> "已${tool.zhAction}"
+        Lifecycle.Failed -> "${tool.zhAction}失败"
+        Lifecycle.Declined -> "已拒绝${tool.zhAction}"
+        Lifecycle.Stopped -> "已停止${tool.zhAction}"
+    }
+    return l10n("$verb ${tool.detail}", zhLabel)
 }
 
 private val readTitle = Regex("""^(?:read|read_file|read file)$""", RegexOption.IGNORE_CASE)
@@ -320,7 +344,7 @@ private val ToolActivity.workAction: WorkAction get() {
     }
 }
 
-private fun actionLabel(action: WorkAction, entries: List<ToolActivity>): String {
+private fun enActionLabel(action: WorkAction, entries: List<ToolActivity>): String {
     fun count(n: Int, one: String, many: String) = "$n ${if (n == 1) one else many}"
     return when (action) {
         WorkAction.Read -> "Read ${count(entries.size, "file", "files")}"
@@ -348,6 +372,29 @@ private fun actionLabel(action: WorkAction, entries: List<ToolActivity>): String
     }
 }
 
+private fun zhActionLabel(action: WorkAction, entries: List<ToolActivity>): String = when (action) {
+    WorkAction.Read -> "读取了 ${entries.size} 个文件"
+    WorkAction.Edit -> {
+        val named = entries.mapNotNull { it.fileName?.takeIf(String::isNotBlank) }
+        "修改了 ${named.toSet().size + entries.size - named.size} 个文件"
+    }
+    WorkAction.Command -> "执行了 ${entries.size} 条命令"
+    WorkAction.CodeSearch -> "搜索代码 ${entries.size} 次"
+    WorkAction.WebSearch -> "网页搜索 ${entries.size} 次"
+    WorkAction.Other -> "使用了 ${entries.size} 个工具"
+    WorkAction.HtmlPreview, WorkAction.HtmlRender, WorkAction.Browser, WorkAction.Device -> {
+        val completed = entries.filter { it.lifecycle == Lifecycle.Completed }
+        val n = completed.ifEmpty { entries }.size
+        val done = completed.isNotEmpty()
+        when (action) {
+            WorkAction.HtmlPreview -> if (done) "预览了 $n 个 HTML 页面" else "尝试预览 $n 个 HTML 页面"
+            WorkAction.HtmlRender -> if (done) "渲染了 $n 个 HTML 页面" else "尝试渲染 $n 个 HTML 页面"
+            WorkAction.Browser -> if (done) "使用了浏览器 $n 次" else "尝试使用浏览器 $n 次"
+            else -> if (done) "使用了设备控制 $n 次" else "尝试使用设备控制 $n 次"
+        }
+    }
+}
+
 /** A title the server or provider supplied, not Trefoil's `kind.replace('_', ' ')` fallback. */
 private val ToolActivity.meaningfulTitle: String? get() =
     title.trim().takeIf { it.isNotEmpty() && it.replace(' ', '_') != kind }
@@ -355,7 +402,7 @@ private val ToolActivity.meaningfulTitle: String? get() =
 private fun searchLabel(activity: ToolActivity): String? {
     activity.meaningfulTitle?.takeIf { !searchToolTitle.matches(it) }?.let { return boundedLabel(it) }
     val query = activity.input?.let { input -> jsonStrings(input, listOf("pattern", "query", "glob")) ?: input.trim().takeIf { it.isNotEmpty() && !it.startsWith("{") } }
-    return query?.let { boundedLabel("Searched $it") }
+    return query?.let { boundedLabel(l10n("Searched $it", "已搜索 $it")) }
 }
 
 /** Read target: the server's `Read <path>` title, a `file_path`/`path` input field, or the viewed image path. */

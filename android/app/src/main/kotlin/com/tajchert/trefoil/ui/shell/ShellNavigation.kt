@@ -58,6 +58,7 @@ import com.tajchert.trefoil.ui.machineStatus
 import com.tajchert.trefoil.ui.tightestLimitPercent
 import com.tajchert.trefoil.ui.adaptive.handPointer
 import com.tajchert.trefoil.ui.adaptive.focusRing
+import com.tajchert.trefoil.ui.tr
 
 /** Everything the rail and the drawer show; both render the same destinations and machine actions. */
 internal class ShellNavModel(
@@ -98,13 +99,14 @@ internal fun BadgeText(text: String) {
 internal fun ShellNavigationRail(model: ShellNavModel, modifier: Modifier = Modifier) {
     val c = Tf.colors
     val entries = model.entries
-    Box(modifier.width(AdaptiveSpec.RailWidth.dp).fillMaxHeight().background(c.rail).paneGroup("Navigation", PaneOrder.Navigation)) {
+    Box(modifier.width(AdaptiveSpec.RailWidth.dp).fillMaxHeight().background(c.rail).paneGroup(tr("Navigation", "导航"), PaneOrder.Navigation)) {
         NavigationRail(
             modifier = Modifier.fillMaxSize(), containerColor = c.rail, contentColor = c.text, windowInsets = RailInsets,
             header = {
-                TfTooltip("Threads") {
-                    Box(Modifier.size(48.dp, 40.dp).clip(RoundedCornerShape(12.dp)).focusRing().handPointer().clickable(role = Role.Button, onClickLabel = "Show threads", onClick = model.onThreads)
-                        .semantics { contentDescription = "Trefoil, show threads" }, contentAlignment = Alignment.Center) {
+                val trefoilShowThreads = tr("Trefoil, show threads", "Trefoil，显示对话")
+                TfTooltip(tr("Threads", "对话")) {
+                    Box(Modifier.size(48.dp, 40.dp).clip(RoundedCornerShape(12.dp)).focusRing().handPointer().clickable(role = Role.Button, onClickLabel = tr("Show threads", "显示对话"), onClick = model.onThreads)
+                        .semantics { contentDescription = trefoilShowThreads }, contentAlignment = Alignment.Center) {
                         TrefoilMark(Modifier.size(28.dp), color = c.accent)
                     }
                 }
@@ -116,20 +118,22 @@ internal fun ShellNavigationRail(model: ShellNavModel, modifier: Modifier = Modi
             // machine switcher below stay pinned, and the section takes whatever room is left.
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                val needYouState = if (model.needsYou > 0) tr("${model.needsYou} need you", "${model.needsYou} 个需要处理") else null
                 NavigationRailItem(model.selected(ShellDestination.Threads), model.onThreads, colors = colors,
                     icon = { CountBadge(model.needsYou, c.amber) { Icon(TfIcons.Threads, null, Modifier.size(22.dp)) } },
-                    label = { RailLabel("Threads") },
-                    modifier = Modifier.semantics { if (model.needsYou > 0) stateDescription = "${model.needsYou} need you" })
+                    label = { RailLabel(tr("Threads", "对话")) },
+                    modifier = Modifier.semantics { if (needYouState != null) stateDescription = needYouState })
                 if (entries.screens) NavigationRailItem(model.selected(ShellDestination.Screens), { model.actions.onScreens?.invoke() }, enabled = entries.screensEnabled,
-                    colors = colors, icon = { Icon(TfIcons.Screens, null, Modifier.size(22.dp)) }, label = { RailLabel("Screens") })
+                    colors = colors, icon = { Icon(TfIcons.Screens, null, Modifier.size(22.dp)) }, label = { RailLabel(tr("Screens", "屏幕")) })
+                val forwardedState = if (model.forwards > 0) tr("${model.forwards} forwarded", "已转发 ${model.forwards} 个") else null
                 if (entries.servers) NavigationRailItem(model.selected(ShellDestination.Servers), { model.actions.onDevServers?.invoke() }, enabled = entries.serversEnabled,
                     colors = colors, icon = { CountBadge(model.forwards, c.accent) { Icon(TfIcons.Globe, null, Modifier.size(22.dp)) } },
-                    label = { RailLabel("Servers") },
-                    modifier = Modifier.semantics { if (model.forwards > 0) stateDescription = "${model.forwards} forwarded" })
+                    label = { RailLabel(tr("Servers", "服务")) },
+                    modifier = Modifier.semantics { if (forwardedState != null) stateDescription = forwardedState })
                 if (entries.issues) NavigationRailItem(model.selected(ShellDestination.Issues), { model.actions.onIssues?.invoke() }, enabled = entries.issuesEnabled,
-                    colors = colors, icon = { Icon(TfIcons.Issues, null, Modifier.size(22.dp)) }, label = { RailLabel("Issues") })
+                    colors = colors, icon = { Icon(TfIcons.Issues, null, Modifier.size(22.dp)) }, label = { RailLabel(tr("Issues", "议题")) })
                 if (entries.usage) NavigationRailItem(model.selected(ShellDestination.Usage), { model.actions.onUsage?.invoke() }, colors = colors,
-                    icon = { UsageIcon(model.limitPercent, model.selected(ShellDestination.Usage)) }, label = { RailLabel("Usage") },
+                    icon = { UsageIcon(model.limitPercent, model.selected(ShellDestination.Usage)) }, label = { RailLabel(tr("Usage", "用量")) },
                     modifier = Modifier.semantics { stateDescription = limitChipDescription(model.limitPercent) })
             }
             HorizontalDivider(Modifier.width(32.dp).padding(bottom = 4.dp), color = c.line)
@@ -170,9 +174,10 @@ private fun CountBadge(count: Int, color: Color, content: @Composable () -> Unit
 @Composable
 private fun NewThreadRailButton(enabled: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val c = Tf.colors
-    TfTooltip(tooltipWithShortcut("New thread", ShortcutId.NewThread)) {
+    val label = tr("New thread", "新建对话")
+    TfTooltip(tooltipWithShortcut(label, ShortcutId.NewThread)) {
         Surface(onClick = onClick, enabled = enabled, shape = RoundedCornerShape(16.dp), color = if (enabled) c.accent else c.s2,
-            contentColor = if (enabled) c.onAccent else c.muted, modifier = modifier.size(56.dp).focusRing(RoundedCornerShape(16.dp)).handPointer(enabled).semantics { contentDescription = "New thread" }) {
+            contentColor = if (enabled) c.onAccent else c.muted, modifier = modifier.size(56.dp).focusRing(RoundedCornerShape(16.dp)).handPointer(enabled).semantics { contentDescription = label }) {
             Box(contentAlignment = Alignment.Center) { Icon(TfIcons.Plus, null, Modifier.size(24.dp)) }
         }
     }
@@ -217,7 +222,7 @@ private fun MachineSwitcher(model: ShellNavModel) {
     Box {
         TfTooltip(tooltipWithShortcut("${environment.name} · ${status.label}", ShortcutId.MachineSwitcher)) {
             Column(Modifier.width(72.dp).heightIn(min = 56.dp).clip(RoundedCornerShape(12.dp))
-                .focusRing().handPointer().clickable(role = Role.Button, onClickLabel = "Switch machine") { open = true }
+                .focusRing().handPointer().clickable(role = Role.Button, onClickLabel = tr("Switch machine", "切换设备")) { open = true }
                 .semantics(mergeDescendants = true) { contentDescription = environment.name; stateDescription = status.label }
                 .padding(vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Box(Modifier.size(44.dp)) {
@@ -250,19 +255,20 @@ internal fun ColumnScope.MachineMenuItems(model: ShellNavModel, close: () -> Uni
     machines.forEach { environment ->
         val current = environment.id == active?.id
         val status = if (current) machineStatus(state) else machineStatus(environment, state, model.probes)
+        val currentMachineDesc = tr("${status.label}, current machine", "${status.label}，当前设备")
         DropdownMenuItem(
             text = { Text(environment.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
             leadingIcon = { Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) { MachineStatusIndicator(status) } },
             trailingIcon = if (current) ({ Icon(TfIcons.Check, null, Modifier.size(18.dp), tint = c.accent) }) else null,
             enabled = !state.busy || current,
-            modifier = Modifier.semantics { stateDescription = if (current) "${status.label}, current machine" else status.label },
+            modifier = Modifier.semantics { stateDescription = if (current) currentMachineDesc else status.label },
             onClick = { close(); if (!current) model.onSelectMachine(environment) },
         )
     }
     if (machines.isNotEmpty()) HorizontalDivider(Modifier.padding(vertical = 4.dp))
-    DropdownMenuItem(text = { Text("Manage machines & routes…") }, leadingIcon = { Icon(TfIcons.Desktop, null, Modifier.size(20.dp)) },
+    DropdownMenuItem(text = { Text(tr("Manage machines & routes…", "管理设备与路线…")) }, leadingIcon = { Icon(TfIcons.Desktop, null, Modifier.size(20.dp)) },
         onClick = { close(); model.actions.onMachines() })
-    DropdownMenuItem(text = { Text("Connect machine") }, enabled = model.entries.connectEnabled, leadingIcon = { Icon(TfIcons.Plus, null, Modifier.size(20.dp)) },
+    DropdownMenuItem(text = { Text(tr("Connect machine", "连接设备")) }, enabled = model.entries.connectEnabled, leadingIcon = { Icon(TfIcons.Plus, null, Modifier.size(20.dp)) },
         onClick = { close(); model.actions.onConnectMachine() })
 }
 
@@ -270,11 +276,11 @@ internal fun ColumnScope.MachineMenuItems(model: ShellNavModel, close: () -> Uni
 private fun AppMenuButton(model: ShellNavModel) {
     var open by remember { mutableStateOf(false) }
     Box(Modifier.padding(top = 4.dp)) {
-        TfIconButton(TfIcons.More, "More", { open = true }, iconSize = 22.dp, tint = Tf.colors.muted)
+        TfIconButton(TfIcons.More, tr("More", "更多"), { open = true }, iconSize = 22.dp, tint = Tf.colors.muted)
         DropdownMenu(open, { open = false }) {
             ShellMenuItems(model.state, model.actions) { open = false }
             model.onShortcuts?.let { show ->
-                DropdownMenuItem(text = { Text("Keyboard shortcuts") }, trailingIcon = { shortcutHint(ShortcutId.ShowShortcuts)?.let { Text(it, style = TrefoilType.meta, color = Tf.colors.muted) } },
+                DropdownMenuItem(text = { Text(tr("Keyboard shortcuts", "键盘快捷键")) }, trailingIcon = { shortcutHint(ShortcutId.ShowShortcuts)?.let { Text(it, style = TrefoilType.meta, color = Tf.colors.muted) } },
                     onClick = { open = false; show() })
             }
         }
@@ -286,7 +292,8 @@ private fun AppMenuButton(model: ShellNavModel) {
 internal fun ShellDrawerSheet(model: ShellNavModel, drawerState: DrawerState, close: () -> Unit) {
     val c = Tf.colors
     val entries = model.entries
-    ModalDrawerSheet(drawerState, Modifier.width(300.dp).semantics { paneTitle = "Navigation" }, drawerContainerColor = c.sheet, drawerContentColor = c.text) {
+    val navTitle = tr("Navigation", "导航")
+    ModalDrawerSheet(drawerState, Modifier.width(300.dp).semantics { paneTitle = navTitle }, drawerContainerColor = c.sheet, drawerContentColor = c.text) {
         Column(Modifier.fillMaxHeight().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 12.dp)) {
             Row(Modifier.padding(start = 16.dp, top = 8.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 TrefoilMark(Modifier.size(28.dp), color = c.accent)
@@ -298,26 +305,28 @@ internal fun ShellDrawerSheet(model: ShellNavModel, drawerState: DrawerState, cl
                 selectedBadgeColor = c.text, unselectedBadgeColor = c.muted,
             )
             fun go(action: (() -> Unit)?): () -> Unit = { close(); action?.invoke() }
-            DrawerItem("Threads", TfIcons.Threads, model.selected(ShellDestination.Threads), true, colors, go(model.onThreads),
-                badge = model.needsYou.takeIf { it > 0 }?.let { n -> { DrawerCount(n, c.amber) } }, state = model.needsYou.takeIf { it > 0 }?.let { "$it need you" })
-            if (entries.screens) DrawerItem("Screens", TfIcons.Screens, model.selected(ShellDestination.Screens), entries.screensEnabled, colors, go(model.actions.onScreens))
-            if (entries.servers) DrawerItem("Servers", TfIcons.Globe, model.selected(ShellDestination.Servers), entries.serversEnabled, colors, go(model.actions.onDevServers),
-                badge = model.forwards.takeIf { it > 0 }?.let { n -> { DrawerCount(n, c.accent) } }, state = model.forwards.takeIf { it > 0 }?.let { "$it forwarded" })
-            if (entries.issues) DrawerItem("Issues", TfIcons.Issues, model.selected(ShellDestination.Issues), entries.issuesEnabled, colors, go(model.actions.onIssues))
-            if (entries.usage) DrawerItem("Usage", TfIcons.Gauge, model.selected(ShellDestination.Usage), true, colors, go(model.actions.onUsage),
+            val needsYouState = model.needsYou.takeIf { it > 0 }?.let { tr("$it need you", "$it 个需要处理") }
+            val forwardsState = model.forwards.takeIf { it > 0 }?.let { tr("$it forwarded", "已转发 $it 个") }
+            DrawerItem(tr("Threads", "对话"), TfIcons.Threads, model.selected(ShellDestination.Threads), true, colors, go(model.onThreads),
+                badge = model.needsYou.takeIf { it > 0 }?.let { n -> { DrawerCount(n, c.amber) } }, state = needsYouState)
+            if (entries.screens) DrawerItem(tr("Screens", "屏幕"), TfIcons.Screens, model.selected(ShellDestination.Screens), entries.screensEnabled, colors, go(model.actions.onScreens))
+            if (entries.servers) DrawerItem(tr("Servers", "服务"), TfIcons.Globe, model.selected(ShellDestination.Servers), entries.serversEnabled, colors, go(model.actions.onDevServers),
+                badge = model.forwards.takeIf { it > 0 }?.let { n -> { DrawerCount(n, c.accent) } }, state = forwardsState)
+            if (entries.issues) DrawerItem(tr("Issues", "议题"), TfIcons.Issues, model.selected(ShellDestination.Issues), entries.issuesEnabled, colors, go(model.actions.onIssues))
+            if (entries.usage) DrawerItem(tr("Usage", "用量"), TfIcons.Gauge, model.selected(ShellDestination.Usage), true, colors, go(model.actions.onUsage),
                 badge = model.limitPercent?.let { p -> { Text("$p%", style = TrefoilType.meta, color = limitSeverity(p).color(c)) } }, state = limitChipDescription(model.limitPercent))
             HorizontalDivider(Modifier.padding(vertical = 8.dp), color = c.line)
-            Text("Machines", style = TrefoilType.meta, color = c.muted, modifier = Modifier.padding(start = 16.dp, top = 4.dp, bottom = 4.dp).semantics { heading() })
+            Text(tr("Machines", "设备"), style = TrefoilType.meta, color = c.muted, modifier = Modifier.padding(start = 16.dp, top = 4.dp, bottom = 4.dp).semantics { heading() })
             MachineMenuItems(model, close)
             val actions = model.actions
             if (actions.onKeepConnectedChange != null || actions.onAgentNotificationsChange != null || actions.onDisconnect != null) HorizontalDivider(Modifier.padding(vertical = 4.dp), color = c.line)
-            if (actions.onKeepConnectedChange != null) DropdownMenuItem(text = { Text("Keep connected in background") },
+            if (actions.onKeepConnectedChange != null) DropdownMenuItem(text = { Text(tr("Keep connected in background", "后台保持连接")) },
                 trailingIcon = { Checkbox(checked = actions.keepConnected, onCheckedChange = null) },
                 onClick = { close(); actions.onKeepConnectedChange.invoke(!actions.keepConnected) })
-            if (actions.onAgentNotificationsChange != null) DropdownMenuItem(text = { Text("Notify about agent activity") },
+            if (actions.onAgentNotificationsChange != null) DropdownMenuItem(text = { Text(tr("Notify about agent activity", "开启代理通知")) },
                 trailingIcon = { Checkbox(checked = actions.agentNotifications, onCheckedChange = null) },
                 onClick = { close(); actions.onAgentNotificationsChange.invoke(!actions.agentNotifications) })
-            if (actions.onDisconnect != null) DropdownMenuItem(text = { Text("Disconnect machine") },
+            if (actions.onDisconnect != null) DropdownMenuItem(text = { Text(tr("Disconnect machine", "断开设备连接")) },
                 leadingIcon = { Icon(TfIcons.Disconnect, null, Modifier.size(20.dp)) }, onClick = { close(); actions.onDisconnect.invoke() })
         }
     }
@@ -364,8 +373,8 @@ internal fun ParentBackButton(otherNeedsYou: Int, onClick: () -> Unit) {
 @Composable
 internal fun ShowThreadListButton(needsYou: Int, onClick: () -> Unit) {
     val c = Tf.colors
-    val label = if (needsYou > 0) "Show thread list, $needsYou need you" else "Show thread list"
-    TfTooltip(tooltipWithShortcut("Show thread list", ShortcutId.ToggleThreadList)) {
+    val label = if (needsYou > 0) tr("Show thread list, $needsYou need you", "显示对话列表，$needsYou 个需要处理") else tr("Show thread list", "显示对话列表")
+    TfTooltip(tooltipWithShortcut(tr("Show thread list", "显示对话列表"), ShortcutId.ToggleThreadList)) {
         IconButton(onClick = onClick, modifier = Modifier.size(48.dp)) {
             BadgedBox(badge = {
                 if (needsYou > 0) Badge(Modifier.clearAndSetSemantics {}, containerColor = c.amber, contentColor = c.onAccent) { BadgeText(if (needsYou > 9) "9+" else needsYou.toString()) }

@@ -51,9 +51,9 @@ internal fun threadConnectionIndicator(thread: ThreadSummary, connection: Connec
     if (!held && status !in setOf("preparing", "queued", "starting", "running", "waiting")) return null
     return when (connection) {
         ConnectionStatus.Connected -> null
-        ConnectionStatus.Connecting -> ThreadIndicator("Connecting", "connecting")
-        ConnectionStatus.Reconnecting -> ThreadIndicator("Reconnecting", "reconnecting")
-        ConnectionStatus.Disconnected, ConnectionStatus.Error -> ThreadIndicator("Offline", "offline")
+        ConnectionStatus.Connecting -> ThreadIndicator(l10n("Connecting", "连接中"), "connecting")
+        ConnectionStatus.Reconnecting -> ThreadIndicator(l10n("Reconnecting", "重连中"), "reconnecting")
+        ConnectionStatus.Disconnected, ConnectionStatus.Error -> ThreadIndicator(l10n("Offline", "离线"), "offline")
     }
 }
 
@@ -63,15 +63,15 @@ internal fun threadIndicator(thread: ThreadSummary, connection: ConnectionStatus
     val status = (if (thread.completionHeldBackgroundWork && thread.status != "failed") "idle" else thread.activityRunStatus ?: thread.status).lowercase(Locale.ROOT)
     val offline = threadConnectionIndicator(thread, connection)
     return when {
-        requests.any { it.contains("approval") } || status.contains("approval") -> ThreadIndicator("Needs approval", "attention")
-        requests.any { it.contains("input") } || status in setOf("waiting_for_input", "awaiting_input") -> ThreadIndicator("Needs input", "input")
-        requests.isNotEmpty() -> ThreadIndicator("Needs attention", "attention")
+        requests.any { it.contains("approval") } || status.contains("approval") -> ThreadIndicator(l10n("Needs approval", "需要批准"), "attention")
+        requests.any { it.contains("input") } || status in setOf("waiting_for_input", "awaiting_input") -> ThreadIndicator(l10n("Needs input", "需要输入"), "input")
+        requests.isNotEmpty() -> ThreadIndicator(l10n("Needs attention", "需要处理"), "attention")
         offline != null -> offline
-        thread.blockedOnThreadWait == true -> ThreadIndicator("Waiting", "waiting")
-        status in setOf("preparing", "queued", "starting", "running", "waiting", "working", "streaming") -> ThreadIndicator(if (status == "queued") "Queued" else "Working", "working")
-        status in setOf("failed", "error", "interrupted") -> ThreadIndicator(if (status == "interrupted") "Interrupted" else "Failed", "error")
-        status == "idle" -> ThreadIndicator("Waiting", "waiting")
-        else -> ThreadIndicator("Ready", "ready")
+        thread.blockedOnThreadWait == true -> ThreadIndicator(l10n("Waiting", "等待中"), "waiting")
+        status in setOf("preparing", "queued", "starting", "running", "waiting", "working", "streaming") -> ThreadIndicator(if (status == "queued") l10n("Queued", "排队中") else l10n("Working", "处理中"), "working")
+        status in setOf("failed", "error", "interrupted") -> ThreadIndicator(if (status == "interrupted") l10n("Interrupted", "已中断") else l10n("Failed", "失败"), "error")
+        status == "idle" -> ThreadIndicator(l10n("Waiting", "等待中"), "waiting")
+        else -> ThreadIndicator(l10n("Ready", "就绪"), "ready")
     }
 }
 private fun timestamp(value: String?): Long = runCatching { Instant.parse(value).toEpochMilli() }.getOrDefault(0)
@@ -79,7 +79,13 @@ internal fun relativeThreadTime(value: String?, now: Long = System.currentTimeMi
     val time = timestamp(value)
     if (time == 0L) return ""
     val minutes = ((now - time).coerceAtLeast(0) / 60_000)
-    return when { minutes < 1 -> "now"; minutes < 60 -> "${minutes}m"; minutes < 1440 -> "${minutes / 60}h"; minutes < 10080 -> "${minutes / 1440}d"; else -> "${minutes / 10080}w" }
+    return when {
+        minutes < 1 -> l10n("now", "刚刚")
+        minutes < 60 -> l10n("${minutes}m", "${minutes}分钟前")
+        minutes < 1440 -> l10n("${minutes / 60}h", "${minutes / 60}小时前")
+        minutes < 10080 -> l10n("${minutes / 1440}d", "${minutes / 1440}天前")
+        else -> l10n("${minutes / 10080}w", "${minutes / 10080}周前")
+    }
 }
 /**
  * T3 hides child conversations before searching, counting or partitioning its lists, and the copy a moved thread left in

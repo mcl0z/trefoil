@@ -52,7 +52,7 @@ import com.tajchert.trefoil.ui.adaptive.focusRing
 /* ---------- Messages ---------- */
 
 @Composable
-internal fun MessageRow(message: ConversationMessage, stacked: Boolean, showMetadata: Boolean) {
+internal fun MessageRow(message: ConversationMessage, stacked: Boolean, showMetadata: Boolean, showStreamingIndicator: Boolean = true) {
     val c = Tf.colors
     val user = message.role == "user"
     val clipboard = LocalClipboardManager.current
@@ -76,25 +76,25 @@ internal fun MessageRow(message: ConversationMessage, stacked: Boolean, showMeta
             MarkdownContent(message.text, Modifier.fillMaxWidth(), streaming = message.streaming, streamingId = message.id)
         }
         MessageFileCards(message, cardWidth, excludePaths = inlineImagePaths)
-        if (message.streaming) {
+        if (message.streaming && showStreamingIndicator) {
             val animationsOff = rememberAnimationsOff()
             LiveStatusShimmerRow(
-                snapshot = LiveStatusSnapshot(label = "Writing…"),
+                snapshot = LiveStatusSnapshot(label = tr("Writing…", "正在回复…")),
                 modifier = Modifier.padding(top = 10.dp),
                 style = TrefoilType.meta,
                 baseColor = c.blue,
                 leading = { WorkingSpinner(size = 14.dp, animated = !animationsOff) },
             )
-        } else if (showMetadata) {
+        } else if (!message.streaming && showMetadata) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 val time = messageTime(message.updatedAt ?: message.createdAt)
                 time?.let { Text((if (!user) "T3 · " else "") + it, Modifier.padding(top = 6.dp, end = if (user) 4.dp else 0.dp), style = TrefoilType.meta.copy(fontSize = 12.sp), color = c.muted) }
                 // Wide column: with no timestamp in front, pull the 48dp button left so its glyph lines up with the prose edge (the hit area keeps its size).
                 if (!user) Box(if (layout.wide && time == null) Modifier.offset(x = (-16).dp) else Modifier) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        TfIconButton(Icons.Default.ContentCopy, "Copy response", { clipboard.setText(AnnotatedString(message.text)) }, iconSize = 15.dp, tint = c.muted)
+                        TfIconButton(Icons.Default.ContentCopy, tr("Copy response", "复制回复"), { clipboard.setText(AnnotatedString(message.text)) }, iconSize = 15.dp, tint = c.muted)
                         if (message.text.isNotBlank()) { val context = androidx.compose.ui.platform.LocalContext.current
-                            TfIconButton(Icons.Default.Share, "Share response", { shareText(context, message.text) }, iconSize = 15.dp, tint = c.muted) }
+                            TfIconButton(Icons.Default.Share, tr("Share response", "分享回复"), { shareText(context, message.text) }, iconSize = 15.dp, tint = c.muted) }
                         val onCite = LocalAssistantCiting.current.onCite
                         if (onCite != null && message.text.isNotBlank()) TfIconButton(TfIcons.Quote, stringResource(R.string.citation_cite_action), { onCite(message) }, iconSize = 15.dp, tint = c.muted)
                     }
@@ -140,11 +140,12 @@ private fun WorkRow(
     trailing: @Composable RowScope.() -> Unit = {},
 ) {
     val c = Tf.colors
+    val stateDesc = if (expanded == true) tr("Expanded", "已展开") else tr("Collapsed", "已折叠")
     Row(Modifier.fillMaxWidth().heightIn(min = 26.dp)
         .then(if (onClick != null) Modifier.focusRing().handPointer().clickable(role = Role.Button, onClickLabel = onClickLabel, onClick = onClick) else Modifier)
         .then(if (description != null || (expanded != null && onClick != null)) Modifier.semantics(mergeDescendants = true) {
             description?.let { contentDescription = it }
-            if (expanded != null && onClick != null) stateDescription = if (expanded) "Expanded" else "Collapsed"
+            if (expanded != null && onClick != null) stateDescription = stateDesc
         } else Modifier)
         .padding(vertical = 2.dp), verticalAlignment = if (wrapLabel) Alignment.Top else Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         val style = if (labelWeight != null) WorkRowText.copy(fontWeight = labelWeight) else WorkRowText
@@ -178,12 +179,14 @@ internal fun CompletedWork(
 ) {
     var expanded by rememberSaveable(work.key) { mutableStateOf(initiallyExpanded) }
     val c = Tf.colors
+    val toggleLabel = if (expanded) tr("Collapse completed work", "折叠已完成工作") else tr("Expand completed work", "展开已完成工作")
+    val stateDesc = if (expanded) tr("Expanded", "已展开") else tr("Collapsed", "已折叠")
     Column(Modifier.fillMaxWidth()) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 32.dp).focusRing().handPointer().clickable(role = Role.Button, onClickLabel = if (expanded) "Collapse completed work" else "Expand completed work") { expanded = !expanded }
-            .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }.padding(vertical = 4.dp),
+        Row(Modifier.fillMaxWidth().heightIn(min = 32.dp).focusRing().handPointer().clickable(role = Role.Button, onClickLabel = toggleLabel) { expanded = !expanded }
+            .semantics { stateDescription = stateDesc }.padding(vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(work.label, Modifier.weight(1f, fill = false), style = WorkRowText, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Icon(if (expanded) TfIcons.ChevronDown else TfIcons.ChevronRight, if (expanded) "Collapse completed work" else "Expand completed work", Modifier.size(14.dp), tint = c.muted)
+            Icon(if (expanded) TfIcons.ChevronDown else TfIcons.ChevronRight, toggleLabel, Modifier.size(14.dp), tint = c.muted)
         }
         HorizontalDivider(color = c.line)
         if (expanded) Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -219,16 +222,21 @@ internal fun WorkGroup(activities: List<ToolActivity>, live: Boolean = false, ca
     Column(Modifier.fillMaxWidth()) {
         if (visible.size == 1) WorkEntry(visible.single(), single = true, live = live, canLoadActivity = canLoadActivity, onLoadActivity = onLoadActivity, initiallyExpanded = initiallyExpanded)
         else {
-            val summary = remember(activities) { summarizeWorkGroup(visible) }
+            val summary = remember(activities, isChineseLocale()) { summarizeWorkGroup(visible) }
             var expanded by rememberSaveable(activities.first().id) { mutableStateOf(initiallyExpanded) }
             val running = if (live) visible.lastOrNull { it.isRunning } else null
             // A running entry outside the live run has an unknown outcome; the header must say so even while the group is collapsed.
             val stale = visible.any { !live && it.isRunning }
             val base = running?.let(::liveWorkLabel) ?: summary.label
-            val label = if (stale) "$base · outcome unknown" else base
-            val description = listOfNotNull(if (summary.hasFailure) "tool call failed" else null, if (stale) "outcome unknown" else null)
-            WorkRow(summary.icon.vector, c.muted.copy(alpha = .7f), label, c.muted, expanded, { expanded = !expanded }, if (expanded) "Collapse work details" else "Expand work details",
-                spinner = running != null, description = if (description.isEmpty()) null else (listOf(base) + description).joinToString(", "))
+            val unknownOutcome = tr("outcome unknown", "结果未知")
+            val label = if (stale) "$base · $unknownOutcome" else base
+            val description = listOfNotNull(
+                if (summary.hasFailure) tr("tool call failed", "工具调用失败") else null,
+                if (stale) unknownOutcome else null,
+            )
+            WorkRow(summary.icon.vector, c.muted.copy(alpha = .7f), label, c.muted, expanded, { expanded = !expanded },
+                if (expanded) tr("Collapse work details", "折叠工作详情") else tr("Expand work details", "展开工作详情"),
+                spinner = running != null, description = if (description.isEmpty()) null else (listOf(base) + description).joinToString(tr(", ", "，")))
             if (expanded) Column(Modifier.padding(start = 16.dp)) {
                 visible.forEach { activity -> key(activity.id) { WorkEntry(activity, single = false, live = live, canLoadActivity = canLoadActivity, onLoadActivity = onLoadActivity) } }
             }
@@ -251,7 +259,7 @@ private fun WorkEntry(activity: ToolActivity, single: Boolean, live: Boolean, ca
     val stale = !live && activity.isRunning
     val hasDetail = !notice && activity.hasExpandableDetail()
     var expanded by rememberSaveable(activity.id) { mutableStateOf(initiallyExpanded) }
-    val label = remember(activity, running, single) { if (running && single) liveWorkLabel(activity) else if (single) singleWorkLabel(activity) else workEntryLabel(activity) }
+    val label = remember(activity, running, single, isChineseLocale()) { if (running && single) liveWorkLabel(activity) else if (single) singleWorkLabel(activity) else workEntryLabel(activity) }
     val failed = remember(activity) { activity.displayFailure }
     val icon = remember(activity) { workEntryIcon(activity) }
     val stats = remember(activity.diffStr) { if (activity.kind == "file_change") diffStats(activity.diffStr) else null }
@@ -261,20 +269,20 @@ private fun WorkEntry(activity: ToolActivity, single: Boolean, live: Boolean, ca
     val mcpTarget = activity.mcpSignIn?.takeIf { notice && mcp.canSignIn && mcpConversation != null }
     val mcpSignedIn = mcpTarget != null && mcp.isSignedIn(mcpTarget, activity.updatedAt)
     val opensSignIn = mcpTarget != null && !mcpSignedIn
-    val baseDescription = if (warning) "Warning: $label" else entryDescription(label, failed, stale, stats)
+    val baseDescription = if (warning) tr("Warning: $label", "警告：$label") else entryDescription(label, failed, stale, stats)
     Column(Modifier.fillMaxWidth()) {
         WorkRow(if (severe || warning) TfIcons.Alert else if (notice) TfIcons.Bolt else icon.vector,
             if (severe) c.red else if (warning) c.amber else if (failed) c.red.copy(alpha = .4f) else c.muted.copy(alpha = if (stale) .45f else .7f),
             label, if (severe) c.red else if (warning) c.amber else c.muted, if (hasDetail) expanded else null,
             if (opensSignIn) ({ mcp.onSignIn(mcpTarget!!, mcpConversation!!) }) else if (hasDetail) ({ expanded = !expanded }) else null,
-            if (opensSignIn) "Sign in to ${mcpTarget!!.server}" else if (expanded) "Collapse details" else "Expand details", spinner = running,
-            description = if (mcpTarget != null) "${baseDescription ?: label}, ${if (mcpSignedIn) "signed in" else "sign-in needed"}" else baseDescription,
+            if (opensSignIn) tr("Sign in to ${mcpTarget!!.server}", "登录 ${mcpTarget!!.server}") else if (expanded) tr("Collapse details", "折叠详情") else tr("Expand details", "展开详情"), spinner = running,
+            description = if (mcpTarget != null) "${baseDescription ?: label}${tr(", ", "，")}${if (mcpSignedIn) tr("signed in", "已登录") else tr("sign-in needed", "需要登录")}" else baseDescription,
             wrapLabel = notice, labelWeight = if (warning) FontWeight.Medium else null) {
             if (mcpTarget != null && mcpSignedIn) {
                 Icon(TfIcons.Check, null, Modifier.size(14.dp), tint = c.muted)
-                Text("Signed in", style = WorkRowText, color = c.muted, maxLines = 1)
-            } else if (mcpTarget != null) Text("Sign in", style = WorkRowText.copy(fontWeight = FontWeight.SemiBold), color = c.accent, maxLines = 1)
-            if (stale) Text("· outcome unknown", style = WorkRowText, color = c.muted.copy(alpha = .7f), maxLines = 1)
+                Text(tr("Signed in", "已登录"), style = WorkRowText, color = c.muted, maxLines = 1)
+            } else if (mcpTarget != null) Text(tr("Sign in", "登录"), style = WorkRowText.copy(fontWeight = FontWeight.SemiBold), color = c.accent, maxLines = 1)
+            if (stale) Text("· ${tr("outcome unknown", "结果未知")}", style = WorkRowText, color = c.muted.copy(alpha = .7f), maxLines = 1)
             stats?.let { (added, removed) ->
                 Text("+$added", style = TrefoilType.mono, color = c.green)
                 Text("−$removed", style = TrefoilType.mono, color = c.red)
@@ -291,8 +299,12 @@ private fun WorkEntry(activity: ToolActivity, single: Boolean, live: Boolean, ca
 
 /** Announced text for a row whose visual extras (failure tint, stale caption, diff counts) would otherwise be replaced by a bare label. */
 internal fun entryDescription(label: String, failed: Boolean, stale: Boolean, stats: Pair<Int, Int>?): String? {
-    val parts = listOfNotNull(if (failed) "tool call failed" else null, if (stale) "outcome unknown" else null, stats?.let { (added, removed) -> "+$added −$removed" })
-    return if (parts.isEmpty()) null else (listOf(label) + parts).joinToString(", ")
+    val parts = listOfNotNull(
+        if (failed) l10n("tool call failed", "工具调用失败") else null,
+        if (stale) l10n("outcome unknown", "结果未知") else null,
+        stats?.let { (added, removed) -> "+$added −$removed" },
+    )
+    return if (parts.isEmpty()) null else (listOf(label) + parts).joinToString(l10n(", ", "，"))
 }
 
 /** Detail worth expanding an entry for. Images are not part of it: they render once under the group. */
@@ -318,25 +330,25 @@ private fun WorkEntryDetail(activity: ToolActivity, canLoadActivity: Boolean, on
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         activity.input?.takeIf { it.isNotBlank() }?.let { Text(if (activity.kind == "command_execution") "$ $it" else it, style = code) }
                         val details = listOfNotNull(activity.output, activity.diffStr,
-                            activity.oldStr?.takeIf { activity.diffStr == null }?.let { "Before\n$it" },
-                            activity.newStr?.takeIf { activity.diffStr == null }?.let { "After\n$it" },
+                            activity.oldStr?.takeIf { activity.diffStr == null }?.let { "${tr("Before", "修改前")}\n$it" },
+                            activity.newStr?.takeIf { activity.diffStr == null }?.let { "${tr("After", "修改后")}\n$it" },
                             activity.searchResults, fallback).distinct()
                         details.forEach { Text(it, style = code, color = c.muted) }
                         activity.failure?.takeIf { it.isNotBlank() && it !in details }?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = c.red) }
-                        activity.exitCode?.takeIf { it != 0 }?.let { Text("exit $it", style = code, color = c.red) }
+                        activity.exitCode?.takeIf { it != 0 }?.let { Text(tr("exit $it", "退出码 $it"), style = code, color = c.red) }
                     }
                 }
             }
-            if (copyText.isNotBlank()) TfIconButton(Icons.Default.ContentCopy, "Copy activity", { clipboard.setText(AnnotatedString(copyText)) }, Modifier.size(32.dp), iconSize = 14.dp, tint = c.muted)
+            if (copyText.isNotBlank()) TfIconButton(Icons.Default.ContentCopy, tr("Copy activity", "复制详情"), { clipboard.setText(AnnotatedString(copyText)) }, Modifier.size(32.dp), iconSize = 14.dp, tint = c.muted)
         }
         if (activity.outputOmitted || activity.detailsOmitted || activity.detailTruncated) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(when {
-                activity.detailsOmitted -> "File details are not included in this snapshot."
-                activity.detailTruncated -> "This notification is shortened in this snapshot."
-                else -> "Output is not included in this snapshot."
+                activity.detailsOmitted -> tr("File details are not included in this snapshot.", "此快照未包含文件详情。")
+                activity.detailTruncated -> tr("This notification is shortened in this snapshot.", "此通知在该快照中已截断。")
+                else -> tr("Output is not included in this snapshot.", "此快照未包含输出内容。")
             }, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = c.muted)
             TextButton(onClick = { onLoadActivity(activity.id) }, enabled = canLoadActivity) {
-                Text(when { activity.detailsOmitted -> "Load details"; activity.detailTruncated -> "Show full text"; else -> "Load output" })
+                Text(when { activity.detailsOmitted -> tr("Load details", "加载详情"); activity.detailTruncated -> tr("Show full text", "显示全文"); else -> tr("Load output", "加载输出") })
             }
         }
     }
@@ -353,16 +365,16 @@ internal fun diffStats(diff: String?): Pair<Int, Int>? {
 
 internal fun activityHeadline(activity: ToolActivity): String {
     if (activity.kind == "dynamic_tool") when {
-        activity.title.endsWith("html_render") -> return if (activity.isRunning) "Rendering HTML" else "Rendered HTML"
-        activity.title.endsWith("html_preview") -> return if (activity.isRunning) "Previewing HTML" else "Previewed HTML"
+        activity.title.endsWith("html_render") -> return if (activity.isRunning) l10n("Rendering HTML", "正在渲染 HTML") else l10n("Rendered HTML", "已渲染 HTML")
+        activity.title.endsWith("html_preview") -> return if (activity.isRunning) l10n("Previewing HTML", "正在预览 HTML") else l10n("Previewed HTML", "已预览 HTML")
     }
     if (activity.title.replace(' ', '_') != activity.kind) return activity.title
     return when (activity.kind) {
-        "reasoning" -> if (activity.isRunning) "Thinking" else "Thought"
-        "command_execution" -> "Run command"
-        "file_change" -> "File changes"
-        "file_search" -> "Search files"
-        "web_search" -> "Search the web"
+        "reasoning" -> if (activity.isRunning) l10n("Thinking", "思考中") else l10n("Thought", "已思考")
+        "command_execution" -> l10n("Run command", "执行命令")
+        "file_change" -> l10n("File changes", "文件更改")
+        "file_search" -> l10n("Search files", "搜索文件")
+        "web_search" -> l10n("Search the web", "搜索网页")
         else -> activity.title.replaceFirstChar { it.uppercase() }
     }
 }
@@ -395,7 +407,7 @@ internal fun RequestCard(request: RuntimeRequest, enabled: Boolean, respond: (St
     val border = if (LocalConversationLayout.current.wide && request.canApprove) BorderStroke(1.5.dp, c.amber.copy(alpha = .45f)) else BorderStroke(1.dp, c.line)
     Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), color = c.s1, contentColor = c.text, border = border) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            SectionLabel("Needs you", dot = c.amber)
+            SectionLabel(tr("Needs you", "需要处理"), dot = c.amber)
             if (request.questions.isEmpty()) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Icon(TfIcons.Terminal, null, Modifier.size(18.dp), tint = c.amber)
@@ -406,7 +418,7 @@ internal fun RequestCard(request: RuntimeRequest, enabled: Boolean, respond: (St
                 Text(request.title, style = MaterialTheme.typography.titleSmall)
                 if (request.detail.isNotBlank()) ApprovalDetailText(request.detail, MaterialTheme.typography.bodyMedium, c.muted)
             }
-            if (!request.canApprove) Text("This request is not supported here. Open another T3 client to respond.", style = MaterialTheme.typography.bodySmall, color = c.muted)
+            if (!request.canApprove) Text(tr("This request is not supported here. Open another T3 client to respond.", "此处暂不支持此请求，请打开其他 T3 客户端进行响应。"), style = MaterialTheme.typography.bodySmall, color = c.muted)
             else {
                 request.questions.forEach { question ->
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top) {
@@ -414,7 +426,7 @@ internal fun RequestCard(request: RuntimeRequest, enabled: Boolean, respond: (St
                         Text(question.title, style = TrefoilType.message, modifier = Modifier.weight(1f))
                     }
                     if (question.id == quickReply?.id) Unit // options are offered as quick replies above the composer
-                    else if (question.options.isEmpty()) OutlinedTextField(value = answers[question.id]?.firstOrNull().orEmpty(), onValueChange = { answers = answers + (question.id to listOf(it)) }, enabled = enabled, modifier = Modifier.fillMaxWidth(), label = { Text("Your answer") })
+                    else if (question.options.isEmpty()) OutlinedTextField(value = answers[question.id]?.firstOrNull().orEmpty(), onValueChange = { answers = answers + (question.id to listOf(it)) }, enabled = enabled, modifier = Modifier.fillMaxWidth(), label = { Text(tr("Your answer", "您的回答")) })
                     else FlowRowChips(question.options) { option ->
                         val checked = option in answers[question.id].orEmpty()
                         TfChip(option, onClick = {
@@ -424,10 +436,10 @@ internal fun RequestCard(request: RuntimeRequest, enabled: Boolean, respond: (St
                     }
                 }
                 if (quickReply == null) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (request.questions.isNotEmpty()) TfButton("Submit answers", { respond(request.id, "accept", answers) }, enabled && valid, primary = true)
+                    if (request.questions.isNotEmpty()) TfButton(tr("Submit answers", "提交回答"), { respond(request.id, "accept", answers) }, enabled && valid, primary = true)
                     else {
-                        TfButton("Allow", { respond(request.id, "accept", emptyMap()) }, enabled, primary = true)
-                        TfButton("Deny", { respond(request.id, "decline", emptyMap()) }, enabled, primary = false)
+                        TfButton(tr("Allow", "允许"), { respond(request.id, "accept", emptyMap()) }, enabled, primary = true)
+                        TfButton(tr("Deny", "拒绝"), { respond(request.id, "decline", emptyMap()) }, enabled, primary = false)
                     }
                 }
             }

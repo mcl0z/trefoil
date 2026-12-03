@@ -125,15 +125,15 @@ internal fun ThreadHandoffCard(handoff: ThreadHandoff, threadId: String, ui: Han
     val machine = handoff.label
     val busy = handoffBusyKey(threadId) in ui.busy
     val title = when (handoff.state) {
-        HandoffState.Pending -> "Moving to $machine when this turn ends"
-        HandoffState.Departing -> "Moving to $machine…"
-        HandoffState.Departed -> "This thread continues on $machine"
-        HandoffState.Failed -> "Could not move to $machine"
+        HandoffState.Pending -> tr("Moving to $machine when this turn ends", "当前轮次结束后将迁移至 $machine")
+        HandoffState.Departing -> tr("Moving to $machine…", "正在迁移至 $machine…")
+        HandoffState.Departed -> tr("This thread continues on $machine", "此对话已在 $machine 上继续")
+        HandoffState.Failed -> tr("Could not move to $machine", "无法迁移至 $machine")
     }
     val detail = when (handoff.state) {
-        HandoffState.Pending -> "Sending a message keeps it here instead."
-        HandoffState.Departed -> if (handoff.environmentId in ui.machineNames && handoff.threadId != null) "This copy is read-only."
-            else "This copy is read-only. Add $machine in Trefoil to follow it there."
+        HandoffState.Pending -> tr("Sending a message keeps it here instead.", "若现在发送消息，对话将留在当前设备。")
+        HandoffState.Departed -> if (handoff.environmentId in ui.machineNames && handoff.threadId != null) tr("This copy is read-only.", "此副本为只读。")
+            else tr("This copy is read-only. Add $machine in Trefoil to follow it there.", "此副本为只读。请在 Trefoil 中添加 $machine 以继续查看。")
         HandoffState.Failed -> handoff.lastError
         HandoffState.Departing -> null
     }
@@ -145,14 +145,14 @@ internal fun ThreadHandoffCard(handoff: ThreadHandoff, threadId: String, ui: Han
             }
             detail?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = c.muted) }
             when (handoff.state) {
-                HandoffState.Pending -> if (ui.canMove) HandoffButton("Keep it here", { ui.onCancel(threadId, null) }, enabled = !busy, primary = false)
+                HandoffState.Pending -> if (ui.canMove) HandoffButton(tr("Keep it here", "留在此处"), { ui.onCancel(threadId, null) }, enabled = !busy, primary = false)
                 HandoffState.Departed -> {
                     val target = handoff.threadId
-                    if (target != null && handoff.environmentId in ui.machineNames) HandoffButton("Open on $machine", { ui.onOpenThere(handoff.environmentId, target) }, enabled = true, primary = true)
+                    if (target != null && handoff.environmentId in ui.machineNames) HandoffButton(tr("Open on $machine", "在 $machine 上打开"), { ui.onOpenThere(handoff.environmentId, target) }, enabled = true, primary = true)
                 }
                 HandoffState.Failed -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (ui.canMove) HandoffButton("Try again", ui.onContinueElsewhere, enabled = !busy, primary = true)
-                    HandoffButton("Dismiss", onDismiss, enabled = true, primary = false)
+                    if (ui.canMove) HandoffButton(tr("Try again", "重试"), ui.onContinueElsewhere, enabled = !busy, primary = true)
+                    HandoffButton(tr("Dismiss", "关闭"), onDismiss, enabled = true, primary = false)
                 }
                 HandoffState.Departing -> Unit
             }
@@ -176,17 +176,17 @@ internal fun AdoptThreadBar(adoption: ThreadAdoption, ui: HandoffUi) {
 internal fun AdoptThreadCard(adoption: ThreadAdoption, ui: HandoffUi, modifier: Modifier = Modifier) {
     val c = Tf.colors
     val busy = adoption.inFlight
-    val origin = adoption.origin.ifBlank { "the machine it came from" }
+    val origin = adoption.origin.ifBlank { tr("the machine it came from", "原设备") }
     Surface(modifier.fillMaxWidth().testTag("thread-adopt"), shape = RoundedCornerShape(16.dp), color = c.s1, contentColor = c.text, border = BorderStroke(1.dp, c.line)) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("This thread was moved here over a limited link", style = MaterialTheme.typography.titleSmall)
-            Text("Its agent can change only what $origin started here and cannot use this machine's links, until you take it over.",
+            Text(tr("This thread was moved here over a limited link", "此对话通过受限连接迁移至此"), style = MaterialTheme.typography.titleSmall)
+            Text(tr("Its agent can change only what $origin started here and cannot use this machine's links, until you take it over.", "在您接管前，代理仅能修改由 $origin 在此发起的内容，且无法使用本机的连接。"),
                 style = MaterialTheme.typography.bodySmall, color = c.muted)
             adoption.error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = c.red) }
-            if (adoption.uncertain) Text("Checking whether it was taken over…", style = MaterialTheme.typography.bodySmall, color = c.muted)
+            if (adoption.uncertain) Text(tr("Checking whether it was taken over…", "正在检查是否已接管…"), style = MaterialTheme.typography.bodySmall, color = c.muted)
             else if (!ui.canAdopt) ui.adoptBlockedReason?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = c.muted) }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                HandoffButton(if (busy) "Taking over…" else "Take over", { ui.onAdopt(adoption.environmentId, adoption.threadId) },
+                HandoffButton(if (busy) tr("Taking over…", "正在接管…") else tr("Take over", "接管"), { ui.onAdopt(adoption.environmentId, adoption.threadId) },
                     enabled = ui.canAdopt && !busy && !adoption.uncertain, primary = true)
                 if (busy) WorkingSpinner(size = 14.dp)
             }
@@ -211,7 +211,7 @@ internal fun HandoffRequestCard(request: HandoffRequest, ui: HandoffUi) {
             }
             Row(Modifier.fillMaxWidth().heightIn(min = 36.dp).testTag("handoff-request:${request.itemId}"), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Icon(icon, null, Modifier.size(14.dp), tint = c.muted)
-                Text("Move this thread · $label", Modifier.weight(1f), style = TrefoilType.meta, color = c.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(tr("Move this thread · $label", "迁移此对话 · $label"), Modifier.weight(1f), style = TrefoilType.meta, color = c.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
     }
@@ -231,11 +231,11 @@ private fun PendingHandoffRequest(request: HandoffRequest, ui: HandoffUi) {
     val project = target?.let { handoffProject(it, pickedProject, request.environmentId, request.projectId) }
     Surface(Modifier.fillMaxWidth().testTag("handoff-request:${request.itemId}"), shape = RoundedCornerShape(16.dp), color = c.s1, contentColor = c.text, border = BorderStroke(1.dp, c.line)) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            SectionLabel("Needs you", dot = c.amber)
-            Text("Move this thread to another machine?", style = MaterialTheme.typography.titleSmall)
-            Text("It moves with its conversation and its code, uncommitted changes included. This copy becomes read-only.", style = MaterialTheme.typography.bodySmall, color = c.muted)
+            SectionLabel(tr("Needs you", "需要处理"), dot = c.amber)
+            Text(tr("Move this thread to another machine?", "要将此对话迁移到另一台设备吗？"), style = MaterialTheme.typography.titleSmall)
+            Text(tr("It moves with its conversation and its code, uncommitted changes included. This copy becomes read-only.", "迁移将包含对话记录及代码（含未提交的更改）。当前副本将变为只读。"), style = MaterialTheme.typography.bodySmall, color = c.muted)
             if (!ui.canMove) {
-                val suggested = request.label?.let { "Suggested machine: $it." }
+                val suggested = request.label?.let { tr("Suggested machine: $it.", "建议设备：$it。") }
                 listOfNotNull(suggested, ui.blockedReason).joinToString(" ").takeIf { it.isNotEmpty() }?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = c.muted) }
                 return@Column
             }
@@ -243,9 +243,9 @@ private fun PendingHandoffRequest(request: HandoffRequest, ui: HandoffUi) {
             if (target != null && target.projectSelectionRequired && request.projectId?.takeIf { target.environmentId == request.environmentId } == null)
                 HandoffProjectPicker(target.projectChoices, pickedProject, enabled = !busy) { pickedProject = it }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                HandoffButton("Move", { if (target != null && project != null) ui.onStart(request.threadId, target.environmentId, project.projectId, request.itemId) },
+                HandoffButton(tr("Move", "迁移"), { if (target != null && project != null) ui.onStart(request.threadId, target.environmentId, project.projectId, request.itemId) },
                     enabled = !busy && target != null && project?.ready == true, primary = true)
-                HandoffButton("Not now", { ui.onCancel(request.threadId, request.itemId) }, enabled = !busy, primary = false)
+                HandoffButton(tr("Not now", "暂不"), { ui.onCancel(request.threadId, request.itemId) }, enabled = !busy, primary = false)
             }
         }
     }
@@ -256,17 +256,17 @@ private fun PendingHandoffRequest(request: HandoffRequest, ui: HandoffUi) {
 internal fun HandoffTargetPicker(load: HandoffOptionsLoad?, selected: String?, enabled: Boolean, onPick: (String) -> Unit, onRetry: () -> Unit = {}) {
     val c = Tf.colors
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text("Machine", style = TrefoilType.meta, color = c.muted)
+        Text(tr("Machine", "设备"), style = TrefoilType.meta, color = c.muted)
         when (load) {
             null, HandoffOptionsLoad.Loading -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                WorkingSpinner(size = 14.dp); Text("Asking linked machines…", style = MaterialTheme.typography.bodySmall, color = c.muted)
+                WorkingSpinner(size = 14.dp); Text(tr("Asking linked machines…", "正在询问已关联设备…"), style = MaterialTheme.typography.bodySmall, color = c.muted)
             }
             is HandoffOptionsLoad.Failed -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(load.message, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = c.red)
-                HandoffButton("Try again", onRetry, enabled = enabled, primary = false)
+                HandoffButton(tr("Try again", "重试"), onRetry, enabled = enabled, primary = false)
             }
             is HandoffOptionsLoad.Loaded -> if (load.options.isEmpty())
-                Text("This machine has no linked machines. Link one in Settings on desktop or web.", style = MaterialTheme.typography.bodySmall, color = c.muted)
+                Text(tr("This machine has no linked machines. Link one in Settings on desktop or web.", "此设备暂无已关联设备。请在桌面端或网页端的设置中进行关联。"), style = MaterialTheme.typography.bodySmall, color = c.muted)
             else load.options.forEach { option ->
                 HandoffChoiceRow(option.label, option.reason, option.environmentId == selected,
                     enabled = enabled && option.movable, tag = "handoff-target:${option.environmentId}") { onPick(option.environmentId) }
@@ -280,8 +280,8 @@ internal fun HandoffTargetPicker(load: HandoffOptionsLoad?, selected: String?, e
 internal fun HandoffProjectPicker(choices: List<HandoffProjectChoice>, selected: String?, enabled: Boolean, onPick: (String) -> Unit) {
     val c = Tf.colors
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text("Choose a project", style = TrefoilType.meta, color = c.muted)
-        if (choices.isEmpty()) Text("That machine has no project to move the thread into.", style = MaterialTheme.typography.bodySmall, color = c.muted)
+        Text(tr("Choose a project", "选择项目"), style = TrefoilType.meta, color = c.muted)
+        if (choices.isEmpty()) Text(tr("That machine has no project to move the thread into.", "该设备上没有可迁入此对话的项目。"), style = MaterialTheme.typography.bodySmall, color = c.muted)
         choices.forEach { choice ->
             HandoffChoiceRow(choice.title, choice.workspaceRoot.takeIf { it.isNotBlank() }, choice.id == selected, enabled, tag = "handoff-project:${choice.id}") { onPick(choice.id) }
         }
@@ -311,7 +311,7 @@ internal fun ThreadMovedDivider(fromMachine: String?, modifier: Modifier = Modif
     val c = Tf.colors
     Row(modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp).testTag("thread-moved-divider"), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         HorizontalDivider(Modifier.weight(1f), color = c.line)
-        Text(if (fromMachine != null) "Thread moved from $fromMachine" else "Thread moved from another machine", style = TrefoilType.meta, color = c.muted, textAlign = TextAlign.Center, maxLines = 2)
+        Text(if (fromMachine != null) tr("Thread moved from $fromMachine", "对话已从 $fromMachine 迁入") else tr("Thread moved from another machine", "对话已从其他设备迁入"), style = TrefoilType.meta, color = c.muted, textAlign = TextAlign.Center, maxLines = 2)
         HorizontalDivider(Modifier.weight(1f), color = c.line)
     }
 }
@@ -345,16 +345,16 @@ internal fun ContinueElsewhereContent(threadId: String, ui: HandoffUi) {
     val target = picked?.let { id -> options.firstOrNull { it.environmentId == id && it.movable } } ?: defaultHandoffTarget(options, null)
     val project = target?.let { handoffProject(it, pickedProject) }
     Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp).testTag("continue-elsewhere"), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Continue on another machine", style = MaterialTheme.typography.titleMedium)
-        Text("The thread moves with its conversation and its code, uncommitted changes included. This copy becomes read-only.",
+        Text(tr("Continue on another machine", "在其他设备上继续"), style = MaterialTheme.typography.titleMedium)
+        Text(tr("The thread moves with its conversation and its code, uncommitted changes included. This copy becomes read-only.", "此对话将连同聊天记录与代码（含未提交的更改）一起迁移。当前副本将变为只读。"),
             style = MaterialTheme.typography.bodySmall, color = c.muted)
         HandoffTargetPicker(load, target?.environmentId, enabled = !busy, onPick = { picked = it; pickedProject = null }, onRetry = { ui.onLoadOptions(threadId) })
         if (target != null && target.projectSelectionRequired) HandoffProjectPicker(target.projectChoices, pickedProject, enabled = !busy) { pickedProject = it }
         ui.sheetError?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = c.red) }
         Row(Modifier.padding(bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            HandoffButton(if (busy) "Moving…" else "Move", { if (target != null && project != null) ui.onStart(threadId, target.environmentId, project.projectId, null) },
+            HandoffButton(if (busy) tr("Moving…", "正在迁移…") else tr("Move", "迁移"), { if (target != null && project != null) ui.onStart(threadId, target.environmentId, project.projectId, null) },
                 enabled = ui.canMove && !busy && target != null && project?.ready == true, primary = true)
-            HandoffButton("Cancel", ui.onCloseSheet, enabled = true, primary = false)
+            HandoffButton(tr("Cancel", "取消"), ui.onCloseSheet, enabled = true, primary = false)
         }
     }
 }

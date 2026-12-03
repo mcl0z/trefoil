@@ -72,6 +72,8 @@ import com.tajchert.trefoil.ui.adaptive.TfAdaptiveSheet
 import com.tajchert.trefoil.ui.adaptive.TfIconButton
 import com.tajchert.trefoil.ui.adaptive.focusRing
 import com.tajchert.trefoil.ui.adaptive.handPointer
+import com.tajchert.trefoil.ui.l10n
+import com.tajchert.trefoil.ui.tr
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
@@ -104,7 +106,15 @@ class PullRequestUi(
 )
 
 /** Sections of the panel, saved by name. */
-internal enum class PrSection(val label: String) { Overview("Overview"), Checks("Checks"), Files("Files"), Actions("Actions") }
+internal enum class PrSection {
+    Overview, Checks, Files, Actions;
+    val label: String get() = when (this) {
+        Overview -> l10n("Overview", "概览")
+        Checks -> l10n("Checks", "检查项")
+        Files -> l10n("Files", "文件")
+        Actions -> l10n("Actions", "操作")
+    }
+}
 
 /** Everything the stateless panel needs besides the link and the panel state. */
 @Immutable
@@ -195,7 +205,7 @@ internal fun PullRequestPanel(state: ClientState, ui: PullRequestUi, onClose: ((
 private fun EmptyPanel(modifier: Modifier) {
     val c = Tf.colors
     Box(modifier.fillMaxSize().background(c.bg), contentAlignment = Alignment.Center) {
-        Text("This thread has no pull request.", style = TrefoilType.preview, color = c.muted, modifier = Modifier.padding(24.dp), textAlign = TextAlign.Center)
+        Text(tr("This thread has no pull request.", "当前对话没有关联的拉取请求。"), style = TrefoilType.preview, color = c.muted, modifier = Modifier.padding(24.dp), textAlign = TextAlign.Center)
     }
 }
 
@@ -264,7 +274,7 @@ private fun Header(number: Int?, overview: PrOverview?, url: String?, onClose: (
     val c = Tf.colors
     Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
-            Text(overview?.title ?: number?.let { "Pull request #$it" } ?: "Pull request", style = TrefoilType.rowTitle, color = c.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(overview?.title ?: number?.let { tr("Pull request #$it", "拉取请求 #$it") } ?: tr("Pull request", "拉取请求"), style = TrefoilType.rowTitle, color = c.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (overview != null && number != null) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     StatePill(overview.state)
@@ -272,9 +282,33 @@ private fun Header(number: Int?, overview: PrOverview?, url: String?, onClose: (
                 }
             }
         }
-        if (isOpenableUrl(url)) TfIconButton(TfIcons.Link, "Open pull request in browser", onOpen, Modifier.size(48.dp), iconSize = 22.dp, tooltip = "Open in browser")
-        if (onClose != null) TfIconButton(TfIcons.Close, "Close pull request", onClose, Modifier.size(48.dp), iconSize = 22.dp, tooltip = "Close")
+        if (isOpenableUrl(url)) TfIconButton(TfIcons.Link, tr("Open pull request in browser", "在浏览器中打开拉取请求"), onOpen, Modifier.size(48.dp), iconSize = 22.dp, tooltip = tr("Open in browser", "在浏览器中打开"))
+        if (onClose != null) TfIconButton(TfIcons.Close, tr("Close pull request", "关闭拉取请求面板"), onClose, Modifier.size(48.dp), iconSize = 22.dp, tooltip = tr("Close", "关闭"))
     }
+}
+
+@Composable
+private fun prDisplayStateLabelTr(state: PrDisplayState): String = when (state) {
+    PrDisplayState.Open -> tr("Open", "开放")
+    PrDisplayState.Draft -> tr("Draft", "草稿")
+    PrDisplayState.Merged -> tr("Merged", "已合并")
+    PrDisplayState.Closed -> tr("Closed", "已关闭")
+}
+
+@Composable
+private fun prChecksToneLabelTr(tone: PrChecksTone): String = when (tone) {
+    PrChecksTone.None -> tr("No checks reported", "暂无检查项报告")
+    PrChecksTone.Passing -> tr("Checks passing", "检查项通过")
+    PrChecksTone.Failing -> tr("Checks failing", "检查项失败")
+    PrChecksTone.Pending -> tr("Checks pending", "检查项等待中")
+}
+
+@Composable
+private fun prSectionLabelTr(section: PrSection): String = when (section) {
+    PrSection.Overview -> tr("Overview", "概览")
+    PrSection.Checks -> tr("Checks", "检查项")
+    PrSection.Files -> tr("Files", "文件")
+    PrSection.Actions -> tr("Actions", "操作")
 }
 
 @Composable
@@ -286,7 +320,7 @@ internal fun StatePill(state: PrDisplayState, modifier: Modifier = Modifier) {
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
         StatusDot(tone, size = 7.dp)
-        Text(state.label, style = TrefoilType.meta.copy(fontWeight = FontWeight.SemiBold), color = c.text, maxLines = 1)
+        Text(prDisplayStateLabelTr(state), style = TrefoilType.meta.copy(fontWeight = FontWeight.SemiBold), color = c.text, maxLines = 1)
     }
 }
 
@@ -315,7 +349,7 @@ private fun SectionTabs(section: PrSection, onSection: (PrSection) -> Unit, pane
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         PrSection.entries.forEach { s ->
             val count = when (s) { PrSection.Checks -> checks.takeIf { it > 0 }; PrSection.Files -> filesCount?.takeIf { it > 0 }; else -> null }
-            TfChip(s.label, onClick = { onSection(s) }, selected = s == section, count = count, dense = true)
+            TfChip(prSectionLabelTr(s), onClick = { onSection(s) }, selected = s == section, count = count, dense = true)
         }
     }
 }
@@ -328,9 +362,9 @@ private fun Notices(panel: PrPanelState, env: PrPanelEnv) {
     val error = panel.error
     if (stale == null && error == null && !panel.refreshing) return
     Column(Modifier.fillMaxWidth().background(c.s2).padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        if (stale != null) Text("$stale. Offline: showing the last known state.", style = TrefoilType.meta, color = c.muted)
-        if (error != null) Text("Could not refresh: $error", style = TrefoilType.meta, color = c.amber)
-        if (panel.refreshing && stale == null && error == null) Text("Refreshing…", style = TrefoilType.meta, color = c.muted)
+        if (stale != null) Text(tr("$stale. Offline: showing the last known state.", "$stale。当前离线：显示上次已知状态。"), style = TrefoilType.meta, color = c.muted)
+        if (error != null) Text(tr("Could not refresh: $error", "刷新失败：$error"), style = TrefoilType.meta, color = c.amber)
+        if (panel.refreshing && stale == null && error == null) Text(tr("Refreshing…", "正在刷新…"), style = TrefoilType.meta, color = c.muted)
     }
 }
 
@@ -353,15 +387,15 @@ private fun LoadingOrError(panel: PrPanelState, env: PrPanelEnv, modifier: Modif
     Column(modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
         when {
             error != null -> {
-                Text("Could not load the pull request", style = TrefoilType.rowTitle, color = c.text, textAlign = TextAlign.Center)
+                Text(tr("Could not load the pull request", "无法加载拉取请求"), style = TrefoilType.rowTitle, color = c.text, textAlign = TextAlign.Center)
                 Spacer(Modifier.size(8.dp))
                 Text(error, style = TrefoilType.preview, color = c.muted, textAlign = TextAlign.Center)
             }
-            !env.live && !panel.answered -> Text("Offline. Reconnect to load this pull request.", style = TrefoilType.preview, color = c.muted, textAlign = TextAlign.Center)
+            !env.live && !panel.answered -> Text(tr("Offline. Reconnect to load this pull request.", "当前离线，重新连接后可加载此拉取请求。"), style = TrefoilType.preview, color = c.muted, textAlign = TextAlign.Center)
             else -> {
                 CircularProgressIndicator(Modifier.size(24.dp), color = c.accent, strokeWidth = 2.dp)
                 Spacer(Modifier.size(10.dp))
-                Text("Loading pull request…", style = TrefoilType.meta, color = c.muted)
+                Text(tr("Loading pull request…", "正在加载拉取请求…"), style = TrefoilType.meta, color = c.muted)
             }
         }
     }
@@ -373,37 +407,37 @@ private fun OverviewSection(overview: PrOverview, panel: PrPanelState, env: PrPa
     val tone = checksTone(panel.snapshot?.checksState, panel.visibleChecks)
     val mergeability = mergeabilityLabel(overview.mergeability, overview.rebaseRequired, overview.behindBy, overview.baseRef)
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 8.dp)) {
-        Fact("Branches") {
+        Fact(tr("Branches", "分支")) {
             Text("${overview.headRef} → ${overview.baseRef}", style = TrefoilType.mono, color = c.text, maxLines = 3, overflow = TextOverflow.Ellipsis)
         }
-        overview.author?.let { Fact("Author") { Text(it, style = TrefoilType.preview, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis) } }
-        if (overview.additions != null || overview.changedFiles != null) Fact("Changes") {
+        overview.author?.let { Fact(tr("Author", "作者")) { Text(it, style = TrefoilType.preview, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis) } }
+        if (overview.additions != null || overview.changedFiles != null) Fact(tr("Changes", "变更")) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                overview.changedFiles?.let { Text(if (it == 1) "1 file" else "$it files", style = TrefoilType.meta, color = c.text) }
+                overview.changedFiles?.let { Text(if (it == 1) tr("1 file", "1 个文件") else tr("$it files", "$it 个文件"), style = TrefoilType.meta, color = c.text) }
                 overview.additions?.let { Text("+$it", style = TrefoilType.mono, color = c.green) }
                 overview.deletions?.let { Text("−$it", style = TrefoilType.mono, color = c.red) }
             }
         }
-        if (mergeability != null) Fact("Merge") {
+        if (mergeability != null) Fact(tr("Merge", "合并")) {
             val bad = overview.mergeability == PrMergeability.Conflicting || overview.rebaseRequired
             Text(mergeability, style = TrefoilType.preview, color = if (bad) c.amber else c.text)
         }
-        overview.reviewDecision?.let { Fact("Review") { Text(reviewDecisionLabel(it), style = TrefoilType.preview, color = c.text) } }
+        overview.reviewDecision?.let { Fact(tr("Review", "审查")) { Text(reviewDecisionLabel(it), style = TrefoilType.preview, color = c.text) } }
         if (tone != PrChecksTone.None) {
-            Fact("Checks", onClick = { onSection(PrSection.Checks) }) {
+            Fact(tr("Checks", "检查项"), onClick = { onSection(PrSection.Checks) }) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     ChecksDot(tone)
-                    Text(checksSummary(panel.visibleChecks) ?: tone.label, style = TrefoilType.preview, color = c.text)
+                    Text(checksSummary(panel.visibleChecks) ?: prChecksToneLabelTr(tone), style = TrefoilType.preview, color = c.text)
                 }
             }
         }
         if (overview.fromSnapshot) Text(
-            if (env.live) "Loading the latest details…" else "Showing the last known details.",
+            if (env.live) tr("Loading the latest details…", "正在加载最新详情…") else tr("Showing the last known details.", "正显示上次已知详情。"),
             style = TrefoilType.meta, color = c.muted, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
         )
         val url = panel.detail?.url
         if (isOpenableUrl(url)) Box(Modifier.fillMaxWidth().padding(16.dp)) {
-            OutlinedButton(onClick = { open(url!!) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), shape = RoundedCornerShape(12.dp)) { Text("Open on the code host") }
+            OutlinedButton(onClick = { open(url!!) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), shape = RoundedCornerShape(12.dp)) { Text(tr("Open on the code host", "在代码托管平台打开")) }
         }
     }
 }
@@ -411,9 +445,10 @@ private fun OverviewSection(overview: PrOverview, panel: PrPanelState, env: PrPa
 @Composable
 private fun Fact(label: String, onClick: (() -> Unit)? = null, content: @Composable () -> Unit) {
     val c = Tf.colors
+    val showLabelDesc = tr("Show $label", "查看$label")
     Row(
         Modifier.fillMaxWidth().heightIn(min = 44.dp)
-            .then(if (onClick != null) Modifier.focusRing().handPointer().clickable(role = Role.Button, onClickLabel = "Show $label", onClick = onClick) else Modifier)
+            .then(if (onClick != null) Modifier.focusRing().handPointer().clickable(role = Role.Button, onClickLabel = showLabelDesc, onClick = onClick) else Modifier)
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.Top,
     ) {
@@ -444,9 +479,9 @@ private fun ChecksSection(panel: PrPanelState, env: PrPanelEnv, open: (String) -
         when {
             ordered.isEmpty() -> Text(
                 when {
-                    hasPlaceholder -> "The code host could not list the checks of this pull request."
-                    !env.checksSupported && panel.checks == null -> "This server does not report checks."
-                    else -> "No checks reported."
+                    hasPlaceholder -> tr("The code host could not list the checks of this pull request.", "代码托管平台未能列出此拉取请求的检查项。")
+                    !env.checksSupported && panel.checks == null -> tr("This server does not report checks.", "此服务器未上报检查项。")
+                    else -> tr("No checks reported.", "暂无检查项。")
                 },
                 style = TrefoilType.preview, color = c.muted, modifier = Modifier.padding(16.dp),
             )
@@ -456,7 +491,7 @@ private fun ChecksSection(panel: PrPanelState, env: PrPanelEnv, open: (String) -
                     CheckRow(check, open)
                     if (i != ordered.lastIndex) HorizontalDivider(color = c.line, modifier = Modifier.padding(start = 48.dp))
                 }
-                if (hasPlaceholder) Text("Some checks could not be listed by the code host.", style = TrefoilType.meta, color = c.muted, modifier = Modifier.padding(16.dp))
+                if (hasPlaceholder) Text(tr("Some checks could not be listed by the code host.", "代码托管平台未能列出部分检查项。"), style = TrefoilType.meta, color = c.muted, modifier = Modifier.padding(16.dp))
             }
         }
     }
@@ -467,17 +502,20 @@ private fun CheckRow(check: PrCheck, open: (String) -> Unit) {
     val c = Tf.colors
     val url = check.url?.takeIf { isOpenableUrl(it) }
     val status = checkStatusLabel(check.status)
+    val openCheckLabel = tr("Open check details", "查看检查项详情")
+    val reqSuffix = if (check.required) tr(", required", "，必需") else ""
+    val rowDesc = tr("${check.name}, $status$reqSuffix", "${check.name}，$status$reqSuffix")
     Row(
         Modifier.fillMaxWidth().heightIn(min = 48.dp)
-            .then(if (url != null) Modifier.focusRing().handPointer().clickable(role = Role.Button, onClickLabel = "Open check details") { open(url) } else Modifier)
-            .semantics(mergeDescendants = true) { contentDescription = "${check.name}, $status${if (check.required) ", required" else ""}" }
+            .then(if (url != null) Modifier.focusRing().handPointer().clickable(role = Role.Button, onClickLabel = openCheckLabel) { open(url) } else Modifier)
+            .semantics(mergeDescendants = true) { contentDescription = rowDesc }
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Box(Modifier.size(20.dp).padding(top = 1.dp), contentAlignment = Alignment.Center) { CheckStatusIcon(check.status) }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(check.name, style = TrefoilType.preview, color = c.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            val detail = listOfNotNull(status, "Required".takeIf { check.required }).joinToString(" · ")
+            val detail = listOfNotNull(status, tr("Required", "必需").takeIf { check.required }).joinToString(" · ")
             Text(detail, style = TrefoilType.meta, color = c.muted)
             check.description?.takeIf { it.isNotBlank() }?.let { Text(it, style = TrefoilType.meta, color = c.muted, maxLines = 2, overflow = TextOverflow.Ellipsis) }
         }

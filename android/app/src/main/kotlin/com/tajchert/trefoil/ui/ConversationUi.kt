@@ -213,8 +213,8 @@ internal fun Conversation(
         Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 TrefoilMark(Modifier.size(48.dp))
-                Text("Pick a thread", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(top = 20.dp))
-                Text("Choose a thread from the list, or start a new one.", style = TrefoilType.preview, color = c.muted, modifier = Modifier.padding(top = 6.dp))
+                Text(tr("Pick a thread", "选择一个对话"), style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(top = 20.dp))
+                Text(tr("Choose a thread from the list, or start a new one.", "从列表中选择一个对话，或新建一个对话。"), style = TrefoilType.preview, color = c.muted, modifier = Modifier.padding(top = 6.dp))
             }
         }
         return
@@ -467,7 +467,7 @@ internal fun Conversation(
     val canLoadActivity = state.connection == ConnectionStatus.Connected && state.canRead && !state.busy
     val workStartedAt = thread?.let(::threadWorkStartedAt)?.let(::validThreadInstant)
     val clock = rememberThreadWorkClock(state.activeRunId != null && workStartedAt != null)
-    val workLabel = "Working" + if (workStartedAt != null) " ${formatWorkDuration(clock - workStartedAt)}" else ""
+    val workLabel = tr("Working", "处理中") + if (workStartedAt != null) " ${formatWorkDuration(clock - workStartedAt)}" else ""
     val activeRun = state.runs.firstOrNull { it.id == state.activeRunId }
     val turnStartedAt = workStartedAt ?: validThreadInstant(activeRun?.workStartedAt ?: activeRun?.startedAt)
     // Once per timeline change instead of a scan of every row for each composed message row.
@@ -587,7 +587,7 @@ internal fun Conversation(
             }
             Column(Modifier.fillMaxSize()) {
                 ConversationHeader(
-                    title = if (draft != null) "New thread" else thread?.title?.ifBlank { "Untitled conversation" } ?: "Conversation",
+                    title = if (draft != null) tr("New thread", "新建对话") else thread?.title?.ifBlank { tr("Untitled conversation", "无标题对话") } ?: tr("Conversation", "对话"),
                     projectTitle = project?.title, branch = thread?.branch?.takeIf { it.isNotBlank() },
                     workLabel = workLabel.takeIf { state.activeRunId != null }, onBack = onBack, actions = actions, subtitle = subtitle, otherNeedsYou = otherNeedsYou, navigationIcon = navigationIcon, compact = compactHeight)
                 HorizontalDivider(color = c.line)
@@ -599,9 +599,51 @@ internal fun Conversation(
                         if (!state.busy && entries.isEmpty() && state.activeRunId == null) item {
                             Column(Modifier.fillMaxWidth().padding(vertical = 56.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                                 TrefoilMark(Modifier.size(40.dp))
-                                Text(if (draft != null) "New thread in ${project?.title ?: "this project"}" else "Nothing here yet", Modifier.padding(top = 18.dp), style = MaterialTheme.typography.titleMedium)
-                                Text(if (draft != null) "Your first message starts the thread." else "Send a message to get started.", Modifier.padding(top = 6.dp), style = TrefoilType.preview, color = c.muted)
+                                Text(
+                                    if (draft != null) {
+                                        project?.title?.let { tr("New thread in $it", "在 $it 中新建对话") }
+                                            ?: tr("New thread in this project", "在当前项目中新建对话")
+                                    } else {
+                                        tr("Nothing here yet", "暂无内容")
+                                    },
+                                    Modifier.padding(top = 18.dp),
+                                    style = MaterialTheme.typography.titleMedium,
+                                )
+                                Text(
+                                    if (draft != null) tr("Your first message starts the thread.", "发送首条消息即可开始对话。")
+                                    else tr("Send a message to get started.", "发送消息以开始对话。"),
+                                    Modifier.padding(top = 6.dp),
+                                    style = TrefoilType.preview,
+                                    color = c.muted,
+                                )
                             }
+                        }
+                        val activeTailTool = state.activeRunId?.let { runId ->
+                            val last = entries.lastOrNull() as? ConversationEntry.Activities
+                            if (last == null || last.isSubagentGroup || last.activities.firstOrNull()?.runId != runId) null
+                            else last.activities.lastOrNull { it.visibleInGroup() && it.isRunning }
+                        }
+                        val unifiedLiveStatus = when {
+                            state.activeRunId == null || turnEnded || state.requests.isNotEmpty() -> null
+                            streaming -> LiveStatusSnapshot(label = l10n("Writing…", "正在回复…"), icon = TfIcons.Edit)
+                            activeTailTool != null -> LiveStatusSnapshot(
+                                label = liveWorkLabel(activeTailTool),
+                                icon = when (workEntryIcon(activeTailTool)) {
+                                    WorkIcon.Read -> TfIcons.File
+                                    WorkIcon.Edit -> TfIcons.Edit
+                                    WorkIcon.Command -> TfIcons.Terminal
+                                    WorkIcon.CodeSearch -> TfIcons.Search
+                                    WorkIcon.WebSearch, WorkIcon.Browser -> TfIcons.Globe
+                                    WorkIcon.Device -> TfIcons.Screens
+                                    WorkIcon.Agent -> TfIcons.Agents
+                                    WorkIcon.Html -> TfIcons.Scan
+                                    WorkIcon.Other -> TfIcons.Wrench
+                                    WorkIcon.Mixed -> TfIcons.Hammer
+                                    WorkIcon.Reasoning -> TfIcons.Reasoning
+                                    WorkIcon.Error -> TfIcons.Alert
+                                },
+                            )
+                            else -> liveTurn.thinkingLabel?.let { LiveStatusSnapshot(label = it, icon = TfIcons.Reasoning) }
                         }
                         val entryRow: @Composable (ConversationEntry, Dp) -> Unit = { entry, topSpacing ->
                             val spacingModifier = if (topSpacing > 0.dp && !entry.isInvisibleEmptyWorkGroup()) Modifier.padding(top = topSpacing) else Modifier
@@ -609,7 +651,7 @@ internal fun Conversation(
                                 when (entry) {
                                     is ConversationEntry.Message -> if (entry.message.role == "user" && isThreadMoveMessage(entry.message.id, entry.message.linkedSender)) ProseBlock { ThreadMovedDivider(entry.message.linkedSenderEnvironmentId?.let(handoff.machineNames::get)) }
                                         else SentMessageReveal(newlyAppendedStyles[entry.key] ?: animatedMessageStyles[entry.key], reducedMotion) {
-                                            MessageRow(entry.message, entry.stacked, showMetadata = entry.message.id in metadataIds)
+                                            MessageRow(entry.message, entry.stacked, showMetadata = entry.message.id in metadataIds, showStreamingIndicator = unifiedLiveStatus == null)
                                         }
                                     is ConversationEntry.Activities -> if (entry.activities.size == 1 && entry.activities[0].handoffRequest != null) ProseBlock { HandoffRequestCard(entry.activities[0].handoffRequest!!, if (readOnly) HandoffUi(machineNames = handoff.machineNames) else handoff) }
                                     else ProseBlock {
@@ -656,7 +698,7 @@ internal fun Conversation(
                                 ProseBlock { SubagentTimelineRow(agent, onOpenThread, onOpenAgents) }
                             }
                         }
-                        liveTurn.thinkingLabel?.let { label ->
+                        unifiedLiveStatus?.let { status ->
                             val thinkingTop = when {
                                 liveTurn.orphanSubagents.isNotEmpty() -> 8.dp
                                 hasVisibleAfter -> 10.dp
@@ -666,7 +708,7 @@ internal fun Conversation(
                             }
                             item(key = "thinking") {
                                 Box(if (thinkingTop > 0.dp) Modifier.padding(top = thinkingTop) else Modifier) {
-                                    ProseBlock { ThinkingRow(label) }
+                                    ProseBlock { ThinkingRow(status.label, icon = status.icon ?: TfIcons.Reasoning, startedAt = turnStartedAt, accent = streaming) }
                                 }
                             }
                         }
@@ -714,7 +756,7 @@ internal fun Conversation(
                                 shape = RoundedCornerShape(16.dp), color = c.s2, contentColor = c.text, border = BorderStroke(1.dp, c.line), shadowElevation = 2.dp,
                             ) {
                                 Row(Modifier.height(32.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Icon(TfIcons.ChevronDown, null, Modifier.size(16.dp)); Text("Latest", style = TrefoilType.meta.copy(color = c.text))
+                                    Icon(TfIcons.ChevronDown, null, Modifier.size(16.dp)); Text(tr("Latest", "最新"), style = TrefoilType.meta.copy(color = c.text))
                                 }
                             }
                         }
@@ -1029,9 +1071,9 @@ internal fun ConversationComposer(
             onRemove = { openCitation = null; onFullText(removeCitation(fullText, citation)) })
     }
     ReadingDock(phoneHorizontal = 12.dp, top = if (compactHeight) 2.dp else 4.dp, bottom = if (compactHeight) 8.dp else 16.dp) {
-        if (!state.canWrite) Text("Read only · reconnect to continue", Modifier.padding(start = 6.dp, bottom = 6.dp), style = noticeStyle)
+        if (!state.canWrite) Text(tr("Read only · reconnect to continue", "只读 · 重新连接以继续"), Modifier.padding(start = 6.dp, bottom = 6.dp), style = noticeStyle)
         if (uploadProgress != null) Text(uploadProgress, Modifier.padding(start = 6.dp, bottom = 6.dp).testTag("attachment-upload-progress"), style = noticeStyle)
-        else if (waiting) Text("Waiting for server confirmation…", Modifier.padding(start = 6.dp, bottom = 6.dp), style = noticeStyle)
+        else if (waiting) Text(tr("Waiting for server confirmation…", "正在等待服务端确认…"), Modifier.padding(start = 6.dp, bottom = 6.dp), style = noticeStyle)
         if (sendHeldNotice != null && state.canWrite) Text(sendHeldNotice, Modifier.padding(start = 6.dp, bottom = 6.dp).testTag("send-held-notice"), style = noticeStyle.copy(color = c.amber))
         if (attachmentError != null) Text(attachmentError, Modifier.padding(start = 6.dp, bottom = 6.dp).testTag("attachment-error"), style = noticeStyle.copy(color = c.red))
         if (sideNotice != null) Text(sideNotice, Modifier.padding(start = 6.dp, bottom = 6.dp).testTag("side-chat-notice"), style = noticeStyle.copy(color = c.red))
@@ -1066,13 +1108,13 @@ internal fun ConversationComposer(
                 Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 6.dp, top = if (layout.wide) 2.dp else 4.dp, bottom = if (layout.wide) 4.dp else 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     TfIconButton(
                         TfIcons.Attach,
-                        "Attach files",
+                        tr("Attach files", "添加附件"),
                         { docPicker.launch(arrayOf("*/*")) },
                         Modifier.size(if (layout.wide) 40.dp else 36.dp).testTag("composer-attach-button"),
                         enabled = state.canWrite && !state.busy && !waiting,
                         iconSize = 18.dp,
                         tint = c.muted,
-                        tooltip = "Attach files",
+                        tooltip = tr("Attach files", "添加附件"),
                     )
                     ComposerPickers(state, draft, onSetRuntimeMode, onSetModel, onSetModelOption, onSetModelFavorite, modelOpen = modelOpen, onModelOpenChange = { modelOpen = it }, modifier = Modifier.weight(1f))
                     // Wide: the two follow-up deliveries are visible next to the button instead of behind its long press.
@@ -1092,9 +1134,9 @@ internal fun ConversationComposer(
 @Composable
 private fun FollowUpChoice(selected: ComposerPrimary, canSteer: Boolean, enabled: Boolean, onSend: (FollowUpMode?) -> Unit) {
     Row(Modifier.testTag("follow-up-choice")) {
-        if (canSteer) FollowUpSegment("Steer", TfIcons.Steer, selected == ComposerPrimary.Steer, enabled,
+        if (canSteer) FollowUpSegment(tr("Steer", "转向引导"), TfIcons.Steer, selected == ComposerPrimary.Steer, enabled,
             RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp)) { onSend(FollowUpMode.Steer) }
-        FollowUpSegment("Queue", TfIcons.Queue, selected == ComposerPrimary.Queue || !canSteer, enabled,
+        FollowUpSegment(tr("Queue", "排队发送"), TfIcons.Queue, selected == ComposerPrimary.Queue || !canSteer, enabled,
             if (canSteer) RoundedCornerShape(topEnd = 16.dp, bottomEnd = 16.dp) else RoundedCornerShape(16.dp)) { onSend(FollowUpMode.Queue) }
     }
 }
@@ -1130,15 +1172,21 @@ private fun PrimaryComposerButton(button: ComposerButton, canSteer: Boolean, sto
     val animatedContent by animateColorAsState(content, tween(if (reducedMotion) 0 else 200, easing = ComposerEmphasizedDecelerate), label = "composer-btn-fg")
     // The menu only makes sense while a follow-up can be sent: close it when the run ends or writes stop.
     LaunchedEffect(button.offersAlternate, button.enabled) { if (!button.offersAlternate || !button.enabled) menu = false }
+    val actionDescription = when (button.action) {
+        ComposerPrimary.Send -> tr("Send message", "发送消息")
+        ComposerPrimary.Steer -> tr("Steer message", "转向引导消息")
+        ComposerPrimary.Queue -> tr("Queue message", "排队发送消息")
+        ComposerPrimary.Stop -> tr("Stop", "停止")
+    }
     Box {
         Surface(shape = CircleShape, color = animatedContainer, contentColor = animatedContent,
             modifier = Modifier.size(if (LocalConversationLayout.current.wide) 48.dp else 44.dp)
                 .graphicsLayer { scaleX = pressScale.value; scaleY = pressScale.value }
                 .alpha(if (button.enabled) 1f else .4f)
-                .semantics { contentDescription = button.action.description; role = Role.Button }
+                .semantics { contentDescription = actionDescription; role = Role.Button }
                 .focusRing().handPointer().combinedClickable(
                     enabled = button.enabled,
-                    onLongClickLabel = if (button.offersAlternate) "Choose steer or queue" else null,
+                    onLongClickLabel = if (button.offersAlternate) tr("Choose steer or queue", "选择转向引导或排队发送") else null,
                     onLongClick = if (button.offersAlternate) ({ menu = true }) else null,
                     onClick = {
                         if (!reducedMotion && button.action != ComposerPrimary.Stop) {
@@ -1180,10 +1228,10 @@ private fun PrimaryComposerButton(button: ComposerButton, canSteer: Boolean, sto
             }
         }
         DropdownMenu(menu && button.offersAlternate && button.enabled, { menu = false }) {
-            DropdownMenuItem(text = { Column { Text("Steer message"); Text(if (canSteer) "Redirect the running turn now" else "Not supported by this agent right now", style = MaterialTheme.typography.labelSmall, color = c.muted) } },
+            DropdownMenuItem(text = { Column { Text(tr("Steer message", "转向引导消息")); Text(if (canSteer) tr("Redirect the running turn now", "立即引导当前运行轮次") else tr("Not supported by this agent right now", "当前代理暂不支持此操作"), style = MaterialTheme.typography.labelSmall, color = c.muted) } },
                 leadingIcon = { Icon(TfIcons.Steer, null, Modifier.size(18.dp), tint = c.muted) }, enabled = canSteer,
                 onClick = { menu = false; onSend(FollowUpMode.Steer) })
-            DropdownMenuItem(text = { Column { Text("Queue message"); Text("Send after the current turn finishes", style = MaterialTheme.typography.labelSmall, color = c.muted) } },
+            DropdownMenuItem(text = { Column { Text(tr("Queue message", "排队发送消息")); Text(tr("Send after the current turn finishes", "当前轮次结束后发送"), style = MaterialTheme.typography.labelSmall, color = c.muted) } },
                 leadingIcon = { Icon(TfIcons.Queue, null, Modifier.size(18.dp), tint = c.muted) },
                 onClick = { menu = false; onSend(FollowUpMode.Queue) })
         }
@@ -1204,16 +1252,16 @@ internal fun QueuedMessagesStrip(state: ClientState, canWrite: Boolean, onCancel
     Surface(Modifier.fillMaxWidth().padding(bottom = 8.dp).testTag("queued-strip"), shape = RoundedCornerShape(16.dp), color = c.s2, contentColor = c.text, border = BorderStroke(1.dp, c.line)) {
         Column(Modifier.padding(vertical = 4.dp)) {
             if (state.queueHeld) Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Queue paused", Modifier.weight(1f), style = TrefoilType.meta, color = c.amber)
-                TextButton(onClick = onResume, enabled = canSendNow) { Text("Resume") }
+                Text(tr("Queue paused", "队列已暂停"), Modifier.weight(1f), style = TrefoilType.meta, color = c.amber)
+                TextButton(onClick = onResume, enabled = canSendNow) { Text(tr("Resume", "恢复")) }
             }
             Column(Modifier.heightIn(max = QUEUE_STRIP_MAX_HEIGHT).verticalScroll(rememberScrollState())) {
                 state.queuedMessages.forEach { queued ->
                     Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(TfIcons.Queue, null, Modifier.size(16.dp), tint = c.muted)
                         Text(assistantCitationsToPlainText(queued.text), Modifier.weight(1f).padding(horizontal = 8.dp), style = TrefoilType.preview, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        TextButton(onClick = { onSteer(queued.runId) }, enabled = canSendNow && queued.canSendNow) { Text("Send now") }
-                        TfIconButton(TfIcons.Close, "Remove queued message", { onCancel(queued.runId) }, Modifier.size(40.dp), enabled = canWrite, iconSize = 18.dp)
+                        TextButton(onClick = { onSteer(queued.runId) }, enabled = canSendNow && queued.canSendNow) { Text(tr("Send now", "立即发送")) }
+                        TfIconButton(TfIcons.Close, tr("Remove queued message", "移除排队消息"), { onCancel(queued.runId) }, Modifier.size(40.dp), enabled = canWrite, iconSize = 18.dp)
                     }
                 }
             }
@@ -1236,11 +1284,11 @@ private fun ReadOnlySubagentBarCard(thread: ThreadSummary, now: Long, onOpenPare
         shape = RoundedCornerShape(24.dp), color = c.s1, contentColor = c.text, border = BorderStroke(1.dp, c.line)) {
         Row(Modifier.padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Column(Modifier.weight(1f)) {
-                Text("Runs on its own", style = MaterialTheme.typography.bodyMedium, color = c.text)
+                Text(tr("Runs on its own", "独立运行中"), style = MaterialTheme.typography.bodyMedium, color = c.text)
                 val info = listOfNotNull(thread.model?.takeIf { it.isNotBlank() }, threadStatusLabel(thread, now)).joinToString(" · ")
                 Text(info, style = TrefoilType.meta, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            if (onOpenParent != null) OutlinedButton(onClick = onOpenParent) { Text("Open parent") }
+            if (onOpenParent != null) OutlinedButton(onClick = onOpenParent) { Text(tr("Open parent", "返回父对话")) }
         }
     }
 }
@@ -1285,17 +1333,19 @@ private fun ComposerPickers(
         val reasoning = effortShown?.reasoning
         if (reasoning != null && effort != null) {
             val choices = reasoning.selectableChoices
+            val effortSeparator = tr(": ", "：")
+            val fallbackReasoning = tr("Reasoning", "推理")
             TfIconPill(TfIcons.effort(effortBarCount(choices.indexOfFirst { it.id == effort.id }, choices.size)), { onModelOpenChange(true) },
-                enabled = enabled && state.models.isNotEmpty(), contentDescription = "${reasoning.label.ifBlank { "Reasoning" }}: ${effort.label}")
+                enabled = enabled && state.models.isNotEmpty(), contentDescription = "${reasoning.label.ifBlank { fallbackReasoning }}$effortSeparator${effort.label}")
         }
         Box {
-            TfIconPill(mode?.icon ?: TfIcons.Shield, { modeOpen = true }, enabled = enabled, contentDescription = "Runtime mode: ${mode?.label ?: "not set"}")
+            TfIconPill(mode?.icon ?: TfIcons.Shield, { modeOpen = true }, enabled = enabled, contentDescription = tr("Runtime mode: ${mode?.label ?: "not set"}", "运行模式：${mode?.label ?: "未设置"}"))
             DropdownMenu(modeOpen, { modeOpen = false }) {
                 allowedRuntimeModes(model).forEach { option ->
                     DropdownMenuItem(text = { Column { Text(option.label); Text(option.description, style = MaterialTheme.typography.labelSmall, color = c.muted) } },
                         leadingIcon = { Icon(option.icon, null, Modifier.size(18.dp), tint = c.muted) },
                         onClick = { modeOpen = false; onSetRuntimeMode(option) },
-                        trailingIcon = { if (option == mode) Icon(TfIcons.Check, "Selected", Modifier.size(18.dp)) })
+                        trailingIcon = { if (option == mode) Icon(TfIcons.Check, tr("Selected", "已选择"), Modifier.size(18.dp)) })
                 }
             }
         }
@@ -1368,9 +1418,10 @@ internal fun LoadEarlierHistoryRow(state: HistoryRowState, message: String?, onC
         HistoryRowState.Error -> {
             val retry = stringResource(R.string.load_earlier_history_retry)
             val failed = message ?: stringResource(R.string.load_earlier_history_failed)
+            val retryDescription = "$retry${tr(": ", "：")}$failed"
             Column(Modifier.fillMaxWidth().testTag(LOAD_HISTORY_KEY), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(failed, style = TrefoilType.meta.copy(color = c.muted), modifier = Modifier.padding(vertical = 4.dp))
-                OutlinedButton(onClick = onClick, modifier = Modifier.semantics { contentDescription = "$retry: $failed" },
+                OutlinedButton(onClick = onClick, modifier = Modifier.semantics { contentDescription = retryDescription },
                     border = BorderStroke(1.dp, c.line), colors = ButtonDefaults.outlinedButtonColors(contentColor = c.muted)) {
                     Text(retry, style = TrefoilType.meta.copy(color = c.muted))
                 }

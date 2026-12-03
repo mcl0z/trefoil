@@ -68,20 +68,35 @@ internal fun DownloadFileCard(reference: RemoteFileReference, modifier: Modifier
                 Column(Modifier.weight(1f)) {
                     Text(completed?.displayName ?: reference.fileName, style = TrefoilType.mono.copy(fontSize = 13.sp), maxLines = 2, overflow = TextOverflow.Ellipsis)
                     val label = when {
-                        completed != null -> "${fileByteLabel(completed.sizeBytes)} · Saved to Downloads/Trefoil"
-                        downloading -> fileByteLabel(state.bytesDownloaded) + (state.totalBytes?.let { " / ${fileByteLabel(it)}" } ?: " downloaded")
-                        state?.status == DownloadStatus.Cancelled -> "Download cancelled"
-                        state?.status == DownloadStatus.Failed -> "Download failed"
-                        else -> listOfNotNull(if (apk) "Android package" else "File", reference.sizeBytes?.let(::fileByteLabel)).joinToString(" · ")
+                        completed != null -> tr(
+                            "${fileByteLabel(completed.sizeBytes)} · Saved to Downloads/Trefoil",
+                            "${fileByteLabel(completed.sizeBytes)} · 已保存到 Downloads/Trefoil",
+                        )
+                        downloading -> {
+                            val downloaded = fileByteLabel(state.bytesDownloaded)
+                            state.totalBytes?.let { "$downloaded / ${fileByteLabel(it)}" }
+                                ?: tr("$downloaded downloaded", "已下载 $downloaded")
+                        }
+                        state?.status == DownloadStatus.Cancelled -> tr("Download cancelled", "下载已取消")
+                        state?.status == DownloadStatus.Failed -> tr("Download failed", "下载失败")
+                        else -> listOfNotNull(
+                            if (apk) tr("Android package", "Android 安装包") else tr("File", "文件"),
+                            reference.sizeBytes?.let(::fileByteLabel),
+                        ).joinToString(" · ")
                     }
                     Text(label, Modifier.padding(top = 3.dp), style = TrefoilType.meta.copy(fontSize = 12.sp), color = Tf.colors.muted)
                 }
                 when {
-                    downloading -> TfIconButton(Icons.Default.Close, "Cancel download ${reference.fileName}", { remoteAction(ui.onCancel) })
-                    completed != null -> TfIconButton(Icons.Default.Refresh, "Download fresh copy of ${reference.fileName}", { remoteAction(ui.onDownload) }, enabled = ui.canDownload && key != null)
+                    downloading -> TfIconButton(Icons.Default.Close, tr("Cancel download ${reference.fileName}", "取消下载 ${reference.fileName}"), { remoteAction(ui.onCancel) })
+                    completed != null -> TfIconButton(Icons.Default.Refresh, tr("Download fresh copy of ${reference.fileName}", "重新下载 ${reference.fileName}"), { remoteAction(ui.onDownload) }, enabled = ui.canDownload && key != null)
                     completed == null -> {
                         val retry = state?.status in setOf(DownloadStatus.Cancelled, DownloadStatus.Failed)
-                        TfIconButton(Icons.Default.Download, if (retry) "Retry download ${reference.fileName}" else "Download ${reference.fileName}", { remoteAction(ui.onDownload) }, enabled = ui.canDownload && key != null)
+                        TfIconButton(
+                            Icons.Default.Download,
+                            if (retry) tr("Retry download ${reference.fileName}", "重试下载 ${reference.fileName}") else tr("Download ${reference.fileName}", "下载 ${reference.fileName}"),
+                            { remoteAction(ui.onDownload) },
+                            enabled = ui.canDownload && key != null,
+                        )
                     }
                 }
             }
@@ -90,12 +105,12 @@ internal fun DownloadFileCard(reference: RemoteFileReference, modifier: Modifier
                 if (total != null && total > 0) LinearProgressIndicator(progress = { (state.bytesDownloaded.toDouble() / total).coerceIn(0.0, 1.0).toFloat() }, modifier = Modifier.fillMaxWidth().padding(top = 12.dp))
                 else LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 12.dp))
             }
-            if (state?.status in setOf(DownloadStatus.Failed, DownloadStatus.Cancelled)) Text(state?.error ?: "Tap Retry to try again.", Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            if (state?.status in setOf(DownloadStatus.Failed, DownloadStatus.Cancelled)) Text(state?.error ?: tr("Tap Retry to try again.", "点击重试以重新下载。"), Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             if (completed != null) Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = { ui.onShare(completed) }) { Icon(Icons.Default.Share, null, Modifier.size(16.dp)); Spacer(Modifier.width(6.dp)); Text("Share") }
+                TextButton(onClick = { ui.onShare(completed) }) { Icon(Icons.Default.Share, null, Modifier.size(16.dp)); Spacer(Modifier.width(6.dp)); Text(tr("Share", "分享")) }
                 FilledTonalButton(onClick = { if (completed.isApk) ui.onInstall(completed) else ui.onOpen(completed) }) {
                     Icon(if (completed.isApk) Icons.Default.InstallMobile else Icons.Default.OpenInNew, null, Modifier.size(17.dp))
-                    Spacer(Modifier.width(6.dp)); Text(if (completed.isApk) "Install" else "Open")
+                    Spacer(Modifier.width(6.dp)); Text(if (completed.isApk) tr("Install", "安装") else tr("Open", "打开"))
                 }
             }
         }

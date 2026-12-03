@@ -57,6 +57,8 @@ import com.tajchert.trefoil.ui.shell.SidePanelHost
 import java.util.Locale
 import com.tajchert.trefoil.ui.adaptive.handPointer
 import com.tajchert.trefoil.ui.adaptive.focusRing
+import com.tajchert.trefoil.ui.l10n
+import com.tajchert.trefoil.ui.tr
 
 /**
  * The remote screen sessions catalog and live viewer. Layout follows this screen's own width: below 840dp the catalog and the viewer
@@ -145,9 +147,9 @@ fun ScreenSessionsScreen(
             else -> SinglePaneLayout(state, viewerState.error, viewer, stage, readable, compactHeight, onRefresh, onOpen, onClose, onLeave, panel)
         }
     }
-    if (textEntry) AlertDialog(onDismissRequest = { textEntry = false; keyboardText = "" }, title = { Text("Type on remote screen") }, text = {
-        OutlinedTextField(keyboardText, { keyboardText = it }, label = { Text("Text") }, modifier = Modifier.fillMaxWidth(), maxLines = 5)
-    }, confirmButton = { TextButton(onClick = { sendTyped() }, enabled = canInput && keyboardText.isNotEmpty()) { Text("Send text") } }, dismissButton = { TextButton(onClick = { textEntry = false; keyboardText = "" }) { Text("Cancel") } })
+    if (textEntry) AlertDialog(onDismissRequest = { textEntry = false; keyboardText = "" }, title = { Text(tr("Type on remote screen", "在远程屏幕输入文本")) }, text = {
+        OutlinedTextField(keyboardText, { keyboardText = it }, label = { Text(tr("Text", "文本")) }, modifier = Modifier.fillMaxWidth(), maxLines = 5)
+    }, confirmButton = { TextButton(onClick = { sendTyped() }, enabled = canInput && keyboardText.isNotEmpty()) { Text(tr("Send text", "发送文本")) } }, dismissButton = { TextButton(onClick = { textEntry = false; keyboardText = "" }) { Text(tr("Cancel", "取消")) } })
 }
 
 /** Everything the viewer chrome and the stage read, so the stage can live in a [movableContentOf] and still see fresh values. */
@@ -184,7 +186,7 @@ private val ScreenTarget.key: String get() = when (this) {
     is ScreenTarget.Browser -> "browser:$threadId:$tabId"
     is ScreenTarget.Device -> "device:$threadId:$hostId:$deviceId"
 }
-private val ScreenTarget.title: String get() = when (this) { is ScreenTarget.Browser -> title.ifBlank { "Browser" }; is ScreenTarget.Device -> name.ifBlank { "Device" } }
+private val ScreenTarget.title: String get() = when (this) { is ScreenTarget.Browser -> title.ifBlank { l10n("Browser", "浏览器") }; is ScreenTarget.Device -> name.ifBlank { l10n("Device", "设备") } }
 private val ScreenTarget.subtitle: String get() = when (this) { is ScreenTarget.Browser -> url; is ScreenTarget.Device -> "${platform.uppercase(Locale.ROOT)} · $hostId" }
 
 /** The stream, with its error and connecting overlays. Fills its parent; the same node moves between layouts. */
@@ -197,18 +199,18 @@ private fun ViewerStage(v: ViewerContext) {
             if (v.viewerContent != null) v.viewerContent.invoke(v.controller, v.onStatus)
             else StreamWebView(target, v.access, v.environment, v.connected, v.controller, v.onStatus, Modifier.fillMaxSize())
         }
-        val error = v.error ?: if (!v.connected) "Reconnect to resume this screen." else when (v.status.phase) {
-            StreamPhase.Error, StreamPhase.Unauthorized, StreamPhase.Gone, StreamPhase.Stopped -> v.status.detail ?: "Screen stream stopped. Reconnect to try again."
+        val error = v.error ?: if (!v.connected) tr("Reconnect to resume this screen.", "重新连接以恢复此屏幕。") else when (v.status.phase) {
+            StreamPhase.Error, StreamPhase.Unauthorized, StreamPhase.Gone, StreamPhase.Stopped -> v.status.detail ?: tr("Screen stream stopped. Reconnect to try again.", "屏幕串流已停止，请重新连接再试。")
             else -> null
         }
         if (error != null) Column(Modifier.align(Alignment.Center).padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Icon(Icons.Default.VideocamOff, null, tint = Color.White)
             Text(error, Modifier.padding(vertical = 12.dp), color = Color.White, style = MaterialTheme.typography.bodyMedium)
-            Button(onClick = v.reconnect, enabled = v.canReconnect) { Text("Reconnect stream") }
+            Button(onClick = v.reconnect, enabled = v.canReconnect) { Text(tr("Reconnect stream", "重新连接串流")) }
         } else if (v.loading || v.access == null || v.status.phase == StreamPhase.Connecting) {
             Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
                 CircularProgressIndicator(Modifier.size(28.dp))
-                Text("Connecting screen…", Modifier.padding(top = 12.dp), color = Color.White)
+                Text(tr("Connecting screen…", "正在连接屏幕…"), Modifier.padding(top = 12.dp), color = Color.White)
             }
         }
     }
@@ -218,11 +220,12 @@ private fun ViewerStage(v: ViewerContext) {
 @Composable
 private fun BoxScope.FullscreenOverlay(v: ViewerContext) {
     val target = v.target ?: return
+    val exitFullScreen = tr("Exit full screen", "退出全屏")
     Box(Modifier.align(Alignment.TopEnd).padding(12.dp)) {
-        TfTooltip("Exit full screen") { FilledTonalIconButton(onClick = { v.onFullscreen(false) }) { Icon(Icons.Default.FullscreenExit, "Exit full screen") } }
+        TfTooltip(exitFullScreen) { FilledTonalIconButton(onClick = { v.onFullscreen(false) }) { Icon(Icons.Default.FullscreenExit, exitFullScreen) } }
     }
     Box(Modifier.align(Alignment.TopStart).padding(12.dp)) {
-        val toggleLabel = if (v.showControls) "Hide screen controls" else "Show screen controls"
+        val toggleLabel = if (v.showControls) tr("Hide screen controls", "隐藏屏幕控制栏") else tr("Show screen controls", "显示屏幕控制栏")
         TfTooltip(toggleLabel) { FilledTonalIconButton(onClick = v.toggleControls) { Icon(if (v.showControls) Icons.Default.VisibilityOff else Icons.Default.Tune, toggleLabel) } }
     }
     if (v.showControls) Surface(Modifier.align(Alignment.BottomCenter).padding(12.dp), shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = .94f)) {
@@ -243,17 +246,18 @@ private fun SinglePaneLayout(
     // In the docked side panel the tab bar names the catalog and carries Refresh (same label and enabled rule); the catalog has no header
     // row. An open stream keeps its own header, 48dp, directly under the tab bar, starting with the arrow back to the catalog.
     val catalogInPanel = panel != null && target == null
-    PanelActionEffect(panel, catalogInPanel, TfIcons.Refresh, "Refresh screen sessions", connectedForCatalog(state) && !state.screens.loading, onRefresh)
+    val refreshLabel = tr("Refresh screen sessions", "刷新屏幕会话")
+    PanelActionEffect(panel, catalogInPanel, TfIcons.Refresh, refreshLabel, connectedForCatalog(state) && !state.screens.loading, onRefresh)
     Column(Modifier.fillMaxSize()) {
         if (!v.fullscreen && !catalogInPanel) SessionsHeader(
-            title = target?.title ?: "Screen sessions", subtitle = if (compact) v.statusText else target?.subtitle ?: "Browser tabs and attached devices",
-            back = if (target != null) BackAction("Back to screen sessions", onClose) else onLeave?.let { BackAction("Back to conversations", it) },
+            title = target?.title ?: tr("Screen sessions", "屏幕会话"), subtitle = if (compact) v.statusText else target?.subtitle ?: tr("Browser tabs and attached devices", "浏览器标签页与已连接设备"),
+            back = if (target != null) BackAction(tr("Back to screen sessions", "返回屏幕会话列表"), onClose) else onLeave?.let { BackAction(tr("Back to conversations", "返回对话列表"), it) },
             modifier = if (target == null && readable) Modifier.maxContentWidth(CatalogReadableWidth) else Modifier.fillMaxWidth(),
             minHeight = if (compactHeight || panel != null) ViewerBarCompactHeight else 64.dp,
         ) {
-            if (compact && v.access != null) TfIconButton(Icons.Default.Refresh, "Reconnect stream", v.reconnect, enabled = v.canReconnect, tint = c.text)
-            if (target != null) TfIconButton(Icons.Default.Fullscreen, "Enter full screen", { v.onFullscreen(true) }, enabled = v.access != null, tint = c.text)
-            else TfIconButton(TfIcons.Refresh, "Refresh screen sessions", onRefresh, enabled = connectedForCatalog(state) && !state.screens.loading, iconSize = 22.dp)
+            if (compact && v.access != null) TfIconButton(Icons.Default.Refresh, tr("Reconnect stream", "重新连接串流"), v.reconnect, enabled = v.canReconnect, tint = c.text)
+            if (target != null) TfIconButton(Icons.Default.Fullscreen, tr("Enter full screen", "进入全屏"), { v.onFullscreen(true) }, enabled = v.access != null, tint = c.text)
+            else TfIconButton(TfIcons.Refresh, refreshLabel, onRefresh, enabled = connectedForCatalog(state) && !state.screens.loading, iconSize = 22.dp)
         }
         if (!v.fullscreen && !catalogInPanel) HorizontalDivider(color = c.line)
         Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -270,7 +274,7 @@ private fun SinglePaneLayout(
                     if (!compact) Row(Modifier.padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.size(6.dp).background(if (v.status.phase == StreamPhase.Streaming) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline, CircleShape))
                         Text(v.statusText, Modifier.padding(start = 8.dp).weight(1f), style = MaterialTheme.typography.labelSmall)
-                        if (v.access != null) TfIconButton(Icons.Default.Refresh, "Reconnect stream", v.reconnect, enabled = v.canReconnect)
+                        if (v.access != null) TfIconButton(Icons.Default.Refresh, tr("Reconnect stream", "重新连接串流"), v.reconnect, enabled = v.canReconnect)
                     }
                     ScreenControls(target, v.ready, v.canInput, v.status, v.controller, v.openText)
                 }
@@ -293,8 +297,8 @@ private fun ListDetailLayout(
         paneState, CatalogPaneWidth,
         start = {
             Column(Modifier.fillMaxSize().background(c.bg)) {
-                SessionsHeader("Screen sessions", "Browser tabs and attached devices", onLeave?.let { BackAction("Back to conversations", it) }, Modifier.fillMaxWidth(), if (compactHeight) ViewerBarCompactHeight else 64.dp) {
-                    TfIconButton(TfIcons.Refresh, "Refresh screen sessions", onRefresh, enabled = connectedForCatalog(state) && !state.screens.loading, iconSize = 22.dp)
+                SessionsHeader(tr("Screen sessions", "屏幕会话"), tr("Browser tabs and attached devices", "浏览器标签页与已连接设备"), onLeave?.let { BackAction(tr("Back to conversations", "返回对话列表"), it) }, Modifier.fillMaxWidth(), if (compactHeight) ViewerBarCompactHeight else 64.dp) {
+                    TfIconButton(TfIcons.Refresh, tr("Refresh screen sessions", "刷新屏幕会话"), onRefresh, enabled = connectedForCatalog(state) && !state.screens.loading, iconSize = 22.dp)
                 }
                 HorizontalDivider(color = c.line)
                 ScreenCatalogList(state.screens, error, state.selectedThreadId != null, onChoose, Modifier.weight(1f).fillMaxWidth(), selectedKey = target?.key)
@@ -326,6 +330,8 @@ private fun ListDetailLayout(
 private fun TabletopLayout(state: ClientState, v: ViewerContext, stage: @Composable (ViewerContext) -> Unit, split: HingeSplit, onChoose: (ScreenTarget) -> Unit) {
     val c = Tf.colors
     val target = v.target ?: return
+    val exitFullScreen = tr("Exit full screen", "退出全屏")
+    val enterFullScreen = tr("Enter full screen", "进入全屏")
     Column(Modifier.fillMaxSize().background(c.bg)) {
         Box(Modifier.fillMaxWidth().height(split.first.dp).background(Color.Black)) {
             stage(v)
@@ -337,10 +343,10 @@ private fun TabletopLayout(state: ClientState, v: ViewerContext, stage: @Composa
             }
             // TooltipBox swallows BoxScope parent data, so the alignment goes on a plain Box around it.
             Box(Modifier.align(Alignment.TopEnd).padding(8.dp)) {
-                if (v.fullscreen) TfTooltip("Exit full screen") {
-                    FilledTonalIconButton(onClick = { v.onFullscreen(false) }) { Icon(Icons.Default.FullscreenExit, "Exit full screen") }
-                } else TfTooltip("Enter full screen") {
-                    FilledTonalIconButton(onClick = { v.onFullscreen(true) }, enabled = v.access != null) { Icon(Icons.Default.Fullscreen, "Enter full screen") }
+                if (v.fullscreen) TfTooltip(exitFullScreen) {
+                    FilledTonalIconButton(onClick = { v.onFullscreen(false) }) { Icon(Icons.Default.FullscreenExit, exitFullScreen) }
+                } else TfTooltip(enterFullScreen) {
+                    FilledTonalIconButton(onClick = { v.onFullscreen(true) }, enabled = v.access != null) { Icon(Icons.Default.Fullscreen, enterFullScreen) }
                 }
             }
         }
@@ -353,7 +359,7 @@ private fun TabletopLayout(state: ClientState, v: ViewerContext, stage: @Composa
                     Text(target.title, style = TrefoilType.rowTitle, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text("${v.statusText} · ${target.subtitle}", style = TrefoilType.meta, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                if (v.access != null) TfIconButton(Icons.Default.Refresh, "Reconnect stream", v.reconnect, enabled = v.canReconnect, tint = c.text)
+                if (v.access != null) TfIconButton(Icons.Default.Refresh, tr("Reconnect stream", "重新连接串流"), v.reconnect, enabled = v.canReconnect, tint = c.text)
             }
             val specs = screenControlSpecs(target, v.ready, v.canInput, v.status)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -361,8 +367,8 @@ private fun TabletopLayout(state: ClientState, v: ViewerContext, stage: @Composa
             }
             specs.firstOrNull { it.control.isType }?.let { typing ->
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(v.typedText, v.onTypedText, Modifier.weight(1f), enabled = typing.enabled, label = { Text("Text") }, placeholder = { Text(typing.control.description) }, maxLines = 2)
-                    Button(onClick = v.sendTyped, Modifier.height(56.dp), enabled = v.canInput && v.typedText.isNotEmpty()) { Text("Send") }
+                    OutlinedTextField(v.typedText, v.onTypedText, Modifier.weight(1f), enabled = typing.enabled, label = { Text(tr("Text", "文本")) }, placeholder = { Text(typing.control.description) }, maxLines = 2)
+                    Button(onClick = v.sendTyped, Modifier.height(56.dp), enabled = v.canInput && v.typedText.isNotEmpty()) { Text(tr("Send", "发送")) }
                 }
             }
             SessionChips(state, v, onChoose, vertical = false)
@@ -400,7 +406,7 @@ private fun SessionChips(state: ClientState, v: ViewerContext, onChoose: (Screen
         )
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        SectionLabel("Screen sessions")
+        SectionLabel(tr("Screen sessions", "屏幕会话"))
         if (vertical) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { targets.forEach { chips(it, Modifier.fillMaxWidth()) } }
         else Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) { targets.forEach { chips(it, Modifier) } }
     }
@@ -415,6 +421,7 @@ private fun FoldedFullscreenLayout(state: ClientState, v: ViewerContext, stage: 
     val c = Tf.colors
     val target = v.target ?: return
     val direction = LocalLayoutDirection.current
+    val exitFullScreen = tr("Exit full screen", "退出全屏")
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         Row(Modifier.fillMaxSize().background(Color.Black)) {
             CompositionLocalProvider(LocalLayoutDirection provides direction) {
@@ -425,7 +432,7 @@ private fun FoldedFullscreenLayout(state: ClientState, v: ViewerContext, stage: 
                             Text(target.title, style = TrefoilType.rowTitle, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(v.statusText, style = TrefoilType.meta, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
-                        if (v.access != null) TfIconButton(Icons.Default.Refresh, "Reconnect stream", v.reconnect, enabled = v.canReconnect, tint = c.text)
+                        if (v.access != null) TfIconButton(Icons.Default.Refresh, tr("Reconnect stream", "重新连接串流"), v.reconnect, enabled = v.canReconnect, tint = c.text)
                     }
                     ScreenControls(target, v.ready, v.canInput, v.status, v.controller, v.openText)
                     Box(Modifier.padding(horizontal = 16.dp)) { SessionChips(state, v, onChoose, vertical = true) }
@@ -436,8 +443,8 @@ private fun FoldedFullscreenLayout(state: ClientState, v: ViewerContext, stage: 
                 stage(v)
                 CompositionLocalProvider(LocalLayoutDirection provides direction) {
                     Box(Modifier.align(Alignment.TopEnd).padding(8.dp)) {
-                        TfTooltip("Exit full screen") {
-                            FilledTonalIconButton(onClick = { v.onFullscreen(false) }) { Icon(Icons.Default.FullscreenExit, "Exit full screen") }
+                        TfTooltip(exitFullScreen) {
+                            FilledTonalIconButton(onClick = { v.onFullscreen(false) }) { Icon(Icons.Default.FullscreenExit, exitFullScreen) }
                         }
                     }
                 }
@@ -472,8 +479,8 @@ private fun ViewerTopBar(v: ViewerContext, height: Dp) {
             Text(target.title, style = TrefoilType.rowTitle, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(v.statusText, style = TrefoilType.meta, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        if (v.access != null) TfIconButton(Icons.Default.Refresh, "Reconnect stream", v.reconnect, enabled = v.canReconnect, tint = c.text)
-        TfIconButton(Icons.Default.Fullscreen, "Enter full screen", { v.onFullscreen(true) }, enabled = v.access != null, tint = c.text)
+        if (v.access != null) TfIconButton(Icons.Default.Refresh, tr("Reconnect stream", "重新连接串流"), v.reconnect, enabled = v.canReconnect, tint = c.text)
+        TfIconButton(Icons.Default.Fullscreen, tr("Enter full screen", "进入全屏"), { v.onFullscreen(true) }, enabled = v.access != null, tint = c.text)
     }
 }
 
@@ -485,10 +492,10 @@ private fun ViewerEmptyState(hasThread: Boolean, canRefresh: Boolean, onRefresh:
             Icon(Icons.Default.Devices, null, Modifier.size(40.dp), tint = MaterialTheme.colorScheme.primary)
             Text(
                 // Without a conversation the list beside this pane already says what to do; repeating its sentence here would show it twice.
-                if (hasThread) "Choose a browser tab or device to view its screen." else "No conversation selected",
+                if (hasThread) tr("Choose a browser tab or device to view its screen.", "选择一个浏览器标签页或设备以查看其屏幕。") else tr("No conversation selected", "未选择对话"),
                 Modifier.padding(top = 16.dp), style = MaterialTheme.typography.bodyMedium, color = c.muted, textAlign = TextAlign.Center,
             )
-            if (hasThread) OutlinedButton(onClick = onRefresh, Modifier.padding(top = 16.dp), enabled = canRefresh) { Text("Refresh sessions") }
+            if (hasThread) OutlinedButton(onClick = onRefresh, Modifier.padding(top = 16.dp), enabled = canRefresh) { Text(tr("Refresh sessions", "刷新会话")) }
         }
     }
 }
@@ -526,21 +533,21 @@ private fun ScreenCatalogColumn(catalog: ScreenCatalog, error: String?, hasThrea
     ) {
         if (catalog.loading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
         (catalog.error ?: error)?.let { message -> item { Text(message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) } }
-        if (!hasThread) item { Text("Choose a conversation first to see its browser tabs and attached devices.", Modifier.padding(vertical = 24.dp)) }
+        if (!hasThread) item { Text(tr("Choose a conversation first to see its browser tabs and attached devices.", "请先选择一个对话，以查看其浏览器标签页和已连接设备。"), Modifier.padding(vertical = 24.dp)) }
         if (catalog.loaded && !catalog.loading && catalog.targets.isEmpty() && hasThread) item {
             Column(Modifier.fillMaxWidth().padding(vertical = 40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Icon(Icons.Default.Devices, null, Modifier.size(40.dp), tint = MaterialTheme.colorScheme.primary)
-                Text("No screen sessions yet", Modifier.padding(top = 16.dp), style = MaterialTheme.typography.titleMedium)
-                Text("Open a browser or attach a device in T3 Code, then refresh here.", Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(tr("No screen sessions yet", "暂无屏幕会话"), Modifier.padding(top = 16.dp), style = MaterialTheme.typography.titleMedium)
+                Text(tr("Open a browser or attach a device in T3 Code, then refresh here.", "在 T3 Code 中打开浏览器或连接设备后，在此处刷新即可查看。"), Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        if (catalog.browsers.isNotEmpty()) item { SectionLabel("Browsers", Modifier.padding(top = 12.dp, start = 4.dp)) }
+        if (catalog.browsers.isNotEmpty()) item { SectionLabel(tr("Browsers", "浏览器"), Modifier.padding(top = 12.dp, start = 4.dp)) }
         if (!grid) {
             items(catalog.browsers, key = { "browser:${it.threadId}:${it.tabId}" }) { ScreenSessionRow(it, open, selectedKey?.let { selected -> selected == it.key }) }
         } else {
             items(catalog.browsers.chunked(columns), key = { row -> "browser:${row.first().threadId}:${row.first().tabId}" }) { row -> ScreenSessionGridRow(row, columns, open, selectedKey) }
         }
-        if (catalog.devices.isNotEmpty()) item { SectionLabel("Devices", Modifier.padding(top = 18.dp, start = 4.dp)) }
+        if (catalog.devices.isNotEmpty()) item { SectionLabel(tr("Devices", "设备"), Modifier.padding(top = 18.dp, start = 4.dp)) }
         if (!grid) {
             items(catalog.devices, key = { "device:${it.hostId}:${it.deviceId}" }) { ScreenSessionRow(it, open, selectedKey?.let { selected -> selected == it.key }) }
         } else {
@@ -579,7 +586,7 @@ private fun ScreenSessionRow(target: ScreenTarget, open: (ScreenTarget) -> Unit,
                     Text(target.title, style = TrefoilType.rowTitle, color = c.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text(target.subtitle, style = if (target is ScreenTarget.Browser) TrefoilType.mono else TrefoilType.meta, color = c.muted, maxLines = if (singleLineSubtitle) 1 else 2, overflow = TextOverflow.Ellipsis)
                 }
-                Icon(TfIcons.ChevronRight, "View screen", Modifier.size(20.dp), tint = c.muted)
+                Icon(TfIcons.ChevronRight, tr("View screen", "查看屏幕"), Modifier.size(20.dp), tint = c.muted)
             }
         }
     }

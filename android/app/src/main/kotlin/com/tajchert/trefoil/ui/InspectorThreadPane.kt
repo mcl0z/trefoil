@@ -70,9 +70,9 @@ internal fun inspectorPaneMode(inspector: InspectorThread?, threadId: String): I
 
 /** The bar that replaces the composer under a read-only inspected thread. */
 internal fun inspectorNotice(kind: SideThreadKind): String = when (kind) {
-    SideThreadKind.SideChat -> "Read-only here · maximize to reply"
-    SideThreadKind.Subagent -> "Read-only here · maximize to open it"
-    SideThreadKind.ProviderSubagent -> "Runs on its own · read-only here"
+    SideThreadKind.SideChat -> l10n("Read-only here · maximize to reply", "此处只读 · 最大化后可回复")
+    SideThreadKind.Subagent -> l10n("Read-only here · maximize to open it", "此处只读 · 最大化后可打开")
+    SideThreadKind.ProviderSubagent -> l10n("Runs on its own · read-only here", "独立运行 · 此处只读")
 }
 
 /**
@@ -102,7 +102,7 @@ internal fun InspectorThreadPane(
     modifier: Modifier = Modifier,
 ) {
     val inspector = state.inspector?.takeIf { it.threadId == threadId }
-    val subject = if (kind == SideThreadKind.SideChat) "side chat" else "subagent"
+    val subject = if (kind == SideThreadKind.SideChat) tr("side chat", "旁支对话") else tr("subagent", "子代理")
     when (inspectorPaneMode(state.inspector, threadId)) {
         InspectorPaneMode.Rows -> Column(modifier.fillMaxSize().testTag("inspector-pane")) {
             if (inspector?.error == InspectorError.RefreshFailed) InspectorRefreshBanner(onRetry)
@@ -111,20 +111,21 @@ internal fun InspectorThreadPane(
             }
         }
         InspectorPaneMode.Loading -> InspectorStatus("inspector-loading", modifier) {
-            CircularProgressIndicator(Modifier.size(28.dp).semantics { contentDescription = "Loading $subject" }, strokeWidth = 3.dp)
-            Text("Loading $subject…", style = TrefoilType.preview, color = Tf.colors.muted)
+            val loadingDesc = tr("Loading $subject", "正在加载$subject")
+            CircularProgressIndicator(Modifier.size(28.dp).semantics { contentDescription = loadingDesc }, strokeWidth = 3.dp)
+            Text(tr("Loading $subject…", "正在加载$subject…"), style = TrefoilType.preview, color = Tf.colors.muted)
         }
         InspectorPaneMode.TooLarge -> InspectorStatus("inspector-too-large", modifier) {
-            Text("This $subject is too large to preview here.", style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
-            OutlinedButton(onClick = onMaximize) { Text("Maximize") }
+            Text(tr("This $subject is too large to preview here.", "此${subject}内容过大，无法在此预览。"), style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
+            OutlinedButton(onClick = onMaximize) { Text(tr("Maximize", "最大化")) }
         }
         InspectorPaneMode.RefreshFailed -> InspectorStatus("inspector-refresh-failed", modifier) {
-            Text("Couldn't load this $subject.", style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
-            OutlinedButton(onClick = onRetry) { Text("Retry") }
+            Text(tr("Couldn't load this $subject.", "无法加载此${subject}。"), style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
+            OutlinedButton(onClick = onRetry) { Text(tr("Retry", "重试")) }
         }
         InspectorPaneMode.Gone -> InspectorStatus("inspector-gone", modifier) {
-            Text("This $subject is no longer available.", style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
-            OutlinedButton(onClick = onClose) { Text("Close") }
+            Text(tr("This $subject is no longer available.", "此${subject}已不可用。"), style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
+            OutlinedButton(onClick = onClose) { Text(tr("Close", "关闭")) }
         }
     }
 }
@@ -139,8 +140,8 @@ private fun InspectorRefreshBanner(onRetry: () -> Unit) {
     val c = Tf.colors
     Surface(Modifier.fillMaxWidth().testTag("inspector-refresh-banner"), color = c.s1, contentColor = c.text) {
         Row(Modifier.padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Couldn't refresh · showing the last copy", Modifier.weight(1f).padding(vertical = 10.dp), style = TrefoilType.meta, color = c.muted)
-            TextButton(onClick = onRetry) { Text("Retry") }
+            Text(tr("Couldn't refresh · showing the last copy", "无法刷新 · 显示上次缓存内容"), Modifier.weight(1f).padding(vertical = 10.dp), style = TrefoilType.meta, color = c.muted)
+            TextButton(onClick = onRetry) { Text(tr("Retry", "重试")) }
         }
     }
 }
@@ -166,9 +167,9 @@ internal fun ReadOnlyRequestNotice(request: RuntimeRequest) {
     val c = Tf.colors
     Surface(Modifier.fillMaxWidth().testTag("inspector-request:${request.id}"), shape = RoundedCornerShape(16.dp), color = c.s1, contentColor = c.text, border = BorderStroke(1.dp, c.line)) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            SectionLabel("Needs you", dot = c.amber)
+            SectionLabel(tr("Needs you", "需要处理"), dot = c.amber)
             Text(request.title, style = MaterialTheme.typography.titleSmall)
-            Text("Maximize this thread to respond.", style = MaterialTheme.typography.bodySmall, color = c.muted)
+            Text(tr("Maximize this thread to respond.", "最大化此对话后即可响应。"), style = MaterialTheme.typography.bodySmall, color = c.muted)
         }
     }
 }

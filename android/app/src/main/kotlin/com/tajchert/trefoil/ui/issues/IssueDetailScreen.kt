@@ -35,6 +35,8 @@ import com.tajchert.trefoil.ui.adaptive.TfIconButton
 import com.tajchert.trefoil.ui.adaptive.handPointer
 import com.tajchert.trefoil.ui.adaptive.maxContentWidth
 import com.tajchert.trefoil.ui.isSafeLink
+import com.tajchert.trefoil.ui.l10n
+import com.tajchert.trefoil.ui.tr
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -77,18 +79,18 @@ internal fun parseIssueInstant(value: String?): Instant? =
     value?.let { runCatching { java.time.OffsetDateTime.parse(it).toInstant() }.getOrNull() }
 
 internal fun issueEventText(event: IssueEvent): String {
-    val who = event.actor?.login ?: "Someone"
+    val who = event.actor?.login ?: l10n("Someone", "某人")
     val detail = event.detail?.takeIf { it.isNotBlank() }
     return when (event.kind) {
-        IssueEventKind.Closed -> "$who closed this"
-        IssueEventKind.Reopened -> "$who reopened this"
-        IssueEventKind.Labeled -> "$who added the label ${detail ?: ""}".trim()
-        IssueEventKind.Unlabeled -> "$who removed the label ${detail ?: ""}".trim()
-        IssueEventKind.Assigned -> "$who assigned ${detail ?: "this"}"
-        IssueEventKind.Unassigned -> "$who unassigned ${detail ?: "this"}"
-        IssueEventKind.Renamed -> "$who renamed this" + (detail?.let { ": $it" } ?: "")
-        IssueEventKind.Referenced -> "$who referenced this" + (detail?.let { ": $it" } ?: "")
-        IssueEventKind.StateChanged -> "$who changed the state" + (detail?.let { " to $it" } ?: "")
+        IssueEventKind.Closed -> l10n("$who closed this", "$who 关闭了此议题")
+        IssueEventKind.Reopened -> l10n("$who reopened this", "$who 重新打开了此议题")
+        IssueEventKind.Labeled -> l10n("$who added the label ${detail ?: ""}".trim(), if (detail != null) "$who 添加了标签 $detail" else "$who 添加了标签")
+        IssueEventKind.Unlabeled -> l10n("$who removed the label ${detail ?: ""}".trim(), if (detail != null) "$who 移除了标签 $detail" else "$who 移除了标签")
+        IssueEventKind.Assigned -> l10n("$who assigned ${detail ?: "this"}", if (detail != null) "$who 指派给了 $detail" else "$who 指派了此议题")
+        IssueEventKind.Unassigned -> l10n("$who unassigned ${detail ?: "this"}", if (detail != null) "$who 取消了对 $detail 的指派" else "$who 取消了指派")
+        IssueEventKind.Renamed -> l10n("$who renamed this" + (detail?.let { ": $it" } ?: ""), "$who 修改了标题" + (detail?.let { "：$it" } ?: ""))
+        IssueEventKind.Referenced -> l10n("$who referenced this" + (detail?.let { ": $it" } ?: ""), "$who 引用了此议题" + (detail?.let { "：$it" } ?: ""))
+        IssueEventKind.StateChanged -> l10n("$who changed the state" + (detail?.let { " to $it" } ?: ""), "$who 变更了状态" + (detail?.let { "为 $it" } ?: ""))
     }
 }
 
@@ -112,14 +114,14 @@ fun IssueDetailContent(
     CompositionLocalProvider(LocalUriHandler provides uriHandler) {
         Column(modifier.fillMaxSize().background(c.bg)) {
             Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                TfIconButton(TfIcons.Back, "Back", actions.onBack, iconSize = 22.dp, tint = c.text)
+                TfIconButton(TfIcons.Back, tr("Back", "返回"), actions.onBack, iconSize = 22.dp, tint = c.text)
                 Column(Modifier.weight(1f).padding(start = 4.dp)) {
-                    Text(detail?.summary?.displayKey ?: "Issue", Modifier.semantics { heading() }, style = TrefoilType.rowTitle, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(detail?.summary?.displayKey ?: tr("Issue", "议题"), Modifier.semantics { heading() }, style = TrefoilType.rowTitle, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     detail?.summary?.projectTitle?.takeIf { it.isNotBlank() }?.let { Text(it, style = TrefoilType.meta, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 }
                 toolbarExtras()
-                TfIconButton(TfIcons.Link, "Open in browser", { detail?.summary?.url?.let(openUrl) }, enabled = detail != null && isSafeLink(detail.summary.url), iconSize = 22.dp, tint = c.text)
-                TfIconButton(TfIcons.Refresh, "Refresh", actions.onRefresh, enabled = state.live && detail != null && !state.refreshing, iconSize = 22.dp, tint = c.text)
+                TfIconButton(TfIcons.Link, tr("Open in browser", "在浏览器中打开"), { detail?.summary?.url?.let(openUrl) }, enabled = detail != null && isSafeLink(detail.summary.url), iconSize = 22.dp, tint = c.text)
+                TfIconButton(TfIcons.Refresh, tr("Refresh", "刷新"), actions.onRefresh, enabled = state.live && detail != null && !state.refreshing, iconSize = 22.dp, tint = c.text)
             }
             if (state.refreshing || state.loading) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
             HorizontalDivider(color = c.line)
@@ -138,14 +140,14 @@ fun RowScope.IssueLinkToolbarButton(action: IssueLinkAction, pending: Boolean, o
     if (action == IssueLinkAction.None) return
     val c = Tf.colors
     val linking = action == IssueLinkAction.Link
-    val description = if (linking) "Link to current thread" else "Unlink from current thread"
+    val description = if (linking) tr("Link to current thread", "关联到当前对话") else tr("Unlink from current thread", "取消与当前对话的关联")
     TextButton(
         onClick = { if (!pending) { if (linking) onLink() else onUnlink() } }, enabled = !pending,
         modifier = Modifier.handPointer(!pending).testTag(if (linking) "issue-link" else "issue-unlink").semantics { contentDescription = description },
         contentPadding = PaddingValues(horizontal = 10.dp),
     ) {
         if (pending) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = c.muted)
-        else Text(if (linking) "Link" else "Unlink", style = TrefoilType.meta, color = if (linking) c.text else c.red)
+        else Text(if (linking) tr("Link", "关联") else tr("Unlink", "取消关联"), style = TrefoilType.meta, color = if (linking) c.text else c.red)
     }
 }
 
@@ -155,11 +157,12 @@ fun RowScope.IssueLinkToolbarButton(action: IssueLinkAction, pending: Boolean, o
  */
 @Composable
 fun RowScope.IssueStartThreadButton(enabled: Boolean, onStart: () -> Unit) {
+    val startDesc = tr("Start thread from this issue", "基于此议题发起对话")
     TextButton(
         onClick = onStart, enabled = enabled,
-        modifier = Modifier.handPointer(enabled).testTag("issue-start-thread").semantics { contentDescription = "Start thread from this issue" },
+        modifier = Modifier.handPointer(enabled).testTag("issue-start-thread").semantics { contentDescription = startDesc },
         contentPadding = PaddingValues(horizontal = 10.dp),
-    ) { Text("Start thread", style = TrefoilType.meta, color = if (enabled) Tf.colors.text else Tf.colors.muted, maxLines = 1) }
+    ) { Text(tr("Start thread", "发起对话"), style = TrefoilType.meta, color = if (enabled) Tf.colors.text else Tf.colors.muted, maxLines = 1) }
 }
 
 @Composable
@@ -170,13 +173,13 @@ private fun DetailPlaceholder(state: IssueDetailUiState, actions: IssueDetailAct
             state.loading -> CircularProgressIndicator()
             state.failure != null -> Column(Modifier.maxContentWidth(ContentMaxWidth), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
-                    if (state.failure == IssueFailure.NotConnected) "Connect to view this issue" else "Issue unavailable",
+                    if (state.failure == IssueFailure.NotConnected) tr("Connect to view this issue", "连接设备后即可查看此议题") else tr("Issue unavailable", "议题暂不可用"),
                     style = TrefoilType.rowTitle, color = c.text,
                 )
                 state.failureMessage?.takeIf { state.failure != IssueFailure.NotConnected }?.let { Text(it, style = TrefoilType.preview, color = c.muted) }
-                if (state.live && state.failure != IssueFailure.NotSupported) OutlinedButton(actions.onRetry) { Text("Try again") }
+                if (state.live && state.failure != IssueFailure.NotSupported) OutlinedButton(actions.onRetry) { Text(tr("Try again", "重试")) }
             }
-            else -> Text("No issue selected", style = TrefoilType.preview, color = c.muted)
+            else -> Text(tr("No issue selected", "未选择议题"), style = TrefoilType.preview, color = c.muted)
         }
     }
 }
@@ -188,23 +191,23 @@ private fun DetailBody(state: IssueDetailUiState, detail: IssueDetail, actions: 
     val summary = detail.summary
     val activity = remember(detail) { issueActivity(detail) }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        if (!state.live) item("notlive") { Banner("Not live. Showing the last loaded copy; connect to refresh.") }
+        if (!state.live) item("notlive") { Banner(tr("Not live. Showing the last loaded copy; connect to refresh.", "当前未实时连接，正显示上次加载的副本；连接后可刷新。")) }
         if (state.failure != null) item("failure") {
-            Banner(state.failureMessage ?: "Could not refresh this issue.", action = if (state.live && state.failure != IssueFailure.NotSupported) "Try again" else null, onAction = actions.onRetry)
+            Banner(state.failureMessage ?: tr("Could not refresh this issue.", "无法刷新此议题。"), action = if (state.live && state.failure != IssueFailure.NotSupported) tr("Try again", "重试") else null, onAction = actions.onRetry)
         }
         item("header") { Header(summary, zone) }
         if (summary.labels.isNotEmpty()) item("labels") { Labels(summary.labels) }
         if (summary.assignees.isNotEmpty()) item("assignees") {
-            Text("Assigned to " + summary.assignees.joinToString(", ") { it.login }, style = TrefoilType.meta, color = c.muted)
+            Text(tr("Assigned to ", "指派给：") + summary.assignees.joinToString(", ") { it.login }, style = TrefoilType.meta, color = c.muted)
         }
         item("body") {
-            if (detail.body.isBlank()) Text("No description provided.", style = TrefoilType.preview, color = c.muted)
+            if (detail.body.isBlank()) Text(tr("No description provided.", "暂无描述。"), style = TrefoilType.preview, color = c.muted)
             else Box(Modifier.fillMaxWidth()) { MarkdownContent(detail.body) }
         }
-        item("activity-title") { Section("ACTIVITY") }
+        item("activity-title") { Section(tr("ACTIVITY", "动态")) }
         if (detail.commentsCursor != null || state.commentsCapped) item("older") { OlderComments(state, detail, actions, openUrl) }
-        if (detail.commentsUnavailable) item("comments-unavailable") { Text(ISSUE_COMMENTS_UNAVAILABLE, style = TrefoilType.preview, color = c.muted) }
-        else if (activity.isEmpty()) item("activity-empty") { Text("No activity yet.", style = TrefoilType.preview, color = c.muted) }
+        if (detail.commentsUnavailable) item("comments-unavailable") { Text(tr(ISSUE_COMMENTS_UNAVAILABLE, "无法加载评论。"), style = TrefoilType.preview, color = c.muted) }
+        else if (activity.isEmpty()) item("activity-empty") { Text(tr("No activity yet.", "暂无动态。"), style = TrefoilType.preview, color = c.muted) }
         items(activity, key = { it.id }) { item ->
             when (item) {
                 is IssueActivityItem.Comment -> CommentRow(item.comment, zone)
@@ -212,7 +215,7 @@ private fun DetailBody(state: IssueDetailUiState, detail: IssueDetail, actions: 
             }
         }
         if (detail.linkedPullRequests.isNotEmpty()) {
-            item("prs-title") { Section("LINKED PULL REQUESTS") }
+            item("prs-title") { Section(tr("LINKED PULL REQUESTS", "关联的拉取请求")) }
             items(detail.linkedPullRequests.distinctBy { it.url }, key = { "pr:" + it.url }) { PullRequestRow(it, openUrl) }
         }
         if (state.linkedThreadsSupported && state.linkedThreads.isNotEmpty()) item("threads") {
@@ -241,17 +244,22 @@ private fun Header(summary: IssueSummary, zone: ZoneId) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             val tint = if (summary.state.open) c.green else c.blue
+            val stateDisplay = when (summary.state.name.lowercase()) {
+                "open" -> tr(summary.state.name, "进行中")
+                "closed" -> tr(summary.state.name, "已关闭")
+                else -> summary.state.name
+            }
             Row(Modifier.background(tint.copy(alpha = 0.16f), RoundedCornerShape(50)).padding(horizontal = 10.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(8.dp).background(tint, CircleShape))
-                Text(summary.state.name, Modifier.padding(start = 6.dp), style = TrefoilType.meta, color = c.text, maxLines = 1)
+                Text(stateDisplay, Modifier.padding(start = 6.dp), style = TrefoilType.meta, color = c.text, maxLines = 1)
             }
             Text(summary.displayKey, style = TrefoilType.mono, color = c.muted, maxLines = 1)
         }
         Text(summary.title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge, color = c.text)
         val meta = listOfNotNull(
-            summary.author?.let { "by ${it.login}" },
-            formatTime(summary.createdAt, zone).takeIf { it.isNotEmpty() }?.let { "opened $it" },
-            formatTime(summary.updatedAt, zone).takeIf { it.isNotEmpty() }?.let { "updated $it" },
+            summary.author?.let { tr("by ${it.login}", "由 ${it.login}") },
+            formatTime(summary.createdAt, zone).takeIf { it.isNotEmpty() }?.let { tr("opened $it", "创建于 $it") },
+            formatTime(summary.updatedAt, zone).takeIf { it.isNotEmpty() }?.let { tr("updated $it", "更新于 $it") },
             summary.state.closeReason?.takeIf { !summary.state.open && it.isNotBlank() },
         )
         if (meta.isNotEmpty()) Text(meta.joinToString(" · "), style = TrefoilType.meta, color = c.muted)
@@ -284,16 +292,16 @@ private fun OlderComments(state: IssueDetailUiState, detail: IssueDetail, action
     val c = Tf.colors
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         if (state.commentsCapped) {
-            Text("Showing the latest ${detail.comments.size} comments.", style = TrefoilType.meta, color = c.muted)
+            Text(tr("Showing the latest ${detail.comments.size} comments.", "正显示最新的 ${detail.comments.size} 条评论。"), style = TrefoilType.meta, color = c.muted)
             OutlinedButton({ openUrl(detail.summary.url) }, enabled = isSafeLink(detail.summary.url)) {
-                Text("Open on ${detail.summary.hostName.ifBlank { "tracker" }}")
+                Text(tr("Open on ${detail.summary.hostName.ifBlank { "tracker" }}", "在 ${detail.summary.hostName.ifBlank { "议题追踪器" }} 中打开"))
             }
         } else {
             OutlinedButton(actions.onLoadOlder, enabled = state.live && !state.loadingOlder) {
                 if (state.loadingOlder) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                else Text("Load older comments")
+                else Text(tr("Load older comments", "加载更早的评论"))
             }
-            if (!state.live) Text("Not live. Connect to load older comments.", style = TrefoilType.meta, color = c.muted)
+            if (!state.live) Text(tr("Not live. Connect to load older comments.", "当前未实时连接，连接后可加载更早的评论。"), style = TrefoilType.meta, color = c.muted)
             state.olderFailure?.let { Text(it, style = TrefoilType.meta, color = c.red) }
         }
     }
@@ -302,14 +310,15 @@ private fun OlderComments(state: IssueDetailUiState, detail: IssueDetail, action
 @Composable
 private fun CommentRow(comment: IssueComment, zone: ZoneId) {
     val c = Tf.colors
+    val internalDesc = tr("Internal note, hidden from the customer", "内部备注，对客户不可见")
     Column(Modifier.fillMaxWidth().background(c.s1, RoundedCornerShape(12.dp)).padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(comment.author?.login ?: "Unknown", style = TrefoilType.meta, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+            Text(comment.author?.login ?: tr("Unknown", "未知用户"), style = TrefoilType.meta, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
             Text(formatTime(comment.createdAt, zone), style = TrefoilType.meta, color = c.muted, maxLines = 1)
-            if (comment.internal) Text("Internal", Modifier.background(c.amberSoft, RoundedCornerShape(50)).padding(horizontal = 8.dp, vertical = 2.dp)
-                .semantics { contentDescription = "Internal note, hidden from the customer" }, style = TrefoilType.meta, color = c.text, maxLines = 1)
+            if (comment.internal) Text(tr("Internal", "内部"), Modifier.background(c.amberSoft, RoundedCornerShape(50)).padding(horizontal = 8.dp, vertical = 2.dp)
+                .semantics { contentDescription = internalDesc }, style = TrefoilType.meta, color = c.text, maxLines = 1)
         }
-        if (comment.body.isBlank()) Text("No content.", style = TrefoilType.preview, color = c.muted) else MarkdownContent(comment.body)
+        if (comment.body.isBlank()) Text(tr("No content.", "无内容。"), style = TrefoilType.preview, color = c.muted) else MarkdownContent(comment.body)
     }
 }
 
@@ -337,7 +346,13 @@ private fun PullRequestRow(pr: IssueLinkedPr, openUrl: (String) -> Unit) {
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Text(pr.title, style = TrefoilType.preview, color = c.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        val state = listOfNotNull(pr.state.replaceFirstChar { it.uppercase() }.takeIf { it.isNotBlank() }, "Draft".takeIf { pr.draft }, "Closes this issue".takeIf { pr.closesIssue })
-        Text(listOf("${pr.repository}#${pr.number}") .plus(state).joinToString(" · "), style = TrefoilType.meta, color = c.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        val prState = when (pr.state.lowercase()) {
+            "open" -> tr(pr.state.replaceFirstChar { it.uppercase() }, "开放")
+            "closed" -> tr(pr.state.replaceFirstChar { it.uppercase() }, "已关闭")
+            "merged" -> tr(pr.state.replaceFirstChar { it.uppercase() }, "已合并")
+            else -> pr.state.replaceFirstChar { it.uppercase() }
+        }.takeIf { it.isNotBlank() }
+        val state = listOfNotNull(prState, tr("Draft", "草稿").takeIf { pr.draft }, tr("Closes this issue", "将关闭此议题").takeIf { pr.closesIssue })
+        Text(listOf("${pr.repository}#${pr.number}").plus(state).joinToString(" · "), style = TrefoilType.meta, color = c.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }

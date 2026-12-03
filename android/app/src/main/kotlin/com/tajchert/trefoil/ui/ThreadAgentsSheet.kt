@@ -76,7 +76,7 @@ internal fun ThreadAgentsSheet(
             // The centred dialog has no side-sheet close button, so the header carries one (a short window may not show the scrim to tap).
             TfAdaptiveSheet(onDismiss = dismiss, dialogMaxWidth = AGENTS_COMPACT_DIALOG_WIDTH, insetContent = false) { ThreadAgentsSheetContent(rows, onOpen, onStopRow, Modifier.padding(top = 4.dp), onClose = dismiss) }
         } else {
-            TfModalSideSheet(onDismiss = dismiss, title = "Agents") { ThreadAgentsSheetContent(rows, onOpen, onStopRow, Modifier.padding(top = 16.dp)) }
+            TfModalSideSheet(onDismiss = dismiss, title = tr("Agents", "代理")) { ThreadAgentsSheetContent(rows, onOpen, onStopRow, Modifier.padding(top = 16.dp)) }
         }
         return
     }
@@ -105,7 +105,7 @@ internal fun ThreadAgentsSheetContent(
     val stopping = stoppingId?.let { id -> rows.firstOrNull { it.id == id && it.canStop } }
     val scroll = rememberScrollState()
     @Composable fun ColumnScope.Rows() {
-        if (rows.isEmpty()) Text("No agents in this turn.", Modifier.padding(start = 4.dp, top = 6.dp, bottom = 12.dp), style = TrefoilType.preview, color = c.muted)
+        if (rows.isEmpty()) Text(tr("No agents in this turn.", "本轮暂无代理。"), Modifier.padding(start = 4.dp, top = 6.dp, bottom = 12.dp), style = TrefoilType.preview, color = c.muted)
         rows.forEach { row ->
             AgentRow(row, onOpen, { stoppingId = row.id })
             if (row !== rows.last()) HorizontalDivider(color = c.line)
@@ -113,14 +113,14 @@ internal fun ThreadAgentsSheetContent(
     }
     if (onClose == null) {
         Column(modifier.fillMaxWidth().verticalScroll(scroll).padding(start = 16.dp, end = 16.dp, bottom = 20.dp)) {
-            if (showHeading) Text("Agents", Modifier.padding(start = 4.dp, bottom = 8.dp), style = MaterialTheme.typography.headlineSmall, color = c.text)
+            if (showHeading) Text(tr("Agents", "代理"), Modifier.padding(start = 4.dp, bottom = 8.dp), style = MaterialTheme.typography.headlineSmall, color = c.text)
             Rows()
         }
     } else {
         Column(modifier.fillMaxWidth()) {
             Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Agents", Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall, color = c.text, maxLines = 1)
-                TfIconButton(TfIcons.Close, "Close", onClose, Modifier.size(48.dp))
+                Text(tr("Agents", "代理"), Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall, color = c.text, maxLines = 1)
+                TfIconButton(TfIcons.Close, tr("Close", "关闭"), onClose, Modifier.size(48.dp))
             }
             Column(Modifier.weight(1f, fill = false).verticalScroll(scroll).padding(start = 16.dp, end = 16.dp, bottom = 12.dp)) { Rows() }
             // A fixed 1dp slot, so the hairline appearing and disappearing never moves the list.
@@ -129,9 +129,9 @@ internal fun ThreadAgentsSheetContent(
     }
     stopping?.let { target ->
         AlertDialog(
-            onDismissRequest = { stoppingId = null }, title = { Text("Stop agent?") }, text = { Text("Stop ${target.title}?") },
-            confirmButton = { TextButton(onClick = { stoppingId = null; onStop(target.id) }) { Text("Stop", color = c.red) } },
-            dismissButton = { TextButton(onClick = { stoppingId = null }) { Text("Cancel") } },
+            onDismissRequest = { stoppingId = null }, title = { Text(tr("Stop agent?", "停止代理？")) }, text = { Text(tr("Stop ${target.title}?", "确定要停止 ${target.title} 吗？")) },
+            confirmButton = { TextButton(onClick = { stoppingId = null; onStop(target.id) }) { Text(tr("Stop", "停止"), color = c.red) } },
+            dismissButton = { TextButton(onClick = { stoppingId = null }) { Text(tr("Cancel", "取消")) } },
         )
     }
 }
@@ -143,7 +143,7 @@ private fun AgentRow(row: AgentRowUi, onOpen: (String) -> Unit, onStop: () -> Un
     val openId = row.openThreadId
     Row(
         Modifier.fillMaxWidth().testTag("agent-row-${row.id}")
-            .then(if (openId != null) Modifier.focusRing().handPointer().clickable(role = Role.Button, onClickLabel = "Open ${row.title}") { onOpen(openId) } else Modifier)
+            .then(if (openId != null) Modifier.focusRing().handPointer().clickable(role = Role.Button, onClickLabel = tr("Open ${row.title}", "打开 ${row.title}")) { onOpen(openId) } else Modifier)
             .padding(horizontal = 4.dp, vertical = 12.dp),
         verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -156,9 +156,9 @@ private fun AgentRow(row: AgentRowUi, onOpen: (String) -> Unit, onStop: () -> Un
             }
             if (row.modelLine != null) Text(row.modelLine, style = TrefoilType.meta, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (row.detail != null) Text(row.detail, style = TrefoilType.preview, color = if (row.tone == SubagentTone.Failed) c.red else c.text, maxLines = 3, overflow = TextOverflow.Ellipsis)
-            if (row.runsOn != null) Text("on ${row.runsOn}", style = TrefoilType.meta, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (row.runsOn != null) Text(tr("on ${row.runsOn}", "运行于 ${row.runsOn}"), style = TrefoilType.meta, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        if (row.canStop) TfIconButton(TfIcons.Stop, "Stop ${row.title}", onStop, Modifier.size(40.dp), iconSize = 20.dp, tint = c.text)
+        if (row.canStop) TfIconButton(TfIcons.Stop, tr("Stop ${row.title}", "停止 ${row.title}"), onStop, Modifier.size(40.dp), iconSize = 20.dp, tint = c.text)
         if (openId != null) Icon(TfIcons.ChevronRight, null, Modifier.padding(top = 2.dp).size(20.dp), tint = c.muted)
     }
 }

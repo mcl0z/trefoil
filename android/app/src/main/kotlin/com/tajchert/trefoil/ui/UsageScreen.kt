@@ -100,18 +100,18 @@ internal fun UsageScreen(
                     .heightIn(min = 64.dp).padding(horizontal = if (wide) 12.dp else if (paneTitle && onBack == null) 8.dp else 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (onBack != null) TfIconButton(TfIcons.Back, "Back", onBack, iconSize = 22.dp, tint = c.text)
+                if (onBack != null) TfIconButton(TfIcons.Back, tr("Back", "返回"), onBack, iconSize = 22.dp, tint = c.text)
                 Column(Modifier.weight(1f).padding(start = if (onBack != null) 4.dp else 12.dp)) {
-                    if (paneTitle) Text("Limits & usage", Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall, color = c.text)
-                    else Text("Limits & usage", style = TrefoilType.rowTitle, color = c.text)
+                    if (paneTitle) Text(tr("Limits & usage", "额度与用量"), Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall, color = c.text)
+                    else Text(tr("Limits & usage", "额度与用量"), style = TrefoilType.rowTitle, color = c.text)
                     state.environment?.name?.let { Text(it, style = TrefoilType.meta, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 }
-                if (!offline) TfIconButton(TfIcons.Refresh, "Refresh usage", onRefresh, iconSize = 22.dp, tint = c.text)
+                if (!offline) TfIconButton(TfIcons.Refresh, tr("Refresh usage", "刷新用量"), onRefresh, iconSize = 22.dp, tint = c.text)
             }
             if (!offline && (usage.limitsRefreshing || usage.refreshing)) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
             HorizontalDivider(color = c.line)
             if (!wide) TabRow(selectedTabIndex = tab, containerColor = c.bg, contentColor = c.text) {
-                listOf("Limits", "Cost", "Tokens").forEachIndexed { index, label ->
+                listOf(tr("Limits", "额度"), tr("Cost", "费用"), tr("Tokens", "Token")).forEachIndexed { index, label ->
                     Tab(selected = tab == index, onClick = { tab = index }, text = { Text(label) })
                 }
             }
@@ -145,13 +145,13 @@ private fun UsageTwoColumn(
         // The column heading and the toolbar share one height and the same top and bottom space, so the first card of each column starts on one line.
         val toolbar = UsageLayoutSpec.ToolbarHeight.dp
         UsageLimits(state.providers, if (offline) null else usage.limitsError, offline, Modifier.width(UsageLayoutSpec.LimitsColumnWidth.dp).fillMaxHeight(),
-            contentPadding = PaddingValues(top = 20.dp, bottom = 20.dp), title = "Provider limits", titleHeight = toolbar, header = accessHeader)
+            contentPadding = PaddingValues(top = 20.dp, bottom = 20.dp), title = tr("Provider limits", "服务商额度"), titleHeight = toolbar, header = accessHeader)
         BoxWithConstraints(Modifier.weight(1f).fillMaxHeight()) {
             val split = usageSplitsBreakdown(maxWidth.value)
             Column(Modifier.fillMaxSize()) {
                 Row(Modifier.fillMaxWidth().padding(top = 20.dp, bottom = 12.dp).height(toolbar), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                     SingleChoiceSegmentedButtonRow {
-                        listOf("Cost" to true, "Tokens" to false).forEachIndexed { index, (label, isCost) ->
+                        listOf(tr("Cost", "费用") to true, tr("Tokens", "Token") to false).forEachIndexed { index, (label, isCost) ->
                             SegmentedButton(
                                 selected = cost == isCost, onClick = { onCost(isCost) }, shape = SegmentedButtonDefaults.itemShape(index, 2), icon = {},
                                 colors = SegmentedButtonDefaults.colors(
@@ -163,13 +163,20 @@ private fun UsageTwoColumn(
                         }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        UsageRange.entries.forEach { option -> TfChip(option.label, { onSelectRange(option) }, Modifier.minimumInteractiveComponentSize(), selected = range == option) }
+                        UsageRange.entries.forEach { option -> TfChip(usageRangeTr(option), { onSelectRange(option) }, Modifier.minimumInteractiveComponentSize(), selected = range == option) }
                     }
                 }
                 UsageHistoryBody(usage, range, offline, cost, onRetry, split, Modifier.weight(1f))
             }
         }
     }
+}
+
+@Composable
+private fun usageRangeTr(range: UsageRange): String = when (range) {
+    UsageRange.Today -> tr("Today", "今日")
+    UsageRange.Week -> tr("7 days", "近 7 天")
+    UsageRange.Month -> tr("30 days", "近 30 天")
 }
 
 private sealed interface LimitEntry {
@@ -199,7 +206,8 @@ private fun UsageLimits(
         }
     }
     val freshness = usageFreshness(visible.mapNotNull { it.usageLimits }, now)
-    val leading = listOfNotNull(error, (if (offline) "No limits cached yet." else "No provider limits reported.").takeIf { visible.isEmpty() }).map { LimitEntry.Note(it) }
+    val emptyNotice = if (offline) tr("No limits cached yet.", "暂无缓存的额度数据。") else tr("No provider limits reported.", "暂无服务商上报的额度数据。")
+    val leading = listOfNotNull(error, emptyNotice.takeIf { visible.isEmpty() }).map { LimitEntry.Note(it) }
     val entries = leading + visible.map { LimitEntry.Card(it) } + listOfNotNull((freshness as? UsageFreshness.Shared)?.let { LimitEntry.Note(it.text) })
     val key: (LimitEntry) -> Any = { when (it) { is LimitEntry.Note -> "note:${it.text}"; is LimitEntry.Card -> it.provider.instanceId } }
     val content: @Composable (LimitEntry) -> Unit = { entry ->
@@ -286,7 +294,7 @@ private fun UsageHistory(
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 UsageRange.entries.forEach { option ->
-                    TfChip(option.label, { onSelectRange(option) }, if (wideCards) Modifier.minimumInteractiveComponentSize() else Modifier, selected = range == option)
+                    TfChip(usageRangeTr(option), { onSelectRange(option) }, if (wideCards) Modifier.minimumInteractiveComponentSize() else Modifier, selected = range == option)
                 }
             }
         }
@@ -309,10 +317,13 @@ private fun LazyListScope.historyItems(usage: UsageUiState, range: UsageRange, o
     val report = usage.reports[range]
     if (report == null) {
         when {
-            offline -> item { UsageNote("Not available offline") }
-            usage.loading -> item { CircularProgressIndicator(Modifier.size(28.dp).semantics { contentDescription = "Loading usage" }) }
+            offline -> item { UsageNote(tr("Not available offline", "离线时不可用")) }
+            usage.loading -> item {
+                val loadingDesc = tr("Loading usage", "正在加载用量")
+                CircularProgressIndicator(Modifier.size(28.dp).semantics { contentDescription = loadingDesc })
+            }
             usage.failure != null -> item { UsageFailureNote(usage, onRetry) }
-            else -> item { UsageNote("No usage reported yet.") }
+            else -> item { UsageNote(tr("No usage reported yet.", "暂无用量数据。")) }
         }
         return
     }
@@ -323,38 +334,49 @@ private fun LazyListScope.historyItems(usage: UsageUiState, range: UsageRange, o
         if (report.providers.isNotEmpty() || report.models.isNotEmpty()) item { UsageBreakdownCards(report, cost, cards) }
     } else {
         item { UsageHero(report, cost) }
-        if (updating) item { UsageNote("Updating…") }
+        if (updating) item { UsageNote(tr("Updating…", "正在更新…")) }
         if (range.days > 1) item { UsageDailyChart(report.days, cost, range) }
-        if (report.providers.isNotEmpty()) item { SectionLabel("Providers") }
+        if (report.providers.isNotEmpty()) item { SectionLabel(tr("Providers", "服务商")) }
         items(report.providers) { UsageBreakdownRow(it, report, cost) }
-        if (report.models.isNotEmpty()) item { SectionLabel("Models") }
+        if (report.models.isNotEmpty()) item { SectionLabel(tr("Models", "模型")) }
         items(report.models) { UsageBreakdownRow(it, report, cost) }
     }
-    if (report.unpricedRecords > 0) item { UsageNote("${report.unpricedRecords} unpriced records; estimated cost may be incomplete.") }
-    if (report.pricingStatus == "unavailable") item { UsageNote("Model pricing is unavailable.") }
+    if (report.unpricedRecords > 0) item { UsageNote(tr("${report.unpricedRecords} unpriced records; estimated cost may be incomplete.", "${report.unpricedRecords} 条记录暂无定价，预估费用可能不完整。")) }
+    if (report.pricingStatus == "unavailable") item { UsageNote(tr("Model pricing is unavailable.", "模型定价暂不可用。")) }
     items(report.sources.filter { it.status in setOf("missing", "partial", "failed") }) {
-        UsageNote("${usageProviderLabel(it.provider)} usage: ${it.status}")
+        val statusText = when (it.status) {
+            "missing" -> tr("missing", "缺失")
+            "partial" -> tr("partial", "部分可用")
+            "failed" -> tr("failed", "获取失败")
+            else -> it.status
+        }
+        UsageNote(tr("${usageProviderLabel(it.provider)} usage: ${it.status}", "${usageProviderLabel(it.provider)} 用量：$statusText"))
     }
 }
 
 @Composable
 private fun UsageHero(report: UsageReport, cost: Boolean, modifier: Modifier = Modifier, wide: Boolean = false) {
     val c = Tf.colors
+    val estimatedText = tr("Estimated from model pricing", "根据模型定价估算")
+    val cacheSavedText = tr("Cache saved ${formatUsageUsd(report.cacheSavingsUsd)}", "缓存已节省 ${formatUsageUsd(report.cacheSavingsUsd)}")
     Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(if (cost) formatUsageUsd(report.totalCostUsd) else formatUsageTokens(report.tokens.total), style = MaterialTheme.typography.headlineLarge, color = c.text)
         if (cost && wide) {
             // One wrapped line instead of two stacked notes.
             Text(buildAnnotatedString {
-                append("Estimated from model pricing")
+                append(estimatedText)
                 if (report.cacheSavingsUsd > 0) {
                     append(" · ")
-                    withStyle(SpanStyle(color = c.green, fontWeight = FontWeight.Medium)) { append("Cache saved ${formatUsageUsd(report.cacheSavingsUsd)}") }
+                    withStyle(SpanStyle(color = c.green, fontWeight = FontWeight.Medium)) { append(cacheSavedText) }
                 }
             }, style = TrefoilType.meta, color = c.muted)
         } else if (cost) {
-            UsageNote("Estimated from model pricing")
-            if (report.cacheSavingsUsd > 0) UsageNote("Cache saved ${formatUsageUsd(report.cacheSavingsUsd)}")
-        } else UsageNote("Input ${formatUsageTokens(report.tokens.input)} · Output ${formatUsageTokens(report.tokens.output)} · Cached ${formatUsageTokens(report.tokens.cachedInput)}")
+            UsageNote(estimatedText)
+            if (report.cacheSavingsUsd > 0) UsageNote(cacheSavedText)
+        } else UsageNote(tr(
+            "Input ${formatUsageTokens(report.tokens.input)} · Output ${formatUsageTokens(report.tokens.output)} · Cached ${formatUsageTokens(report.tokens.cachedInput)}",
+            "输入 ${formatUsageTokens(report.tokens.input)} · 输出 ${formatUsageTokens(report.tokens.output)} · 缓存 ${formatUsageTokens(report.tokens.cachedInput)}",
+        ))
     }
 }
 
@@ -369,7 +391,7 @@ private fun UsageHistoryCard(report: UsageReport, cost: Boolean, range: UsageRan
                 UsageHero(report, cost, Modifier.weight(1f), wide = true)
                 if (range.days > 1) UsageDayReadout(report.days.firstOrNull { it.day == selection.value }, cost, format, Modifier.padding(start = 12.dp))
             }
-            if (updating) UsageNote("Updating…")
+            if (updating) UsageNote(tr("Updating…", "正在更新…"))
             if (range.days > 1) UsageDailyChart(report.days, cost, range, cards.chartHeight, selection = selection, readout = false, maxBarWidth = UsageLayoutSpec.ChartMaxBarWidth.dp)
         }
     }
@@ -379,8 +401,9 @@ private fun UsageHistoryCard(report: UsageReport, cost: Boolean, range: UsageRan
 @Composable
 private fun UsageDayReadout(day: UsageDayTotal?, cost: Boolean, format: UsageDayFormat, modifier: Modifier = Modifier) {
     val c = Tf.colors
+    val hintText = if (cost) tr("Tap a bar to see a day's cost", "点击柱条查看当日费用") else tr("Tap a bar to see a day's tokens", "点击柱条查看当日 Token")
     Text(
-        day?.let { "${usageDayTitle(it.day, format.locale, format.patterns)} · ${usageDayAmount(it, cost)}" } ?: "Tap a bar to see a day's ${if (cost) "cost" else "tokens"}",
+        day?.let { "${usageDayTitle(it.day, format.locale, format.patterns)} · ${usageDayAmount(it, cost)}" } ?: hintText,
         modifier.semantics { liveRegion = LiveRegionMode.Polite }
             .then(if (day != null) Modifier.background(c.accentSoft, RoundedCornerShape(12.dp)).padding(horizontal = 12.dp, vertical = 6.dp) else Modifier),
         style = TrefoilType.meta, color = if (day != null) c.accent else c.muted,
@@ -408,20 +431,22 @@ private fun usageDayAmount(day: UsageDayTotal, cost: Boolean) = if (cost) format
 private fun UsageBreakdownCards(report: UsageReport, cost: Boolean, cards: HistoryCards) {
     val gap = if (cards.dense) 12.dp else 16.dp
     @Composable
-    fun Card(label: String, rows: List<UsageBreakdown>, modifier: Modifier) {
-        Surface(modifier.testTag("usage-breakdown-$label"), shape = RoundedCornerShape(16.dp), color = Tf.colors.s1, border = BorderStroke(1.dp, Tf.colors.line)) {
+    fun Card(tagKey: String, label: String, rows: List<UsageBreakdown>, modifier: Modifier) {
+        Surface(modifier.testTag("usage-breakdown-$tagKey"), shape = RoundedCornerShape(16.dp), color = Tf.colors.s1, border = BorderStroke(1.dp, Tf.colors.line)) {
             Column(Modifier.fillMaxWidth().padding(horizontal = if (cards.dense) 16.dp else 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 SectionLabel(label)
                 rows.forEach { UsageBreakdownRow(it, report, cost, singleLine = true) }
             }
         }
     }
+    val providersLabel = tr("Providers", "服务商")
+    val modelsLabel = tr("Models", "模型")
     if (cards.split) Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(gap)) {
-        if (report.providers.isNotEmpty()) Card("Providers", report.providers, Modifier.weight(1f).fillMaxHeight())
-        if (report.models.isNotEmpty()) Card("Models", report.models, Modifier.weight(1f).fillMaxHeight())
+        if (report.providers.isNotEmpty()) Card("Providers", providersLabel, report.providers, Modifier.weight(1f).fillMaxHeight())
+        if (report.models.isNotEmpty()) Card("Models", modelsLabel, report.models, Modifier.weight(1f).fillMaxHeight())
     } else Column(verticalArrangement = Arrangement.spacedBy(gap)) {
-        if (report.providers.isNotEmpty()) Card("Providers", report.providers, Modifier.fillMaxWidth())
-        if (report.models.isNotEmpty()) Card("Models", report.models, Modifier.fillMaxWidth())
+        if (report.providers.isNotEmpty()) Card("Providers", providersLabel, report.providers, Modifier.fillMaxWidth())
+        if (report.models.isNotEmpty()) Card("Models", modelsLabel, report.models, Modifier.fillMaxWidth())
     }
 }
 
@@ -458,23 +483,30 @@ private fun UsageDailyChart(
     val selected = days.firstOrNull { it.day == selectedDay }
     val max = days.maxOfOrNull { value(it) } ?: 0.0
     val peak = days.maxByOrNull { value(it) }?.takeIf { value(it) > 0 }
-    val what = if (cost) "cost" else "tokens"
-    val description = peak?.let { "Daily $what, ${range.label}. Peak ${usageDayTitle(it.day, locale, patterns)}: ${amount(it)}" } ?: "No daily usage"
+    val what = if (cost) tr("cost", "费用") else tr("tokens", "Token")
+    val rangeText = usageRangeTr(range)
+    val description = peak?.let {
+        tr("Daily $what, $rangeText. Peak ${usageDayTitle(it.day, locale, patterns)}: ${amount(it)}",
+            "每日$what（$rangeText）。峰值 ${usageDayTitle(it.day, locale, patterns)}：${amount(it)}")
+    } ?: tr("No daily usage", "暂无每日用量")
+    val tapHint = if (cost) tr("Tap a bar to see a day's cost", "点击柱条查看当日费用") else tr("Tap a bar to see a day's tokens", "点击柱条查看当日 Token")
+    val showValueLabel = tr("Show value", "查看数值")
     val color = Tf.colors.green
     val baseline = Tf.colors.line
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (readout) Text(
-            selected?.let { "${usageDayTitle(it.day, locale, patterns)} · ${amount(it)}" } ?: "Tap a bar to see a day's $what",
+            selected?.let { "${usageDayTitle(it.day, locale, patterns)} · ${amount(it)}" } ?: tapHint,
             Modifier.semantics { liveRegion = LiveRegionMode.Polite },
             style = TrefoilType.meta, color = if (selected != null) Tf.colors.text else Tf.colors.muted,
         )
         Row(Modifier.fillMaxWidth().height(height).semantics { contentDescription = description }) {
             days.forEach { day ->
                 val isSelected = day.day == selectedDay
+                val dayDesc = tr("${usageDayTitle(day.day, locale, patterns)}: ${amount(day)}", "${usageDayTitle(day.day, locale, patterns)}：${amount(day)}")
                 Box(
                     Modifier.weight(1f).fillMaxHeight()
-                        .semantics { contentDescription = "${usageDayTitle(day.day, locale, patterns)}: ${amount(day)}"; this.selected = isSelected }
-                        .focusRing().handPointer().clickable(onClickLabel = "Show value", role = Role.Button) { selectedDay = if (isSelected) null else day.day },
+                        .semantics { contentDescription = dayDesc; this.selected = isSelected }
+                        .focusRing().handPointer().clickable(onClickLabel = showValueLabel, role = Role.Button) { selectedDay = if (isSelected) null else day.day },
                 ) {
                     Canvas(Modifier.fillMaxSize()) {
                         drawLine(baseline, Offset(0f, size.height), Offset(size.width, size.height))
@@ -507,13 +539,13 @@ private fun UsageDailyChart(
 private fun UsageFailureNote(usage: UsageUiState, onRetry: () -> Unit) {
     Column {
         UsageNote(when (usage.failure) {
-            UsageFailure.NoPermission -> "This connection can't read usage. Pair again with a token that has diagnostics access."
-            UsageFailure.NotConnected -> "Connect to this machine to view usage."
-            UsageFailure.Unsupported -> "This T3 server doesn't report usage."
-            UsageFailure.TimedOut -> usage.failureMessage ?: "Reading usage timed out. Try again."
-            else -> usage.failureMessage ?: "This T3 server could not report usage."
+            UsageFailure.NoPermission -> tr("This connection can't read usage. Pair again with a token that has diagnostics access.", "当前连接无权读取用量。请使用包含诊断权限的令牌重新配对。")
+            UsageFailure.NotConnected -> tr("Connect to this machine to view usage.", "连接此设备后即可查看用量。")
+            UsageFailure.Unsupported -> tr("This T3 server doesn't report usage.", "此 T3 服务器未上报用量数据。")
+            UsageFailure.TimedOut -> usage.failureMessage ?: tr("Reading usage timed out. Try again.", "读取用量超时，请重试。")
+            else -> usage.failureMessage ?: tr("This T3 server could not report usage.", "此 T3 服务器无法上报用量数据。")
         })
-        if (usage.failure == UsageFailure.Failed || usage.failure == UsageFailure.TimedOut) TextButton(onClick = onRetry) { Text("Retry") }
+        if (usage.failure == UsageFailure.Failed || usage.failure == UsageFailure.TimedOut) TextButton(onClick = onRetry) { Text(tr("Retry", "重试")) }
     }
 }
 

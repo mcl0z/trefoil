@@ -69,6 +69,7 @@ import com.tajchert.trefoil.ui.adaptive.TfTwoPane
 import com.tajchert.trefoil.ui.adaptive.focusRing
 import com.tajchert.trefoil.ui.adaptive.handPointer
 import com.tajchert.trefoil.ui.adaptive.rememberTwoPaneState
+import com.tajchert.trefoil.ui.tr
 import kotlinx.coroutines.launch
 
 /*
@@ -147,12 +148,12 @@ internal fun ChangesContent(
             ChangesHeader(selected, onClose, reloadEnabled = !offline && selected != null, onReload = onReload)
             if (offline && diff is TurnDiffState.Loaded) {
                 Text(
-                    "Offline. Showing the loaded diff; reloading is unavailable.", style = TrefoilType.meta, color = c.muted,
+                    tr("Offline. Showing the loaded diff; reloading is unavailable.", "离线状态，正显示已加载的变更；暂不可重新加载。"), style = TrefoilType.meta, color = c.muted,
                     modifier = Modifier.fillMaxWidth().background(c.s2).padding(horizontal = 12.dp, vertical = 8.dp),
                 )
             }
             if (turns.isEmpty()) {
-                MessageState("No changes yet", "File changes show up here once the agent completes a turn that edits files.")
+                MessageState(tr("No changes yet", "暂无变更"), tr("File changes show up here once the agent completes a turn that edits files.", "当 Agent 完成修改文件的轮次后，文件变更会显示在此处。"))
             } else if (sideBySide) {
                 val paneState = rememberTwoPaneState(240.dp)
                 TfTwoPane(
@@ -160,7 +161,7 @@ internal fun ChangesContent(
                     start = { StartPane(turns, selectedTurn, onSelectTurn, document, arranged, hideTests, onHideTestsChange, jump) },
                     end = { DiffArea(diff, offline, arranged, document, hideTests, onHideTestsChange, wrap, onWrapChange, listState, collapse, onReload) },
                     modifier = Modifier.weight(1f).fillMaxWidth(),
-                    minStartWidth = 200.dp, maxStartWidth = 360.dp, collapseBelow = null, minEndWidth = 280.dp, dividerLabel = "Resize file list",
+                    minStartWidth = 200.dp, maxStartWidth = 360.dp, collapseBelow = null, minEndWidth = 280.dp, dividerLabel = tr("Resize file list", "调整文件列表宽度"),
                 )
             } else {
                 TurnPicker(turns, selectedTurn, onSelectTurn)
@@ -181,19 +182,21 @@ internal fun ChangesContent(
 private fun ChangesHeader(selected: ThreadCheckpoint?, onClose: (() -> Unit)?, reloadEnabled: Boolean, onReload: () -> Unit) {
     val c = Tf.colors
     Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).background(c.s1).padding(end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (onClose != null) TfIconButton(TfIcons.Back, "Close changes", onClose, Modifier.size(48.dp), iconSize = 22.dp, tint = c.text)
+        if (onClose != null) TfIconButton(TfIcons.Back, tr("Close changes", "关闭变更"), onClose, Modifier.size(48.dp), iconSize = 22.dp, tint = c.text)
         else Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
-            Text(if (onClose != null) "Changes" else selected?.let { "Turn ${it.turnCount}" } ?: "Changes", style = TrefoilType.rowTitle, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val changesTitle = tr("Changes", "变更")
+            Text(if (onClose != null) changesTitle else selected?.let { tr("Turn ${it.turnCount}", "轮次 ${it.turnCount}") } ?: changesTitle, style = TrefoilType.rowTitle, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (selected != null) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (onClose != null) "Turn ${selected.turnCount} · ${filesLabel(selected.fileCount)}" else filesLabel(selected.fileCount), style = TrefoilType.meta, color = c.muted, maxLines = 1)
+                    val fileCountText = filesLabelTr(selected.fileCount)
+                    Text(if (onClose != null) tr("Turn ${selected.turnCount} · $fileCountText", "轮次 ${selected.turnCount} · $fileCountText") else fileCountText, style = TrefoilType.meta, color = c.muted, maxLines = 1)
                     Text("+${selected.additions}", style = TrefoilType.mono, color = c.green)
                     Text("−${selected.deletions}", style = TrefoilType.mono, color = c.red)
                 }
             }
         }
-        TfIconButton(TfIcons.Refresh, "Reload diff", onReload, Modifier.size(48.dp), enabled = reloadEnabled, iconSize = 22.dp, tint = if (reloadEnabled) c.text else c.muted)
+        TfIconButton(TfIcons.Refresh, tr("Reload diff", "重新加载变更"), onReload, Modifier.size(48.dp), enabled = reloadEnabled, iconSize = 22.dp, tint = if (reloadEnabled) c.text else c.muted)
     }
     HorizontalDivider(color = c.line)
 }
@@ -216,16 +219,17 @@ private fun TurnPicker(turns: List<ThreadCheckpoint>, selectedTurn: Int?, onSele
 private fun TurnCard(turn: ThreadCheckpoint, selected: Boolean, onClick: () -> Unit) {
     val c = Tf.colors
     val shape = RoundedCornerShape(12.dp)
+    val turnDesc = turnDescriptionTr(turn)
     Column(
         Modifier.width(132.dp).heightIn(min = 64.dp).clip(shape).background(if (selected) c.accentSoft else c.s2)
             .border(BorderStroke(if (selected) 1.5.dp else 1.dp, if (selected) c.accent else c.line), shape)
             .focusRing(shape).handPointer().selectable(selected, role = Role.Tab, onClick = onClick)
-            .semantics { contentDescription = turnDescription(turn) }
+            .semantics { contentDescription = turnDesc }
             .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        Text("Turn ${turn.turnCount}", style = TrefoilType.meta.copy(fontWeight = FontWeight.SemiBold), color = c.text, maxLines = 1)
-        Text(filesLabel(turn.fileCount), style = TrefoilType.meta, color = c.muted, maxLines = 1)
+        Text(tr("Turn ${turn.turnCount}", "轮次 ${turn.turnCount}"), style = TrefoilType.meta.copy(fontWeight = FontWeight.SemiBold), color = c.text, maxLines = 1)
+        Text(filesLabelTr(turn.fileCount), style = TrefoilType.meta, color = c.muted, maxLines = 1)
         TurnStats(turn)
     }
 }
@@ -234,16 +238,17 @@ private fun TurnCard(turn: ThreadCheckpoint, selected: Boolean, onClick: () -> U
 @Composable
 private fun TurnRow(turn: ThreadCheckpoint, selected: Boolean, onClick: () -> Unit) {
     val c = Tf.colors
+    val turnDesc = turnDescriptionTr(turn)
     Row(
         Modifier.fillMaxWidth().heightIn(min = 48.dp).background(if (selected) c.accentSoft else c.bg)
             .focusRing(RoundedCornerShape(0.dp)).handPointer().selectable(selected, role = Role.Tab, onClick = onClick)
-            .semantics { contentDescription = turnDescription(turn) }
+            .semantics { contentDescription = turnDesc }
             .padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Column(Modifier.weight(1f)) {
-            Text("Turn ${turn.turnCount}", style = TrefoilType.meta.copy(fontWeight = FontWeight.SemiBold), color = c.text, maxLines = 1)
-            Text(filesLabel(turn.fileCount), style = TrefoilType.meta, color = c.muted, maxLines = 1)
+            Text(tr("Turn ${turn.turnCount}", "轮次 ${turn.turnCount}"), style = TrefoilType.meta.copy(fontWeight = FontWeight.SemiBold), color = c.text, maxLines = 1)
+            Text(filesLabelTr(turn.fileCount), style = TrefoilType.meta, color = c.muted, maxLines = 1)
         }
         TurnStats(turn)
     }
@@ -253,7 +258,7 @@ private fun TurnRow(turn: ThreadCheckpoint, selected: Boolean, onClick: () -> Un
 private fun TurnStats(turn: ThreadCheckpoint) {
     val c = Tf.colors
     if (turn.status != CheckpointStatus.Ready) {
-        Text(turn.status.name, style = TrefoilType.meta, color = c.amber, maxLines = 1)
+        Text(checkpointStatusLabelTr(turn.status), style = TrefoilType.meta, color = c.amber, maxLines = 1)
     } else {
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("+${turn.additions}", style = TrefoilType.mono, color = c.green, maxLines = 1)
@@ -262,26 +267,46 @@ private fun TurnStats(turn: ThreadCheckpoint) {
     }
 }
 
-private fun turnDescription(turn: ThreadCheckpoint): String =
-    "Turn ${turn.turnCount}, ${filesLabel(turn.fileCount)}, ${turn.additions} added, ${turn.deletions} removed" +
-        if (turn.status != CheckpointStatus.Ready) ", ${turn.status.name.lowercase()}" else ""
+@Composable
+private fun filesLabelTr(count: Int): String = if (count == 1) tr("1 file", "1 个文件") else tr("$count files", "$count 个文件")
+
+@Composable
+private fun checkpointStatusLabelTr(status: CheckpointStatus): String = when (status) {
+    CheckpointStatus.Ready -> tr("Ready", "就绪")
+    CheckpointStatus.Missing -> tr("Missing", "缺失")
+    CheckpointStatus.Error -> tr("Error", "错误")
+    CheckpointStatus.Stale -> tr("Stale", "已过期")
+    CheckpointStatus.Unknown -> tr("Unknown", "未知")
+}
+
+@Composable
+private fun turnDescriptionTr(turn: ThreadCheckpoint): String {
+    val statusSuffix = if (turn.status != CheckpointStatus.Ready) {
+        tr(", ${turn.status.name.lowercase()}", "，${checkpointStatusLabelTr(turn.status)}")
+    } else ""
+    return tr(
+        "Turn ${turn.turnCount}, ${filesLabelTr(turn.fileCount)}, ${turn.additions} added, ${turn.deletions} removed",
+        "轮次 ${turn.turnCount}，${filesLabelTr(turn.fileCount)}，新增 ${turn.additions} 行，删除 ${turn.deletions} 行",
+    ) + statusSuffix
+}
 
 /** Phone: collapsible file list under the picker. Tapping a file jumps to it in the diff and folds the list. */
 @Composable
 private fun FilesStrip(files: List<DiffFile>, totalFiles: Int, hideTests: Boolean, onHideTests: (Boolean) -> Unit, onJump: (Int) -> Unit) {
     val c = Tf.colors
     var open by rememberSaveable { mutableStateOf(false) }
+    val toggleLabel = if (open) tr("Hide file list", "收起文件列表") else tr("Show file list", "展开文件列表")
     Column(Modifier.fillMaxWidth().background(c.s1)) {
         Row(Modifier.fillMaxWidth().padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Row(
-                Modifier.weight(1f).heightIn(min = 48.dp).clickable(onClickLabel = if (open) "Hide file list" else "Show file list", role = Role.Button) { open = !open }
+                Modifier.weight(1f).heightIn(min = 48.dp).clickable(onClickLabel = toggleLabel, role = Role.Button) { open = !open }
                     .padding(horizontal = 12.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Icon(if (open) TfIcons.ChevronDown else TfIcons.ChevronRight, null, Modifier.size(16.dp), tint = c.muted)
-                Text(fileCountLabel(files.size, totalFiles, hideTests), style = TrefoilType.meta, color = c.text, maxLines = 1)
+                Text(fileCountLabelTr(files.size, totalFiles, hideTests), style = TrefoilType.meta, color = c.text, maxLines = 1)
             }
-            TfChip("Hide tests", onClick = { onHideTests(!hideTests) }, selected = hideTests, dense = true)
+            TfChip(tr("Hide tests", "隐藏测试文件"), onClick = { onHideTests(!hideTests) }, selected = hideTests, dense = true)
         }
         if (open && files.isNotEmpty()) {
             LazyColumn(Modifier.fillMaxWidth().heightIn(max = 260.dp)) {
@@ -291,8 +316,9 @@ private fun FilesStrip(files: List<DiffFile>, totalFiles: Int, hideTests: Boolea
     }
 }
 
-private fun fileCountLabel(shown: Int, total: Int, hideTests: Boolean): String =
-    if (hideTests && shown != total) "Files · $shown of $total" else "Files · $total"
+@Composable
+private fun fileCountLabelTr(shown: Int, total: Int, hideTests: Boolean): String =
+    if (hideTests && shown != total) tr("Files · $shown of $total", "变更文件 · $shown / $total") else tr("Files · $total", "变更文件 · $total")
 
 /** Wide: turns, then files, in the start pane. */
 @Composable
@@ -301,14 +327,17 @@ private fun StartPane(
     hideTests: Boolean, onHideTests: (Boolean) -> Unit, onJump: (Int) -> Unit,
 ) {
     val c = Tf.colors
+    val turnsHeading = tr("Turns", "轮次")
+    val filesHeading = fileCountLabelTr(arranged?.files?.size ?: 0, document?.files?.size ?: 0, hideTests)
+    val hideTestsLabel = tr("Hide tests", "隐藏测试文件")
     LazyColumn(Modifier.fillMaxSize().background(c.bg)) {
-        item(key = "turns-heading", contentType = "heading") { SectionLabel("Turns") }
+        item(key = "turns-heading", contentType = "heading") { SectionLabel(turnsHeading) }
         items(turns, key = { "turn-${it.turnCount}" }, contentType = { "turn" }) { turn -> TurnRow(turn, turn.turnCount == selectedTurn) { onSelectTurn(turn.turnCount) } }
         if (document != null && document.files.isNotEmpty()) {
             item(key = "files-heading", contentType = "files-heading") {
                 Row(Modifier.fillMaxWidth().padding(top = 8.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    SectionLabel(fileCountLabel(arranged?.files?.size ?: 0, document.files.size, hideTests), Modifier.weight(1f))
-                    TfChip("Hide tests", onClick = { onHideTests(!hideTests) }, selected = hideTests, dense = true)
+                    SectionLabel(filesHeading, Modifier.weight(1f))
+                    TfChip(hideTestsLabel, onClick = { onHideTests(!hideTests) }, selected = hideTests, dense = true)
                 }
             }
             items(arranged?.files.orEmpty(), key = { "file-${it.index}" }, contentType = { "file" }) { file -> FileRow(file) { onJump(file.index) } }
@@ -327,10 +356,13 @@ private fun FileRow(file: DiffFile, onClick: () -> Unit) {
     val c = Tf.colors
     val name = file.path.substringAfterLast('/')
     val directory = file.path.substringBeforeLast('/', "")
+    val showDiffLabel = tr("Show in diff", "在变更对比中查看")
+    val changeDesc = changeLabelTr(file.change)
+    val rowDesc = tr("${file.path}, $changeDesc", "${file.path}，$changeDesc")
     Row(
         Modifier.fillMaxWidth().heightIn(min = 48.dp).focusRing(RoundedCornerShape(0.dp)).handPointer()
-            .clickable(onClickLabel = "Show in diff", role = Role.Button, onClick = onClick)
-            .semantics { contentDescription = "${file.path}, ${changeLabel(file.change)}" }
+            .clickable(onClickLabel = showDiffLabel, role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = rowDesc }
             .padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -346,12 +378,13 @@ private fun FileRow(file: DiffFile, onClick: () -> Unit) {
     }
 }
 
-private fun changeLabel(change: DiffChange): String = when (change) {
-    DiffChange.Added -> "added"
-    DiffChange.Deleted -> "deleted"
-    DiffChange.Modified -> "modified"
-    DiffChange.Renamed -> "renamed"
-    DiffChange.Binary -> "binary"
+@Composable
+private fun changeLabelTr(change: DiffChange): String = when (change) {
+    DiffChange.Added -> tr("added", "新增")
+    DiffChange.Deleted -> tr("deleted", "删除")
+    DiffChange.Modified -> tr("modified", "修改")
+    DiffChange.Renamed -> tr("renamed", "重命名")
+    DiffChange.Binary -> tr("binary", "二进制文件")
 }
 
 @Composable
@@ -375,22 +408,22 @@ private fun DiffArea(
 ) {
     val c = Tf.colors
     when {
-        diff == null -> MessageState("Not connected", "Reconnect to load this turn's diff. Diffs you already opened stay available.")
+        diff == null -> MessageState(tr("Not connected", "未连接"), tr("Reconnect to load this turn's diff. Diffs you already opened stay available.", "重新连接后可加载此轮次的变更；之前已打开的变更仍可离线查看。"))
         diff is TurnDiffState.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 CircularProgressIndicator(Modifier.size(28.dp), color = c.accent, strokeWidth = 3.dp)
-                Text("Loading diff…", style = TrefoilType.meta, color = c.muted)
+                Text(tr("Loading diff…", "正在加载变更…"), style = TrefoilType.meta, color = c.muted)
             }
         }
         diff is TurnDiffState.Failed -> MessageState(
-            "Couldn't load this diff", diff.message.takeIf { it != CHANGES_FALLBACK_ERROR },
-            action = { OutlinedButton(onClick = onReload, enabled = !offline) { Text("Retry") } },
+            tr("Couldn't load this diff", "无法加载此变更"), diff.message.takeIf { it != CHANGES_FALLBACK_ERROR },
+            action = { OutlinedButton(onClick = onReload, enabled = !offline) { Text(tr("Retry", "重试")) } },
         )
         document == null || arranged == null -> Unit
-        document.files.isEmpty() -> MessageState("No file changes", "This turn did not change any files.")
+        document.files.isEmpty() -> MessageState(tr("No file changes", "无文件变更"), tr("This turn did not change any files.", "此轮次未修改任何文件。"))
         arranged.files.isEmpty() -> MessageState(
-            "Only test files changed", "Turn off “Hide tests” to see the ${filesLabel(document.files.size)}.",
-            action = { TextButton(onClick = { onHideTests(false) }) { Text("Show tests") } },
+            tr("Only test files changed", "仅修改了测试文件"), tr("Turn off “Hide tests” to see the ${filesLabelTr(document.files.size)}.", "关闭“隐藏测试文件”即可查看这 ${filesLabelTr(document.files.size)}。"),
+            action = { TextButton(onClick = { onHideTests(false) }) { Text(tr("Show tests", "显示测试文件")) } },
         )
         else -> DiffViewer(arranged, Modifier.fillMaxSize(), wrap = wrap, onWrapChange = onWrapChange, state = listState, collapseState = collapse)
     }
@@ -415,6 +448,6 @@ internal fun OpenInChangesButton(onClick: () -> Unit, modifier: Modifier = Modif
     TextButton(onClick = onClick, modifier = modifier) {
         Icon(TfIcons.Changes, null, Modifier.size(16.dp))
         Spacer(Modifier.width(6.dp))
-        Text("Open in Changes")
+        Text(tr("Open in Changes", "在变更中查看"))
     }
 }

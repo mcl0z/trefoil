@@ -20,6 +20,7 @@ import com.tajchert.trefoil.core.model.PrReviewDecision
 import com.tajchert.trefoil.core.model.PrState
 import com.tajchert.trefoil.core.model.PrUnavailableReason
 import com.tajchert.trefoil.core.model.ThreadPullRequest
+import com.tajchert.trefoil.ui.l10n
 
 /*
  * Pure presentation models of the pull request panel and header chip. Everything here is derived from session state, so the UI stays
@@ -27,7 +28,15 @@ import com.tajchert.trefoil.core.model.ThreadPullRequest
  */
 
 /** What the chip and the Overview call a pull request: open, draft, merged or closed. */
-internal enum class PrDisplayState(val label: String) { Open("Open"), Draft("Draft"), Merged("Merged"), Closed("Closed") }
+internal enum class PrDisplayState {
+    Open, Draft, Merged, Closed;
+    val label: String get() = when (this) {
+        Open -> l10n("Open", "开放")
+        Draft -> l10n("Draft", "草稿")
+        Merged -> l10n("Merged", "已合并")
+        Closed -> l10n("Closed", "已关闭")
+    }
+}
 
 internal fun prDisplayState(state: PrState, isDraft: Boolean): PrDisplayState = when (state) {
     PrState.Merged -> PrDisplayState.Merged
@@ -36,8 +45,14 @@ internal fun prDisplayState(state: PrState, isDraft: Boolean): PrDisplayState = 
 }
 
 /** Roll-up of the checks for the chip dot and the Overview line. [None] means nothing is known (no dot). */
-internal enum class PrChecksTone(val label: String) {
-    None("No checks reported"), Passing("Checks passing"), Failing("Checks failing"), Pending("Checks pending")
+internal enum class PrChecksTone {
+    None, Passing, Failing, Pending;
+    val label: String get() = when (this) {
+        None -> l10n("No checks reported", "暂无检查项报告")
+        Passing -> l10n("Checks passing", "检查项通过")
+        Failing -> l10n("Checks failing", "检查项失败")
+        Pending -> l10n("Checks pending", "检查项等待中")
+    }
 }
 
 /** Severity of one check for ordering: failing ones first, then pending, then the rest. Lower is more urgent. */
@@ -85,19 +100,21 @@ internal fun checksSummary(checks: List<PrCheck>): String? {
     val pending = real.count { it.status == PrCheckStatus.Pending }
     val passing = real.size - failing - pending
     return listOfNotNull(
-        "$failing failing".takeIf { failing > 0 }, "$pending pending".takeIf { pending > 0 }, "$passing passing".takeIf { passing > 0 },
+        l10n("$failing failing", "$failing 项失败").takeIf { failing > 0 },
+        l10n("$pending pending", "$pending 项等待中").takeIf { pending > 0 },
+        l10n("$passing passing", "$passing 项通过").takeIf { passing > 0 },
     ).joinToString(" · ")
 }
 
 /** The panel's status word for one check, also its accessibility text. */
 internal fun checkStatusLabel(status: PrCheckStatus): String = when (status) {
-    PrCheckStatus.Success -> "Passed"
-    PrCheckStatus.Failure -> "Failed"
-    PrCheckStatus.Pending -> "Running"
-    PrCheckStatus.ActionRequired -> "Action required"
-    PrCheckStatus.Cancelled -> "Cancelled"
-    PrCheckStatus.Skipped -> "Skipped"
-    PrCheckStatus.Neutral -> "Neutral"
+    PrCheckStatus.Success -> l10n("Passed", "已通过")
+    PrCheckStatus.Failure -> l10n("Failed", "失败")
+    PrCheckStatus.Pending -> l10n("Running", "运行中")
+    PrCheckStatus.ActionRequired -> l10n("Action required", "需要处理")
+    PrCheckStatus.Cancelled -> l10n("Cancelled", "已取消")
+    PrCheckStatus.Skipped -> l10n("Skipped", "已跳过")
+    PrCheckStatus.Neutral -> l10n("Neutral", "中性")
 }
 
 /** The header chip: state, checks dot, number. [extra] counts further linked pull requests behind this one. */
@@ -110,10 +127,10 @@ internal fun prChipModel(links: List<ThreadPullRequest>, panel: PrPanelState? = 
     val checks = checksTone((panel?.snapshot ?: link.snapshot)?.checksState, panel?.visibleChecks)
     val extra = links.size - 1
     val description = buildString {
-        append("Pull request #${link.key.number}")
-        if (state != null) append(", ${state.label.lowercase()}")
-        if (checks != PrChecksTone.None) append(", ${checks.label.lowercase()}")
-        if (extra > 0) append(", and $extra more")
+        append(l10n("Pull request #${link.key.number}", "拉取请求 #${link.key.number}"))
+        if (state != null) append(l10n(", ${state.label.lowercase()}", "，${state.label}"))
+        if (checks != PrChecksTone.None) append(l10n(", ${checks.label.lowercase()}", "，${checks.label}"))
+        if (extra > 0) append(l10n(", and $extra more", "，另有 $extra 个"))
     }
     return PrChipModel(link.key.number, state, checks, extra, description)
 }
@@ -161,45 +178,48 @@ internal fun prOverview(link: ThreadPullRequest?, panel: PrPanelState): PrOvervi
 }
 
 internal fun mergeabilityLabel(mergeability: PrMergeability?, rebaseRequired: Boolean, behindBy: Int?, baseRef: String): String? {
-    val behind = behindBy?.takeIf { it > 0 }?.let { "$it ${if (it == 1) "commit" else "commits"} behind $baseRef" }
+    val behind = behindBy?.takeIf { it > 0 }?.let {
+        if (it == 1) l10n("1 commit behind $baseRef", "落后 $baseRef 1 个提交")
+        else l10n("$it commits behind $baseRef", "落后 $baseRef $it 个提交")
+    }
     val core = when (mergeability) {
-        PrMergeability.Mergeable -> "No conflicts"
-        PrMergeability.Conflicting -> "Has merge conflicts"
+        PrMergeability.Mergeable -> l10n("No conflicts", "无冲突")
+        PrMergeability.Conflicting -> l10n("Has merge conflicts", "存在合并冲突")
         PrMergeability.Unknown, null -> null
     }
-    return listOfNotNull(core, behind, "Rebase required".takeIf { rebaseRequired }).joinToString(" · ").takeIf { it.isNotEmpty() }
+    return listOfNotNull(core, behind, l10n("Rebase required", "需要变基").takeIf { rebaseRequired }).joinToString(" · ").takeIf { it.isNotEmpty() }
 }
 
 internal fun reviewDecisionLabel(decision: PrReviewDecision): String = when (decision) {
-    PrReviewDecision.Approved -> "Approved"
-    PrReviewDecision.ChangesRequested -> "Changes requested"
-    PrReviewDecision.ReviewRequired -> "Review required"
+    PrReviewDecision.Approved -> l10n("Approved", "已批准")
+    PrReviewDecision.ChangesRequested -> l10n("Changes requested", "请求修改")
+    PrReviewDecision.ReviewRequired -> l10n("Review required", "等待审查")
 }
 
 /** Friendly body of the panel when `pullRequests.detail` fails with `PullRequestUnavailableError`; carries no server text. */
 internal fun unavailableMessage(reason: PrUnavailableReason): Pair<String, String> = when (reason) {
     PrUnavailableReason.CliMissing ->
-        "GitHub CLI not found" to "The machine running T3 has no GitHub CLI (gh). Install it there to see pull requests here."
+        l10n("GitHub CLI not found", "未找到 GitHub CLI") to l10n("The machine running T3 has no GitHub CLI (gh). Install it there to see pull requests here.", "运行 T3 的设备上未安装 GitHub CLI（gh）。请在那里安装后再查看拉取请求。")
     PrUnavailableReason.CliUnauthenticated ->
-        "GitHub CLI is not signed in" to "The GitHub CLI on the machine running T3 is not signed in. Run gh auth login there, then open this panel again."
+        l10n("GitHub CLI is not signed in", "GitHub CLI 未登录") to l10n("The GitHub CLI on the machine running T3 is not signed in. Run gh auth login there, then open this panel again.", "运行 T3 的设备上的 GitHub CLI 尚未登录。请在那里执行 gh auth login，然后重新打开此面板。")
     PrUnavailableReason.ProviderUnsupported ->
-        "Pull requests are not available for this project" to "This project's code host is not supported. Pull requests work for GitHub projects."
+        l10n("Pull requests are not available for this project", "此项目不支持拉取请求") to l10n("This project's code host is not supported. Pull requests work for GitHub projects.", "暂不支持此项目的代码托管平台。拉取请求目前仅支持 GitHub 项目。")
     PrUnavailableReason.RepositoryWithoutProject ->
-        "Repository not set up as a project" to "The machine running T3 has no project for this pull request's repository."
+        l10n("Repository not set up as a project", "代码库尚未配置为项目") to l10n("The machine running T3 has no project for this pull request's repository.", "运行 T3 的设备上尚未添加此拉取请求所在代码库对应的项目。")
     PrUnavailableReason.Other ->
-        "Pull request unavailable" to "The server could not read this pull request right now."
+        l10n("Pull request unavailable", "拉取请求暂不可用") to l10n("The server could not read this pull request right now.", "服务器当前无法读取此拉取请求。")
 }
 
 /** "5 min ago" style age; [nowMillis] is injected. */
 internal fun agoLabel(thenMillis: Long, nowMillis: Long): String {
     val seconds = ((nowMillis - thenMillis) / 1000).coerceAtLeast(0)
     return when {
-        seconds < 45 -> "just now"
-        seconds < 90 -> "1 min ago"
-        seconds < 45 * 60 -> "${(seconds + 30) / 60} min ago"
-        seconds < 90 * 60 -> "1 hour ago"
-        seconds < 36 * 3600 -> "${(seconds + 1800) / 3600} hours ago"
-        else -> "${(seconds + 43_200) / 86_400} days ago"
+        seconds < 45 -> l10n("just now", "刚刚")
+        seconds < 90 -> l10n("1 min ago", "1 分钟前")
+        seconds < 45 * 60 -> l10n("${(seconds + 30) / 60} min ago", "${(seconds + 30) / 60} 分钟前")
+        seconds < 90 * 60 -> l10n("1 hour ago", "1 小时前")
+        seconds < 36 * 3600 -> l10n("${(seconds + 1800) / 3600} hours ago", "${(seconds + 1800) / 3600} 小时前")
+        else -> l10n("${(seconds + 43_200) / 86_400} days ago", "${(seconds + 43_200) / 86_400} 天前")
     }
 }
 
@@ -207,15 +227,16 @@ internal fun agoLabel(thenMillis: Long, nowMillis: Long): String {
 internal fun lastUpdatedLabel(panel: PrPanelState, live: Boolean, nowMillis: Long): String? {
     if (live) return null
     val at = panel.lastUpdatedMillis ?: return null
-    return "Last updated ${agoLabel(at, nowMillis)}"
+    val ago = agoLabel(at, nowMillis)
+    return l10n("Last updated $ago", "上次更新：$ago")
 }
 
 /** The merge method's picker label. */
 internal fun mergeMethodLabel(method: PrMergeMethod): String = when (method) {
-    PrMergeMethod.Merge -> "Create a merge commit"
-    PrMergeMethod.Squash -> "Squash and merge"
-    PrMergeMethod.Rebase -> "Rebase and merge"
-    PrMergeMethod.FastForward -> "Fast-forward"
+    PrMergeMethod.Merge -> l10n("Create a merge commit", "创建合并提交")
+    PrMergeMethod.Squash -> l10n("Squash and merge", "压缩并合并")
+    PrMergeMethod.Rebase -> l10n("Rebase and merge", "变基并合并")
+    PrMergeMethod.FastForward -> l10n("Fast-forward", "快进合并")
 }
 
 /** The method the picker starts on: squash when offered, otherwise the first the server allows. */
@@ -267,15 +288,15 @@ internal fun prActionsModel(panel: PrPanelState, client: ClientState, number: In
 internal fun actionsDisabledReason(panel: PrPanelState, client: ClientState): String {
     val detail = panel.detail
     return when {
-        client.connection != ConnectionStatus.Connected -> "You are offline. Actions are unavailable until the connection is back."
-        !client.pullRequestsSupported -> "This server does not support pull request actions."
-        !client.canWrite -> "This session is read-only, so pull request actions are unavailable."
-        !client.canWriteSourceControl -> "Your account on this server cannot change source control, so pull request actions are unavailable."
-        panel.pendingAction?.blocksActions == true -> "Another action on this pull request is still in progress."
-        detail == null -> "Actions become available once the pull request has loaded."
-        detail.state == PrState.Merged -> "This pull request is already merged."
-        detail.state == PrState.Closed -> "This pull request is closed."
-        else -> "The host does not allow any action on this pull request for your account."
+        client.connection != ConnectionStatus.Connected -> l10n("You are offline. Actions are unavailable until the connection is back.", "当前处于离线状态，恢复连接前操作不可用。")
+        !client.pullRequestsSupported -> l10n("This server does not support pull request actions.", "此服务器不支持拉取请求操作。")
+        !client.canWrite -> l10n("This session is read-only, so pull request actions are unavailable.", "此会话为只读模式，拉取请求操作不可用。")
+        !client.canWriteSourceControl -> l10n("Your account on this server cannot change source control, so pull request actions are unavailable.", "你在此服务器上的账号无权修改源代码管理，拉取请求操作不可用。")
+        panel.pendingAction?.blocksActions == true -> l10n("Another action on this pull request is still in progress.", "此拉取请求的另一项操作仍在进行中。")
+        detail == null -> l10n("Actions become available once the pull request has loaded.", "拉取请求加载完成后即可进行操作。")
+        detail.state == PrState.Merged -> l10n("This pull request is already merged.", "此拉取请求已合并。")
+        detail.state == PrState.Closed -> l10n("This pull request is closed.", "此拉取请求已关闭。")
+        else -> l10n("The host does not allow any action on this pull request for your account.", "代码托管平台不允许你的账号对此拉取请求执行任何操作。")
     }
 }
 
@@ -283,20 +304,20 @@ internal fun actionsDisabledReason(panel: PrPanelState, client: ClientState): St
 internal data class PrPendingText(val text: String, val progress: Boolean, val error: Boolean)
 
 internal fun actionKindLabel(kind: PrActionKind): String = when (kind) {
-    PrActionKind.Merge -> "Merging"
-    PrActionKind.UpdateBranch -> "Updating branch"
-    PrActionKind.Ready -> "Marking ready for review"
-    PrActionKind.Draft -> "Converting to draft"
-    PrActionKind.Comment -> "Posting comment"
+    PrActionKind.Merge -> l10n("Merging", "正在合并")
+    PrActionKind.UpdateBranch -> l10n("Updating branch", "正在更新分支")
+    PrActionKind.Ready -> l10n("Marking ready for review", "正在标记为可审查")
+    PrActionKind.Draft -> l10n("Converting to draft", "正在转为草稿")
+    PrActionKind.Comment -> l10n("Posting comment", "正在发布评论")
 }
 
 internal fun pendingText(pending: PendingPrAction?): PrPendingText? = when (val outcome = pending?.outcome) {
     null, PrActionOutcome.Done -> null
     PrActionOutcome.Sending -> PrPendingText("${actionKindLabel(pending.kind)}…", progress = true, error = false)
     PrActionOutcome.Unknown ->
-        if (pending.kind == PrActionKind.Comment) PrPendingText("Comment may have posted – check the pull request before sending again.", progress = false, error = true)
-        else PrPendingText("Outcome unknown – checking…", progress = true, error = true)
-    is PrActionOutcome.Rejected -> PrPendingText(outcome.message.takeIf { it.isNotBlank() } ?: "The server rejected this action.", progress = false, error = true)
+        if (pending.kind == PrActionKind.Comment) PrPendingText(l10n("Comment may have posted – check the pull request before sending again.", "评论可能已发布，请在重新发送前先检查该拉取请求。"), progress = false, error = true)
+        else PrPendingText(l10n("Outcome unknown – checking…", "结果未知，正在确认…"), progress = true, error = true)
+    is PrActionOutcome.Rejected -> PrPendingText(outcome.message.takeIf { it.isNotBlank() } ?: l10n("The server rejected this action.", "服务器拒绝了此操作。"), progress = false, error = true)
 }
 
 /** Only web links leave the app. */

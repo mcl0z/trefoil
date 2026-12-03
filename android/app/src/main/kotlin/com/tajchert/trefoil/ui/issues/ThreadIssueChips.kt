@@ -41,6 +41,8 @@ import com.tajchert.trefoil.ui.TrefoilType
 import com.tajchert.trefoil.ui.adaptive.TfAdaptiveSheet
 import com.tajchert.trefoil.ui.adaptive.focusRing
 import com.tajchert.trefoil.ui.adaptive.handPointer
+import com.tajchert.trefoil.ui.l10n
+import com.tajchert.trefoil.ui.tr
 
 /** Label of the header chip: the first link's key, plus "+N" for the others. Empty when the thread has no linked issue. */
 internal fun issueChipLabel(links: List<ThreadIssueLink>): String =
@@ -48,10 +50,15 @@ internal fun issueChipLabel(links: List<ThreadIssueLink>): String =
 
 /** Spoken label of the header chip. */
 internal fun issueChipDescription(links: List<ThreadIssueLink>): String =
-    when (links.size) { 0 -> ""; 1 -> "Linked issue ${links[0].displayKey}"; else -> "${links.size} linked issues, first ${links[0].displayKey}" }
+    when (links.size) {
+        0 -> ""
+        1 -> l10n("Linked issue ${links[0].displayKey}", "已关联议题 ${links[0].displayKey}")
+        else -> l10n("${links.size} linked issues, first ${links[0].displayKey}", "已关联 ${links.size} 个议题，首个为 ${links[0].displayKey}")
+    }
 
 /** Badge text of a link's origin: "agent" when the agent linked it, otherwise "manual". */
-internal fun issueSourceLabel(source: String): String = if (source == "agent") "agent" else "manual"
+internal fun issueSourceLabel(source: String): String =
+    if (source == "agent") l10n("agent", "Agent") else l10n("manual", "手动")
 
 /** Only http and https links are opened from an issue row; anything else is dropped. */
 internal fun isOpenableIssueUrl(url: String): Boolean {
@@ -67,7 +74,11 @@ internal fun isOpenableIssueUrl(url: String): Boolean {
 fun ThreadIssueChip(links: List<ThreadIssueLink>, onClick: () -> Unit, modifier: Modifier = Modifier) {
     if (links.isEmpty()) return
     val c = Tf.colors
-    val description = issueChipDescription(links)
+    val description = when (links.size) {
+        0 -> ""
+        1 -> tr("Linked issue ${links[0].displayKey}", "已关联议题 ${links[0].displayKey}")
+        else -> tr("${links.size} linked issues, first ${links[0].displayKey}", "已关联 ${links.size} 个议题，首个为 ${links[0].displayKey}")
+    }
     Surface(
         onClick = onClick, shape = RoundedCornerShape(16.dp), color = c.s2, contentColor = c.text,
         modifier = modifier.padding(end = 2.dp).focusRing(RoundedCornerShape(16.dp)).handPointer()
@@ -97,10 +108,10 @@ fun ThreadIssueLinksSheet(
     val link = confirming
     // A link the shell row dropped meanwhile closes the dialog with it.
     if (link != null && onUnlink != null && links.any { it.key.identity == link.key.identity }) AlertDialog(
-        onDismissRequest = { confirming = null }, title = { Text("Unlink ${link.displayKey}?") },
-        text = { Text("The thread stops listing this issue. The issue itself is not changed.") },
-        confirmButton = { TextButton(enabled = unlinkEnabled, onClick = { confirming = null; onUnlink(link) }, modifier = Modifier.testTag("issue-unlink-confirm")) { Text("Unlink") } },
-        dismissButton = { TextButton(onClick = { confirming = null }) { Text("Cancel") } },
+        onDismissRequest = { confirming = null }, title = { Text(tr("Unlink ${link.displayKey}?", "取消关联 ${link.displayKey}？")) },
+        text = { Text(tr("The thread stops listing this issue. The issue itself is not changed.", "此对话将不再列出该议题，但议题本身不会被修改。")) },
+        confirmButton = { TextButton(enabled = unlinkEnabled, onClick = { confirming = null; onUnlink(link) }, modifier = Modifier.testTag("issue-unlink-confirm")) { Text(tr("Unlink", "取消关联")) } },
+        dismissButton = { TextButton(onClick = { confirming = null }) { Text(tr("Cancel", "取消")) } },
     )
 }
 
@@ -114,7 +125,7 @@ internal fun ThreadIssueLinksContent(
 ) {
     val c = Tf.colors
     Column(modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 20.dp).testTag("thread-issue-links")) {
-        Text("Issues", Modifier.padding(start = 4.dp, bottom = 8.dp), style = MaterialTheme.typography.headlineSmall, color = c.text)
+        Text(tr("Issues", "议题"), Modifier.padding(start = 4.dp, bottom = 8.dp), style = MaterialTheme.typography.headlineSmall, color = c.text)
         links.forEachIndexed { index, link ->
             IssueLinkRow(link, onOpen, onUnlink, unlinkEnabled)
             if (index != links.lastIndex) HorizontalDivider(color = c.line)
@@ -125,9 +136,10 @@ internal fun ThreadIssueLinksContent(
 @Composable
 private fun IssueLinkRow(link: ThreadIssueLink, onOpen: (ThreadIssueLink) -> Unit, onUnlink: ((ThreadIssueLink) -> Unit)?, unlinkEnabled: Boolean) {
     val c = Tf.colors
+    val openLabel = tr("Open ${link.displayKey}", "打开 ${link.displayKey}")
     Row(Modifier.fillMaxWidth().testTag("issue-link-${link.displayKey}"), verticalAlignment = Alignment.CenterVertically) {
         Row(
-            Modifier.weight(1f).focusRing().handPointer().clickable(role = Role.Button, onClickLabel = "Open ${link.displayKey}") { onOpen(link) }
+            Modifier.weight(1f).focusRing().handPointer().clickable(role = Role.Button, onClickLabel = openLabel) { onOpen(link) }
                 .padding(horizontal = 4.dp, vertical = 12.dp),
             verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -140,7 +152,7 @@ private fun IssueLinkRow(link: ThreadIssueLink, onOpen: (ThreadIssueLink) -> Uni
             }
             Icon(TfIcons.ChevronRight, null, Modifier.padding(top = 2.dp).size(20.dp), tint = c.muted)
         }
-        if (onUnlink != null) TextButton(onClick = { onUnlink(link) }, enabled = unlinkEnabled, modifier = Modifier.testTag("issue-unlink-${link.displayKey}")) { Text("Unlink", color = c.red) }
+        if (onUnlink != null) TextButton(onClick = { onUnlink(link) }, enabled = unlinkEnabled, modifier = Modifier.testTag("issue-unlink-${link.displayKey}")) { Text(tr("Unlink", "取消关联"), color = c.red) }
     }
 }
 
@@ -148,7 +160,7 @@ private fun IssueLinkRow(link: ThreadIssueLink, onOpen: (ThreadIssueLink) -> Uni
 private fun SourceBadge(source: String) {
     val c = Tf.colors
     Text(
-        issueSourceLabel(source), Modifier.background(c.s2, RoundedCornerShape(8.dp)).padding(horizontal = 6.dp, vertical = 1.dp),
+        if (source == "agent") tr("agent", "Agent") else tr("manual", "手动"), Modifier.background(c.s2, RoundedCornerShape(8.dp)).padding(horizontal = 6.dp, vertical = 1.dp),
         style = TrefoilType.meta.copy(fontSize = 11.sp, lineHeight = 14.sp), color = c.muted, maxLines = 1,
     )
 }

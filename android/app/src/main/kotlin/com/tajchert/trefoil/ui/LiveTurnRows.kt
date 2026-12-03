@@ -42,7 +42,12 @@ import com.tajchert.trefoil.ui.adaptive.focusRing
 internal fun WorkingTurnHeader(startedAt: Long?) {
     val c = Tf.colors
     val now = rememberThreadWorkClock(startedAt != null)
-    val label = if (startedAt != null) "Working for ${workingTimerLabel(now - startedAt)}" else "Working…"
+    val enLabel = if (startedAt != null) "Working for ${workingTimerLabel(now - startedAt)}" else "Working…"
+    val label = if (startedAt != null) {
+        tr(enLabel, "处理中 ${workingTimerLabel(now - startedAt)}")
+    } else {
+        tr(enLabel, "处理中…")
+    }
     Column(Modifier.fillMaxWidth().testTag("working-header")) {
         Row(Modifier.fillMaxWidth().heightIn(min = 32.dp).padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             ShimmerWipeText(
@@ -50,28 +55,50 @@ internal fun WorkingTurnHeader(startedAt: Long?) {
                 style = WorkRowText.copy(fontFeatureSettings = "tnum"),
                 baseColor = c.muted,
                 highlightColor = c.text.copy(alpha = 0.85f),
-                transitionKey = workingHeaderTransitionKey(label),
+                transitionKey = workingHeaderTransitionKey(enLabel),
             )
         }
         HorizontalDivider(color = c.line)
     }
 }
 
-/** Trailing live indicator: reasoning glyph and a shimmering muted label (static when animations are off). */
+/**
+ * Trailing live indicator: icon + liquid-shimmer status text that wipes left-to-right with the shimmer
+ * beam whenever the active phase changes, paired with an optional tabular elapsed timer.
+ */
 @Composable
-internal fun ThinkingRow(label: String) {
+internal fun ThinkingRow(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector = TfIcons.Reasoning,
+    startedAt: Long? = null,
+    accent: Boolean = false,
+) {
     val c = Tf.colors
-    Box(
+    val now = rememberThreadWorkClock(startedAt != null)
+    val elapsed = startedAt?.let { workingTimerLabel(now - it) }
+    val baseColor = if (accent) c.text.copy(alpha = 0.78f) else c.muted
+    val highlightColor = if (c.isDark) androidx.compose.ui.graphics.Color.White else c.text
+    Row(
         Modifier.fillMaxWidth().heightIn(min = 32.dp).testTag("thinking-row").semantics(mergeDescendants = true) {}.padding(vertical = 4.dp),
-        contentAlignment = Alignment.CenterStart,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         LiveStatusShimmerRow(
-            snapshot = LiveStatusSnapshot(label = label, icon = TfIcons.Reasoning),
-            style = WorkRowText,
-            baseColor = c.muted,
-            highlightColor = c.text,
-            iconTint = c.muted.copy(alpha = .7f),
+            snapshot = LiveStatusSnapshot(label = label, icon = icon),
+            modifier = Modifier.weight(1f, fill = false),
+            style = WorkRowText.copy(fontWeight = if (accent) FontWeight.Medium else FontWeight.Normal),
+            baseColor = baseColor,
+            highlightColor = highlightColor,
+            iconTint = if (accent) c.accent else c.muted.copy(alpha = 0.78f),
         )
+        if (elapsed != null) {
+            Text(
+                text = "· $elapsed",
+                style = WorkRowText.copy(fontSize = 12.5.sp, fontFeatureSettings = "tnum"),
+                color = c.muted.copy(alpha = 0.72f),
+                maxLines = 1,
+            )
+        }
     }
 }
 
@@ -91,14 +118,14 @@ internal fun BackgroundWorkRow(work: BackgroundWorkUi, onOpenThread: ((String) -
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (spinning) WorkingSpinner(size = 14.dp) else Icon(TfIcons.Reasoning, null, Modifier.size(14.dp), tint = c.muted)
                 Text(work.title, Modifier.weight(1f), style = WorkRowText, color = if (spinning) c.blue else c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (openAgents != null) TextButton(onClick = openAgents) { Text("Details") }
+                if (openAgents != null) TextButton(onClick = openAgents) { Text(tr("Details", "详情")) }
             }
             work.items.forEach { item ->
                 val threadId = item.childThreadId
                 val open = if (threadId != null && onOpenThread != null) ({ onOpenThread(threadId) }) else null
                 Row(
                     Modifier.fillMaxWidth().heightIn(min = 32.dp).testTag("background-work-item-${item.taskId}")
-                        .then(if (open != null) Modifier.focusRing().handPointer().clickable(role = Role.Button, onClickLabel = "Open ${item.label}", onClick = open) else Modifier)
+                        .then(if (open != null) Modifier.focusRing().handPointer().clickable(role = Role.Button, onClickLabel = tr("Open ${item.label}", "打开 ${item.label}"), onClick = open) else Modifier)
                         .padding(start = 22.dp, end = 10.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
@@ -123,7 +150,7 @@ internal fun SubagentActivityRows(activities: List<ToolActivity>, subagents: Lis
 @Composable
 internal fun SubagentTimelineRow(subagent: Subagent, onOpenThread: ((String) -> Unit)?, onOpenAgents: (() -> Unit)?) {
     val now = rememberThreadWorkClock(subagent.isActive)
-    val row = remember(subagent, now) { subagentTimelineRow(subagent, now) }
+    val row = remember(subagent, now, isChineseLocale()) { subagentTimelineRow(subagent, now) }
     val threadId = row.openThreadId
     val open = if (threadId != null && onOpenThread != null) ({ onOpenThread(threadId) }) else onOpenAgents
     SubagentTimelineRowContent(row, open)
@@ -136,7 +163,7 @@ internal fun SubagentTimelineRowContent(row: SubagentTimelineRowUi, onClick: (()
     val trailing = TrefoilType.meta.copy(fontWeight = FontWeight.Normal, fontFeatureSettings = "tnum")
     Row(
         Modifier.fillMaxWidth().heightIn(min = 44.dp).testTag("subagent-row-${row.id}")
-            .then(if (onClick != null) Modifier.focusRing().handPointer().clickable(role = Role.Button, onClickLabel = "Open ${row.title}", onClick = onClick) else Modifier)
+            .then(if (onClick != null) Modifier.focusRing().handPointer().clickable(role = Role.Button, onClickLabel = tr("Open ${row.title}", "打开 ${row.title}"), onClick = onClick) else Modifier)
             .semantics(mergeDescendants = true) { contentDescription = row.accessibilityLabel }
             .padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -145,7 +172,7 @@ internal fun SubagentTimelineRowContent(row: SubagentTimelineRowUi, onClick: (()
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(row.title, Modifier.weight(1f, fill = false), style = TrefoilType.meta.copy(fontSize = 14.sp), color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (row.runsOn != null) Text("on ${row.runsOn}", style = trailing, color = c.muted, maxLines = 1)
+                if (row.runsOn != null) Text(tr("on ${row.runsOn}", "运行于 ${row.runsOn}"), style = trailing, color = c.muted, maxLines = 1)
             }
             Text(row.detail ?: row.statusLabel, style = TrefoilType.meta.copy(fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Normal),
                 color = if (row.failed) failedColor else c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)

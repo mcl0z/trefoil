@@ -31,18 +31,18 @@ import java.util.Locale
 
 /** One title per kind; CPU and storage stalls share "overloaded" (T3 `kindTitle`). */
 internal fun hostPressureTitle(kind: HostPressureKind): String = when (kind) {
-    HostPressureKind.Memory -> "Memory is slowing agents down"
-    HostPressureKind.Disk -> "Almost out of disk space"
-    HostPressureKind.Cpu, HostPressureKind.Io -> "Machine overloaded"
+    HostPressureKind.Memory -> l10n("Memory is slowing agents down", "内存不足导致 Agent 响应变慢")
+    HostPressureKind.Disk -> l10n("Almost out of disk space", "磁盘空间即将耗尽")
+    HostPressureKind.Cpu, HostPressureKind.Io -> l10n("Machine overloaded", "设备负载过高")
 }
 
 /** T3 `kindExplanation`; the disk text leaves out the free space when the host did not report it. */
 internal fun hostPressureExplanation(kind: HostPressureKind, pressure: HostPressure?): String = when (kind) {
-    HostPressureKind.Memory -> "Agents keep waiting while the system frees up memory, so they may stop responding. Stopping the largest agent helps the rest."
-    HostPressureKind.Disk -> pressure?.diskFreeBytes?.let { "${formatHostBytes(it)} left where T3 Code keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need." }
-        ?: "Agents fail once the disk is full. Remove worktrees you no longer need."
-    HostPressureKind.Cpu -> "Work waits for a free CPU most of the time, so agents and builds run slowly."
-    HostPressureKind.Io -> "Work waits on disk reads and writes most of the time, so agents run slowly."
+    HostPressureKind.Memory -> l10n("Agents keep waiting while the system frees up memory, so they may stop responding. Stopping the largest agent helps the rest.", "系统正在持续等待释放内存，Agent 可能会无响应。停止占用最大的 Agent 有助于恢复其余任务。")
+    HostPressureKind.Disk -> pressure?.diskFreeBytes?.let { l10n("${formatHostBytes(it)} left where T3 Code keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need.", "T3 Code 存放数据与工作树的磁盘仅剩 ${formatHostBytes(it)}。空间耗尽后 Agent 将运行失败，请清理不再需要的工作树。") }
+        ?: l10n("Agents fail once the disk is full. Remove worktrees you no longer need.", "磁盘空间耗尽后 Agent 将运行失败，请清理不再需要的工作树。")
+    HostPressureKind.Cpu -> l10n("Work waits for a free CPU most of the time, so agents and builds run slowly.", "任务大部分时间都在等待空闲 CPU，Agent 和构建速度会明显变慢。")
+    HostPressureKind.Io -> l10n("Work waits on disk reads and writes most of the time, so agents run slowly.", "任务大部分时间都在等待磁盘读写，Agent 运行速度会明显变慢。")
 }
 
 /** Memory or cores, whichever the server ranked the agents by (T3 `hostPressureAgentUsage`). */
@@ -50,14 +50,14 @@ internal fun hostPressureAgentUsage(agent: HostPressureAgent, rankedBy: HostPres
     val cores = agent.cpuCores
     if (rankedBy != HostPressureKind.Cpu || cores == null) return formatHostBytes(agent.memoryBytes)
     val text = trimmedNumber(cores)
-    return if (cores == 1.0) "$text core" else "$text cores"
+    return if (cores == 1.0) l10n("$text core", "$text 核") else l10n("$text cores", "$text 核")
 }
 
 /** The row icon's text for a thread whose [agent] is among the heaviest while memory or CPU is severe. */
 internal fun hostPressureThreadNote(pressure: HostPressure, agent: HostPressureAgent): String {
     val usage = hostPressureAgentUsage(agent, pressure.ranking)
-    return if (pressure.ranking == HostPressureKind.Memory) "Using $usage while memory is slowing agents down. Stopping it helps the rest."
-    else "Using $usage while this machine is overloaded. Stopping it helps the rest."
+    return if (pressure.ranking == HostPressureKind.Memory) l10n("Using $usage while memory is slowing agents down. Stopping it helps the rest.", "内存不足期间此任务正占用 $usage，停止它有助于缓解其他任务卡顿。")
+    else l10n("Using $usage while this machine is overloaded. Stopping it helps the rest.", "设备过载期间此任务正占用 $usage，停止它有助于缓解其他任务卡顿。")
 }
 
 private fun trimmedNumber(value: Double): String = String.format(Locale.ROOT, "%.1f", value).removeSuffix(".0")
@@ -107,10 +107,11 @@ internal fun HostPressurePill(pressure: HostPressure, kinds: List<HostPressureKi
     val shape = RoundedCornerShape(16.dp)
     var expanded by rememberSaveable { mutableStateOf(startExpanded) }
     val title = hostPressureTitle(kinds.first())
+    val toggleLabel = if (expanded) tr("Collapse warning", "收起警告") else tr("Show details", "查看详情")
     Surface(modifier, shape = shape, color = c.s1, border = BorderStroke(1.dp, c.amber.copy(alpha = .5f)), shadowElevation = 4.dp) {
         Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(Modifier.fillMaxWidth().focusRing(shape).handPointer()
-                .clickable(role = Role.Button, onClickLabel = if (expanded) "Collapse warning" else "Show details") { expanded = !expanded }
+                .clickable(role = Role.Button, onClickLabel = toggleLabel) { expanded = !expanded }
                 .semantics { contentDescription = title },
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Icon(TfIcons.Alert, null, Modifier.size(18.dp), tint = c.amber)
@@ -129,9 +130,9 @@ internal fun HostPressurePill(pressure: HostPressure, kinds: List<HostPressureKi
                     val thread = agent.threadId?.let { id -> threads.firstOrNull { it.id == id } }
                     HostPressureAgentRow(agent, thread, pressure.ranking, index) { thread?.let { onOpenThread(it.id) } }
                 }
-                Text("Hide notice", style = TrefoilType.section, color = c.muted)
+                Text(tr("Hide notice", "隐藏提示"), style = TrefoilType.section, color = c.muted)
                 Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                    HideOption(if (canHideHostPressureUntilClear(pressure)) "Until it clears" else "For 1 hour", onHide)
+                    HideOption(if (canHideHostPressureUntilClear(pressure)) tr("Until it clears", "直到恢复正常") else tr("For 1 hour", "隐藏 1 小时"), onHide)
                 }
             }
         }
@@ -141,10 +142,13 @@ internal fun HostPressurePill(pressure: HostPressure, kinds: List<HostPressureKi
 @Composable
 private fun HostPressureAgentRow(agent: HostPressureAgent, thread: ThreadSummary?, rankedBy: HostPressureKind, index: Int, onOpen: () -> Unit) {
     val c = Tf.colors
-    val name = thread?.title?.ifBlank { null } ?: if (agent.threadId == null) "${agent.agent} (shared)" else agent.agent
+    val sharedName = tr("${agent.agent} (shared)", "${agent.agent}（共享）")
+    val name = thread?.title?.ifBlank { null } ?: if (agent.threadId == null) sharedName else agent.agent
     val usage = hostPressureAgentUsage(agent, rankedBy)
-    Row(Modifier.fillMaxWidth().then(if (thread != null) Modifier.focusRing().handPointer().clickable(role = Role.Button, onClickLabel = "Open thread", onClick = onOpen) else Modifier)
-        .padding(vertical = 4.dp).semantics(mergeDescendants = true) { contentDescription = "${index + 1}. $name, $usage" },
+    val openLabel = tr("Open thread", "打开对话")
+    val rowDesc = tr("${index + 1}. $name, $usage", "${index + 1}. $name，$usage")
+    Row(Modifier.fillMaxWidth().then(if (thread != null) Modifier.focusRing().handPointer().clickable(role = Role.Button, onClickLabel = openLabel, onClick = onOpen) else Modifier)
+        .padding(vertical = 4.dp).semantics(mergeDescendants = true) { contentDescription = rowDesc },
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("${index + 1}", style = TrefoilType.meta, color = c.muted)
         Text(name, Modifier.weight(1f), style = TrefoilType.preview, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)

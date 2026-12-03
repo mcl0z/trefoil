@@ -7,6 +7,7 @@ import com.tajchert.trefoil.core.model.DiffFile
 import com.tajchert.trefoil.core.model.DiffRow
 import com.tajchert.trefoil.core.model.ThreadCheckpoint
 import com.tajchert.trefoil.core.model.orderDiffFilesForReview
+import com.tajchert.trefoil.ui.l10n
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -23,7 +24,7 @@ internal fun List<ThreadCheckpoint>.newestFirst(): List<ThreadCheckpoint> = sort
 internal fun resolveChangesTurn(turns: List<ThreadCheckpoint>, requested: Int?): Int? =
     requested?.takeIf { wanted -> turns.any { it.turnCount == wanted } } ?: turns.maxOfOrNull { it.turnCount }
 
-internal fun filesLabel(count: Int): String = if (count == 1) "1 file" else "$count files"
+internal fun filesLabel(count: Int): String = if (count == 1) l10n("1 file", "1 个文件") else l10n("$count files", "$count 个文件")
 
 /**
  * [this] with its files in review order ([orderDiffFilesForReview]) and, with [hideTests], without test files. Returns [this]

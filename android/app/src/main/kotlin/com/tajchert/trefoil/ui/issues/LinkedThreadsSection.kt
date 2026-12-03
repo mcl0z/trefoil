@@ -17,6 +17,7 @@ import com.tajchert.trefoil.core.model.IssueLinkedThread
 import com.tajchert.trefoil.ui.Tf
 import com.tajchert.trefoil.ui.TrefoilType
 import com.tajchert.trefoil.ui.adaptive.handPointer
+import com.tajchert.trefoil.ui.tr
 
 /**
  * Threads that link an issue. Stateless: the caller hides it when [threads] is empty or linked threads are unsupported.
@@ -27,15 +28,15 @@ internal fun LinkedThreadsSection(threads: List<IssueLinkedThread>, onOpen: (Iss
     if (threads.isEmpty()) return
     val c = Tf.colors
     Column(modifier.fillMaxWidth()) {
-        Text("LINKED THREADS", Modifier.semantics { heading() }.padding(bottom = 6.dp), style = TrefoilType.section, color = c.muted)
+        Text(tr("LINKED THREADS", "关联的对话"), Modifier.semantics { heading() }.padding(bottom = 6.dp), style = TrefoilType.section, color = c.muted)
         threads.forEach { thread ->
             Row(
                 Modifier.fillMaxWidth().heightIn(min = 48.dp).handPointer(true).clickable(role = Role.Button) { onOpen(thread) }.padding(vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(thread.title.ifBlank { "Untitled thread" }, Modifier.weight(1f, fill = false), style = TrefoilType.preview, color = c.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                if (thread.archived) ThreadLabel("Archived")
-                else if (thread.settled) ThreadLabel("Settled")
+                Text(thread.title.ifBlank { tr("Untitled thread", "未命名对话") }, Modifier.weight(1f, fill = false), style = TrefoilType.preview, color = c.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (thread.archived) ThreadLabel(tr("Archived", "已归档"))
+                else if (thread.settled) ThreadLabel(tr("Settled", "已结束"))
             }
         }
     }

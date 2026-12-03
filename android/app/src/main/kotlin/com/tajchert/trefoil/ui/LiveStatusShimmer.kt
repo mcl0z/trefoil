@@ -45,13 +45,13 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /** 常态流光循环周期（毫秒）。 */
-internal const val LIVE_STATUS_SHIMMER_CYCLE_MS = 2_000
+internal const val LIVE_STATUS_SHIMMER_CYCLE_MS = 1_650
 
-/** 状态切换扫光过渡时长（毫秒）。 */
-internal const val LIVE_STATUS_WIPE_DURATION_MS = 460
+/** 状态切换扫光过渡时长（毫秒）：让流光清晰地从左向右划过并带出新状态，避免瞬间跳变。 */
+internal const val LIVE_STATUS_WIPE_DURATION_MS = 680
 
-/** 常态循环中光带实际扫过内容的占比，末尾留出短暂停歇以保持克制。 */
-private const val SHIMMER_ACTIVE_FRACTION = 0.72f
+/** 常态循环中光带实际扫过内容的占比，末尾留出短暂停歇以保持自然呼吸节奏。 */
+private const val SHIMMER_ACTIVE_FRACTION = 0.80f
 
 /** 活跃工作态行快照：包含展示文案与可选前置图标。 */
 @Immutable
@@ -130,8 +130,8 @@ internal fun shimmerSweepCenterX(widthPx: Float, bandWidthPx: Float, progress: F
 }
 
 internal fun defaultLiveShimmerHighlight(baseColor: Color, colors: TrefoilColors): Color =
-    if (baseColor == colors.muted) colors.text
-    else lerp(baseColor, Color.White, if (colors.isDark) 0.72f else 0.65f)
+    if (baseColor == colors.muted) (if (colors.isDark) Color.White else colors.text)
+    else lerp(baseColor, Color.White, if (colors.isDark) 0.85f else 0.72f)
 
 private class ShimmerSharedBounds {
     var widthPx: Float = 0f
@@ -239,7 +239,7 @@ internal fun LiveStatusShimmerRow(
         startedGeneration = gen
         wipeAnim.animateTo(
             targetValue = 1f,
-            animationSpec = tween(durationMillis = LIVE_STATUS_WIPE_DURATION_MS, easing = FastOutSlowInEasing),
+            animationSpec = tween(durationMillis = LIVE_STATUS_WIPE_DURATION_MS, easing = LinearEasing),
         )
         transitionState = completeLiveStatusWipe(transitionState, gen)
     }
@@ -258,7 +258,7 @@ internal fun LiveStatusShimmerRow(
     val activePrevious = effectiveState.previous
     val currentWipeProgress = if (activePrevious != null && startedGeneration != effectiveState.wipeGeneration) 0f else wipeAnim.value
     val sharedBounds = remember { ShimmerSharedBounds() }
-    val minBandWidthPx = with(LocalDensity.current) { 76.dp.toPx() }
+    val minBandWidthPx = with(LocalDensity.current) { 72.dp.toPx() }
 
     Layout(
         content = {
@@ -402,11 +402,11 @@ private fun createShimmerBrush(
     val peakAlpha = highlightColor.alpha
     return Brush.linearGradient(
         0.00f to highlightColor.copy(alpha = 0f),
-        0.18f to highlightColor.copy(alpha = peakAlpha * 0.15f),
-        0.36f to highlightColor.copy(alpha = peakAlpha * 0.65f),
+        0.16f to highlightColor.copy(alpha = peakAlpha * 0.22f),
+        0.34f to highlightColor.copy(alpha = peakAlpha * 0.78f),
         0.50f to highlightColor.copy(alpha = peakAlpha),
-        0.64f to highlightColor.copy(alpha = peakAlpha * 0.65f),
-        0.82f to highlightColor.copy(alpha = peakAlpha * 0.15f),
+        0.66f to highlightColor.copy(alpha = peakAlpha * 0.78f),
+        0.84f to highlightColor.copy(alpha = peakAlpha * 0.22f),
         1.00f to highlightColor.copy(alpha = 0f),
         start = Offset(startX, 0f),
         end = Offset(endX, contentHeightPx * 0.18f),

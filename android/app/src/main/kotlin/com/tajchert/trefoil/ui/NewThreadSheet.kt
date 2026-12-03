@@ -281,13 +281,13 @@ internal fun NewThreadSheetContent(
     // The layout pieces are shared by the one-column body (phone sheet, 520dp dialog) and the two-pane body (640dp dialog).
     val titleRow: @Composable () -> Unit = {
         Row(Modifier.padding(start = 4.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("New thread", style = MaterialTheme.typography.headlineSmall, color = c.text, modifier = Modifier.weight(1f))
-            TfIconButton(TfIcons.Close, "Close", dismiss, Modifier.size(48.dp), tint = c.text)
+            Text(tr("New thread", "新建对话"), style = MaterialTheme.typography.headlineSmall, color = c.text, modifier = Modifier.weight(1f))
+            TfIconButton(TfIcons.Close, tr("Close", "关闭"), dismiss, Modifier.size(48.dp), tint = c.text)
         }
     }
     val projectPicker: @Composable () -> Unit = {
         Row(Modifier.fillMaxWidth().padding(start = 4.dp).heightIn(min = 36.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("PROJECT", style = TrefoilType.section, color = c.muted, modifier = Modifier.weight(1f))
+            Text(tr("PROJECT", "项目"), style = TrefoilType.section, color = c.muted, modifier = Modifier.weight(1f))
         }
         AnimatedContent(
             selectedProject.takeIf { collapsed }, label = "projectPicker",
@@ -295,25 +295,29 @@ internal fun NewThreadSheetContent(
         ) { target ->
             if (target != null) SelectedProjectPill(target) { pickerCollapsed = false; userExpanded = true }
             else Column {
-                if (searchable) OutlinedTextField(query, { query = it }, singleLine = true, placeholder = { Text("Search projects") }, shape = TfFieldShape, colors = tfFieldColors(),
+                val searchProjectsLabel = tr("Search projects", "搜索项目")
+                if (searchable) OutlinedTextField(query, { query = it }, singleLine = true, placeholder = { Text(searchProjectsLabel) }, shape = TfFieldShape, colors = tfFieldColors(),
                     leadingIcon = { Icon(TfIcons.Search, null, Modifier.size(18.dp), tint = c.muted) },
-                    trailingIcon = { if (query.isNotEmpty()) TfIconButton(TfIcons.Close, "Clear search", { query = "" }, iconSize = 18.dp, tint = c.muted) },
+                    trailingIcon = { if (query.isNotEmpty()) TfIconButton(TfIcons.Close, tr("Clear search", "清除搜索"), { query = "" }, iconSize = 18.dp, tint = c.muted) },
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(onSearch = { filtered.firstOrNull()?.takeIf { searching }?.let { pickProject(it.id); collapsePicker() } }),
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp).semantics { contentDescription = "Search projects" })
-                if (state.projects.isEmpty()) Text("No projects reported by this environment.", style = TrefoilType.preview, color = c.muted, modifier = Modifier.padding(start = 4.dp, top = 6.dp))
-                else if (filtered.isEmpty()) Text("No projects match \"${query.trim()}\".", style = TrefoilType.preview, color = c.muted, modifier = Modifier.padding(start = 4.dp, top = 6.dp))
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp).semantics { contentDescription = searchProjectsLabel })
+                if (state.projects.isEmpty()) Text(tr("No projects reported by this environment.", "当前环境未报告任何项目。"), style = TrefoilType.preview, color = c.muted, modifier = Modifier.padding(start = 4.dp, top = 6.dp))
+                else if (filtered.isEmpty()) Text(tr("No projects match \"${query.trim()}\".", "没有匹配“${query.trim()}”的项目。"), style = TrefoilType.preview, color = c.muted, modifier = Modifier.padding(start = 4.dp, top = 6.dp))
                 Column(Modifier.padding(top = 2.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     shown.forEach { project ->
                         ProjectRow(project, project.id == projectId, activity[project.id]?.let { relativeThreadTime(java.time.Instant.ofEpochMilli(it).toString(), now) }) { pickProject(project.id); collapsePicker() }
                     }
-                    if (hidden > 0) Row(
-                        Modifier.fillMaxWidth().height(44.dp).clip(RoundedCornerShape(12.dp)).focusRing().handPointer().clickable(role = Role.Button, onClickLabel = "Show all projects", onClick = { expanded = true })
-                            .semantics(mergeDescendants = true) { contentDescription = "Show all ${filtered.size} projects" }.padding(horizontal = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text("Show all ${filtered.size} projects", style = TrefoilType.meta.copy(fontSize = 14.sp), color = c.accent, modifier = Modifier.weight(1f))
-                        Icon(TfIcons.ChevronDown, null, Modifier.size(16.dp), tint = c.accent)
+                    if (hidden > 0) {
+                        val showAllLabel = tr("Show all ${filtered.size} projects", "显示全部 ${filtered.size} 个项目")
+                        Row(
+                            Modifier.fillMaxWidth().height(44.dp).clip(RoundedCornerShape(12.dp)).focusRing().handPointer().clickable(role = Role.Button, onClickLabel = tr("Show all projects", "显示全部项目"), onClick = { expanded = true })
+                                .semantics(mergeDescendants = true) { contentDescription = showAllLabel }.padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(showAllLabel, style = TrefoilType.meta.copy(fontSize = 14.sp), color = c.accent, modifier = Modifier.weight(1f))
+                            Icon(TfIcons.ChevronDown, null, Modifier.size(16.dp), tint = c.accent)
+                        }
                     }
                 }
             }
@@ -323,17 +327,18 @@ internal fun NewThreadSheetContent(
     // Two panes show every project at once, so there is nothing to collapse and a pick or a focus change keeps the search.
     val projectColumn: @Composable () -> Unit = {
         Column(Modifier.width(NEW_THREAD_PROJECT_COLUMN_WIDTH).fillMaxHeight().background(c.rail)) {
-            Text("PROJECT", style = TrefoilType.section, color = c.muted, modifier = Modifier.padding(start = 20.dp, end = 16.dp, top = 20.dp, bottom = 8.dp))
+            Text(tr("PROJECT", "项目"), style = TrefoilType.section, color = c.muted, modifier = Modifier.padding(start = 20.dp, end = 16.dp, top = 20.dp, bottom = 8.dp))
             // The 216dp column is too narrow for "Search projects" next to the icon: the shorter hint stays on one line (the accessible name is unchanged).
-            if (state.projects.size > 1) OutlinedTextField(query, { query = it }, singleLine = true, placeholder = { Text("Search", maxLines = 1) }, shape = TfFieldShape, colors = tfFieldColors(),
+            val searchProjectsLabel = tr("Search projects", "搜索项目")
+            if (state.projects.size > 1) OutlinedTextField(query, { query = it }, singleLine = true, placeholder = { Text(tr("Search", "搜索"), maxLines = 1) }, shape = TfFieldShape, colors = tfFieldColors(),
                 leadingIcon = { Icon(TfIcons.Search, null, Modifier.size(18.dp), tint = c.muted) },
-                trailingIcon = { if (query.isNotEmpty()) TfIconButton(TfIcons.Close, "Clear search", { query = "" }, iconSize = 18.dp, tint = c.muted) },
+                trailingIcon = { if (query.isNotEmpty()) TfIconButton(TfIcons.Close, tr("Clear search", "清除搜索"), { query = "" }, iconSize = 18.dp, tint = c.muted) },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { filtered.firstOrNull()?.takeIf { searching }?.let { pickProject(it.id) } }),
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 6.dp).semantics { contentDescription = "Search projects" })
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 6.dp).semantics { contentDescription = searchProjectsLabel })
             Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 8.dp, end = 8.dp, top = 2.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                if (state.projects.isEmpty()) Text("No projects reported by this environment.", style = TrefoilType.preview, color = c.muted, modifier = Modifier.padding(start = 12.dp, top = 6.dp))
-                else if (filtered.isEmpty()) Text("No projects match \"${query.trim()}\".", style = TrefoilType.preview, color = c.muted, modifier = Modifier.padding(start = 12.dp, top = 6.dp))
+                if (state.projects.isEmpty()) Text(tr("No projects reported by this environment.", "当前环境未报告任何项目。"), style = TrefoilType.preview, color = c.muted, modifier = Modifier.padding(start = 12.dp, top = 6.dp))
+                else if (filtered.isEmpty()) Text(tr("No projects match \"${query.trim()}\".", "没有匹配“${query.trim()}”的项目。"), style = TrefoilType.preview, color = c.muted, modifier = Modifier.padding(start = 12.dp, top = 6.dp))
                 filtered.forEach { project -> ProjectRow(project, project.id == projectId, activity[project.id]?.let { relativeThreadTime(java.time.Instant.ofEpochMilli(it).toString(), now) }) { pickProject(project.id) } }
             }
         }
@@ -344,7 +349,7 @@ internal fun NewThreadSheetContent(
             TextField(
                 promptValue, { promptEdit = it; if (it.text != prompt) { prompt = it.text; touched = true; persist(text = it.text) } }, Modifier.fillMaxWidth().heightIn(min = 140.dp).onFocusChanged { if (it.isFocused && collapsesPicker && selectedProject != null) collapsePicker() }, minLines = 5, maxLines = 10, enabled = !state.busy && loaded,
                 textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 17.sp, lineHeight = 24.sp),
-                placeholder = { Text("What should the agent do?", fontSize = 17.sp, lineHeight = 24.sp) },
+                placeholder = { Text(tr("What should the agent do?", "让代理帮你做什么？"), fontSize = 17.sp, lineHeight = 24.sp) },
                 colors = TextFieldDefaults.colors(
                     focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent, disabledContainerColor = Color.Transparent,
                     focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent, disabledIndicatorColor = Color.Transparent,
@@ -353,10 +358,11 @@ internal fun NewThreadSheetContent(
             )
             Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, bottom = 8.dp, top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                 Spacer(Modifier.weight(1f))
-                TfTooltip("Start") { FilledIconButton(
+                val startLabel = tr("Start", "开始")
+                TfTooltip(startLabel) { FilledIconButton(
                     onClick = { model?.let { start(ThreadDraft(projectId, it, mode, modelOptions = it.validOptions(explicitOptions)), prompt) } }, enabled = canStart, modifier = Modifier.size(48.dp).focusRing().handPointer(canStart),
                     colors = IconButtonDefaults.filledIconButtonColors(containerColor = c.accent, contentColor = c.onAccent, disabledContainerColor = c.accent.copy(alpha = .35f), disabledContentColor = c.onAccent.copy(alpha = .7f)),
-                ) { Icon(TfIcons.Send, "Start") } }
+                ) { Icon(TfIcons.Send, startLabel) } }
             }
         }
 
@@ -365,15 +371,16 @@ internal fun NewThreadSheetContent(
             var modeMenu by remember { mutableStateOf(false) }
             Box {
                 val modelsLoading = modelPickerLoading(state.models, state.connection)
-                SheetPill(modelPillLabel(model, explicitOptions, modelsLoading, empty = "No models"), TfIcons.Sparkle, modelPillDescription(model, explicitOptions, modelsLoading), enabled = state.models.isNotEmpty() || modelsLoading) { modelMenu = true }
+                SheetPill(modelPillLabel(model, explicitOptions, modelsLoading, empty = tr("No models", "暂无模型")), TfIcons.Sparkle, modelPillDescription(model, explicitOptions, modelsLoading), enabled = state.models.isNotEmpty() || modelsLoading) { modelMenu = true }
             }
             if (model != null && reasoning != null) {
                 val choices = reasoning.selectableChoices
                 val current = reasoningChoice(model, explicitOptions)
                 val currentIndex = choices.indexOfFirst { it.id == current?.id }
-                val currentLabel = current?.label ?: "Default"
+                val currentLabel = current?.label ?: tr("Default", "默认")
+                val reasoningTitle = if (reasoning.label.isBlank() || reasoning.label == "Reasoning") tr("Reasoning", "推理深度") else reasoning.label
                 Box {
-                    SheetPill(null, TfIcons.effort(effortBarCount(currentIndex, choices.size)), "${reasoning.label.ifBlank { "Reasoning" }}: $currentLabel") { effortMenu = true }
+                    SheetPill(null, TfIcons.effort(effortBarCount(currentIndex, choices.size)), tr("$reasoningTitle: $currentLabel", "$reasoningTitle：$currentLabel")) { effortMenu = true }
                     DropdownMenu(effortMenu, { effortMenu = false }, containerColor = c.sheet, shape = RoundedCornerShape(16.dp)) {
                         choices.forEachIndexed { index, option ->
                             DropdownMenuItem(
@@ -386,7 +393,7 @@ internal fun NewThreadSheetContent(
                 }
             }
             Box {
-                SheetPill(null, mode.icon, "Access: ${mode.label}") { modeMenu = true }
+                SheetPill(null, mode.icon, tr("Access: ${mode.label}", "权限：${mode.label}")) { modeMenu = true }
                 DropdownMenu(modeMenu, { modeMenu = false }, containerColor = c.sheet, shape = RoundedCornerShape(16.dp)) {
                     allowedModes.forEach { option ->
                         DropdownMenuItem(
@@ -398,8 +405,8 @@ internal fun NewThreadSheetContent(
                 }
             }
         }
-        if (state.models.isEmpty() && !modelPickerLoading(state.models, state.connection)) Text("No models reported by this environment. Reconnect to refresh configuration.", style = TrefoilType.meta, color = c.muted, modifier = Modifier.padding(start = 4.dp, top = 10.dp))
-        Text("Workspace uses the server default.", style = TrefoilType.meta, color = c.muted, modifier = Modifier.padding(start = 4.dp, top = 10.dp))
+        if (state.models.isEmpty() && !modelPickerLoading(state.models, state.connection)) Text(tr("No models reported by this environment. Reconnect to refresh configuration.", "当前环境未报告任何模型，请重连以刷新配置。"), style = TrefoilType.meta, color = c.muted, modifier = Modifier.padding(start = 4.dp, top = 10.dp))
+        Text(tr("Workspace uses the server default.", "工作区将使用服务端默认配置。"), style = TrefoilType.meta, color = c.muted, modifier = Modifier.padding(start = 4.dp, top = 10.dp))
     }
 
     // The container's own width picks the layout: the 640dp dialog is two panes, the 520dp dialog and the phone sheet one column.
@@ -448,9 +455,10 @@ internal fun NewThreadSheetContent(
 private fun SelectedProjectPill(project: Project, onClick: () -> Unit) {
     val c = Tf.colors
     val shape = RoundedCornerShape(14.dp)
+    val projectDesc = tr("Project: ${project.title}", "项目：${project.title}")
     Row(
         Modifier.padding(top = 6.dp).height(40.dp).widthIn(max = 320.dp).clip(shape).border(1.dp, c.line, shape)
-            .focusRing().handPointer().clickable(onClickLabel = "Change project", role = Role.Button, onClick = onClick).semantics(mergeDescendants = true) { contentDescription = "Project: ${project.title}" }
+            .focusRing().handPointer().clickable(onClickLabel = tr("Change project", "更换项目"), role = Role.Button, onClick = onClick).semantics(mergeDescendants = true) { contentDescription = projectDesc }
             .padding(start = 8.dp, end = 12.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {

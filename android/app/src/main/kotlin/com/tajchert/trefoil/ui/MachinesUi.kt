@@ -146,10 +146,10 @@ internal fun MachinesScreen(
     }
     forgetting?.let { environment ->
         AlertDialog(onDismissRequest = { forgettingId = null }, containerColor = c.sheet, shape = RoundedCornerShape(28.dp),
-            title = { Text("Forget ${environment.name}?") },
-            text = { Text("Saved credentials for this machine are removed from this device. You can pair it again later.", color = c.muted) },
-            confirmButton = { TextButton(onClick = { forgettingId = null; onForget(environment) }) { Text("Forget", color = c.red) } },
-            dismissButton = { TextButton(onClick = { forgettingId = null }) { Text("Cancel") } })
+            title = { Text(tr("Forget ${environment.name}?", "确认移除 ${environment.name}？")) },
+            text = { Text(tr("Saved credentials for this machine are removed from this device. You can pair it again later.", "此设备保存的凭据将从本机清除。之后可随时重新配对。"), color = c.muted) },
+            confirmButton = { TextButton(onClick = { forgettingId = null; onForget(environment) }) { Text(tr("Forget", "移除"), color = c.red) } },
+            dismissButton = { TextButton(onClick = { forgettingId = null }) { Text(tr("Cancel", "取消")) } })
     }
 }
 
@@ -163,20 +163,20 @@ private fun MachinesColumn(
     val c = Tf.colors
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (onBack != null) TfIconButton(TfIcons.Back, "Back", onBack, Modifier.size(48.dp), tint = c.text)
+            if (onBack != null) TfIconButton(TfIcons.Back, tr("Back", "返回"), onBack, Modifier.size(48.dp), tint = c.text)
         }
         LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 24.dp)) {
             item {
                 TrefoilMark(Modifier.size(44.dp).offset(x = (-6).dp), color = Tf.colors.accent)
                 Spacer(Modifier.height(12.dp))
-                Text("Machines", style = TrefoilType.display, color = c.text)
+                Text(tr("Machines", "设备"), style = TrefoilType.display, color = c.text)
                 if (state.environment == null) {
                     Spacer(Modifier.height(8.dp))
-                    Text("Follow your T3 Code conversations and keep remote work moving from anywhere.", style = TrefoilType.preview, color = c.muted)
+                    Text(tr("Follow your T3 Code conversations and keep remote work moving from anywhere.", "随时跟进你的 T3 Code 对话，让远程工作持续推进。"), style = TrefoilType.preview, color = c.muted)
                 }
             }
             if (saved.isNotEmpty()) {
-                item { Text("SAVED", style = TrefoilType.section, color = c.muted, modifier = Modifier.padding(start = 4.dp, top = 20.dp, bottom = 10.dp)) }
+                item { Text(tr("SAVED", "已保存"), style = TrefoilType.section, color = c.muted, modifier = Modifier.padding(start = 4.dp, top = 20.dp, bottom = 10.dp)) }
                 items(saved, key = { it.id }) { environment ->
                     MachineCard(environment, state.environment?.id == environment.id, state, machineStatus(environment, state, probes), onConnect = { onConnect(environment) },
                         onForget = { onForget(environment) }, onDisconnect = onDisconnect, modifier = Modifier.padding(bottom = 10.dp),
@@ -184,7 +184,7 @@ private fun MachinesColumn(
                 }
             }
             item {
-                Text("ADD", style = TrefoilType.section, color = c.muted, modifier = Modifier.padding(start = 4.dp, top = if (saved.isEmpty()) 28.dp else 18.dp, bottom = 10.dp))
+                Text(tr("ADD", "添加"), style = TrefoilType.section, color = c.muted, modifier = Modifier.padding(start = 4.dp, top = if (saved.isEmpty()) 28.dp else 18.dp, bottom = 10.dp))
                 AddTiles(state, onPair, onSsh)
             }
         }
@@ -213,10 +213,10 @@ private fun MachinesWideColumn(
         if (state.environment != null) item { MachinesPaneHeader(onBack) }
         else {
             if (onBack != null) item { MachinesBackRow(onBack) }
-            item { MachinesBrandHeader("Follow your T3 Code conversations and keep remote work moving from anywhere.") }
+            item { MachinesBrandHeader(tr("Follow your T3 Code conversations and keep remote work moving from anywhere.", "随时跟进你的 T3 Code 对话，让远程工作持续推进。")) }
         }
         if (saved.isNotEmpty()) {
-            item { Text("SAVED", style = TrefoilType.section, color = c.muted, modifier = Modifier.padding(start = 4.dp, top = 8.dp)) }
+            item { Text(tr("SAVED", "已保存"), style = TrefoilType.section, color = c.muted, modifier = Modifier.padding(start = 4.dp, top = 8.dp)) }
             @Composable fun Card(environment: SavedEnvironment, modifier: Modifier, fillHeight: Boolean) = MachineCard(
                 environment, state.environment?.id == environment.id, state, machineStatus(environment, state, probes), onConnect = { onConnect(environment) },
                 onForget = { onForget(environment) }, onDisconnect = onDisconnect, modifier = modifier.testTag("machine-card-${environment.id}"),
@@ -233,7 +233,7 @@ private fun MachinesWideColumn(
                 }
             }
         }
-        item { Text("ADD", style = TrefoilType.section, color = c.muted, modifier = Modifier.padding(start = 4.dp, top = 6.dp)) }
+        item { Text(tr("ADD", "添加"), style = TrefoilType.section, color = c.muted, modifier = Modifier.padding(start = 4.dp, top = 6.dp)) }
         item { AddTiles(state, onPair, onSsh, roomy = true) }
     }
 }
@@ -243,8 +243,8 @@ private fun MachinesWideColumn(
 private fun MachinesPaneHeader(onBack: (() -> Unit)?, modifier: Modifier = Modifier) {
     val c = Tf.colors
     Row(modifier.fillMaxWidth().height(64.dp).testTag("machines-pane-header"), verticalAlignment = Alignment.CenterVertically) {
-        if (onBack != null) Box(Modifier.offset(x = (-12).dp)) { TfIconButton(TfIcons.Back, "Back", onBack, Modifier.size(48.dp), tint = c.text) }
-        Text("Machines", Modifier.then(if (onBack != null) Modifier.offset(x = (-12).dp) else Modifier).semantics { heading() },
+        if (onBack != null) Box(Modifier.offset(x = (-12).dp)) { TfIconButton(TfIcons.Back, tr("Back", "返回"), onBack, Modifier.size(48.dp), tint = c.text) }
+        Text(tr("Machines", "设备"), Modifier.then(if (onBack != null) Modifier.offset(x = (-12).dp) else Modifier).semantics { heading() },
             style = MaterialTheme.typography.headlineSmall, color = c.text, maxLines = 1)
     }
 }
@@ -253,7 +253,7 @@ private fun MachinesPaneHeader(onBack: (() -> Unit)?, modifier: Modifier = Modif
 @Composable
 private fun MachinesBackRow(onBack: () -> Unit) {
     Row(Modifier.fillMaxWidth().height(64.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.offset(x = (-12).dp)) { TfIconButton(TfIcons.Back, "Back", onBack, Modifier.size(48.dp), tint = Tf.colors.text) }
+        Box(Modifier.offset(x = (-12).dp)) { TfIconButton(TfIcons.Back, tr("Back", "返回"), onBack, Modifier.size(48.dp), tint = Tf.colors.text) }
     }
 }
 
@@ -264,7 +264,7 @@ private fun MachinesBrandHeader(subtitle: String) {
     Column(Modifier.fillMaxWidth().testTag("machines-brand-header")) {
         TrefoilMark(Modifier.size(44.dp).offset(x = (-6).dp), color = c.accent)
         Spacer(Modifier.height(12.dp))
-        Text("Machines", Modifier.semantics { heading() }, style = TrefoilType.display, color = c.text)
+        Text(tr("Machines", "设备"), Modifier.semantics { heading() }, style = TrefoilType.display, color = c.text)
         Spacer(Modifier.height(8.dp))
         Text(subtitle, style = TrefoilType.preview, color = c.muted)
     }
@@ -275,8 +275,8 @@ private fun MachinesBrandHeader(subtitle: String) {
 private fun AddTiles(state: ClientState, onPair: () -> Unit, onSsh: () -> Unit, modifier: Modifier = Modifier, roomy: Boolean = false, minHeight: Dp = 88.dp) {
     val c = Tf.colors
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(if (roomy) 12.dp else 10.dp)) {
-        AddTile("Link", "Pair with link", TfIcons.Link, primary = true, enabled = !state.busy, onClick = onPair, modifier = Modifier.weight(1f), minHeight = minHeight)
-        AddTile("SSH", "Connect over SSH", TfIcons.Terminal, primary = false, enabled = !state.busy, onClick = onSsh, modifier = Modifier.weight(1f),
+        AddTile(tr("Link", "链接"), tr("Pair with link", "通过链接配对"), TfIcons.Link, primary = true, enabled = !state.busy, onClick = onPair, modifier = Modifier.weight(1f), minHeight = minHeight)
+        AddTile("SSH", tr("Connect over SSH", "通过 SSH 连接"), TfIcons.Terminal, primary = false, enabled = !state.busy, onClick = onSsh, modifier = Modifier.weight(1f),
             minHeight = minHeight, fill = if (roomy) c.s1 else Color.Transparent)
     }
 }
@@ -287,24 +287,24 @@ private fun MachinesFirstRun(containerWidth: Float, state: ClientState, onBack: 
     val c = Tf.colors
     val cardShape = RoundedCornerShape(28.dp)
     Box(Modifier.fillMaxSize()) {
-        if (onBack != null) Box(Modifier.align(Alignment.TopStart).padding(4.dp)) { TfIconButton(TfIcons.Back, "Back", onBack, Modifier.size(48.dp), tint = c.text) }
+        if (onBack != null) Box(Modifier.align(Alignment.TopStart).padding(4.dp)) { TfIconButton(TfIcons.Back, tr("Back", "返回"), onBack, Modifier.size(48.dp), tint = c.text) }
         Column(
             Modifier.align(Alignment.Center).padding(24.dp).widthIn(max = firstRunCardMaxWidth(containerWidth).dp).fillMaxWidth()
                 .clip(cardShape).background(c.s1).border(1.dp, c.line, cardShape).verticalScroll(rememberScrollState()).padding(32.dp),
         ) {
             TrefoilMark(Modifier.size(48.dp).offset(x = (-6).dp), color = c.accent)
             Spacer(Modifier.height(14.dp))
-            Text("Machines", style = TrefoilType.display, color = c.text)
+            Text(tr("Machines", "设备"), style = TrefoilType.display, color = c.text)
             Spacer(Modifier.height(8.dp))
-            Text("Follow your T3 Code conversations and keep remote work moving from anywhere.", style = TrefoilType.preview, color = c.muted)
-            Text("ADD", style = TrefoilType.section, color = c.muted, modifier = Modifier.padding(start = 4.dp, top = 28.dp, bottom = 10.dp))
+            Text(tr("Follow your T3 Code conversations and keep remote work moving from anywhere.", "随时跟进你的 T3 Code 对话，让远程工作持续推进。"), style = TrefoilType.preview, color = c.muted)
+            Text(tr("ADD", "添加"), style = TrefoilType.section, color = c.muted, modifier = Modifier.padding(start = 4.dp, top = 28.dp, bottom = 10.dp))
             Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                AddTile("Pair with link", "Pair with link", TfIcons.Link, primary = true, enabled = !state.busy, onClick = onPair,
-                    modifier = Modifier.weight(1f).fillMaxHeight(), helper = "Paste a pairing link", minHeight = 112.dp)
-                AddTile("Connect over SSH", "Connect over SSH", TfIcons.Terminal, primary = false, enabled = !state.busy, onClick = onSsh,
-                    modifier = Modifier.weight(1f).fillMaxHeight(), helper = "Use an SSH login", minHeight = 112.dp, fill = c.bg)
+                AddTile(tr("Pair with link", "通过链接配对"), tr("Pair with link", "通过链接配对"), TfIcons.Link, primary = true, enabled = !state.busy, onClick = onPair,
+                    modifier = Modifier.weight(1f).fillMaxHeight(), helper = tr("Paste a pairing link", "粘贴配对链接"), minHeight = 112.dp)
+                AddTile(tr("Connect over SSH", "通过 SSH 连接"), tr("Connect over SSH", "通过 SSH 连接"), TfIcons.Terminal, primary = false, enabled = !state.busy, onClick = onSsh,
+                    modifier = Modifier.weight(1f).fillMaxHeight(), helper = tr("Use an SSH login", "使用 SSH 登录"), minHeight = 112.dp, fill = c.bg)
             }
-            Text("Trefoil verifies a machine before it connects and never installs anything on it.", style = TrefoilType.meta, color = c.muted, modifier = Modifier.padding(top = 20.dp))
+            Text(tr("Trefoil verifies a machine before it connects and never installs anything on it.", "Trefoil 会在连接前验证设备，且绝不会在设备上安装任何程序。"), style = TrefoilType.meta, color = c.muted, modifier = Modifier.padding(top = 20.dp))
         }
     }
 }
@@ -320,7 +320,7 @@ private fun MachinesListDetail(
     val selected = selectedMachine(saved, chosenId, state.environment?.id)
     val pane = rememberTwoPaneState(MachinesLayoutSpec.ListWidth.dp)
     TfTwoPane(
-        pane, MachinesLayoutSpec.ListWidth.dp, modifier = Modifier.fillMaxSize(), collapseBelow = null, dividerLabel = "Resize machine list",
+        pane, MachinesLayoutSpec.ListWidth.dp, modifier = Modifier.fillMaxSize(), collapseBelow = null, dividerLabel = tr("Resize machine list", "调整设备列表宽度"),
         start = {
             val brandTop = if (state.environment == null && onBack == null) 24.dp else 0.dp
             LazyColumn(Modifier.fillMaxSize().testTag("machines-list"), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = brandTop, bottom = 24.dp)) {
@@ -328,15 +328,15 @@ private fun MachinesListDetail(
                 if (state.environment != null) item { MachinesPaneHeader(onBack) }
                 else {
                     if (onBack != null) item { MachinesBackRow(onBack) }
-                    item { MachinesBrandHeader("Not connected") }
+                    item { MachinesBrandHeader(tr("Not connected", "未连接")) }
                 }
-                item { Text("SAVED", style = TrefoilType.section, color = c.muted, modifier = Modifier.padding(start = 4.dp, top = 20.dp, bottom = 10.dp)) }
+                item { Text(tr("SAVED", "已保存"), style = TrefoilType.section, color = c.muted, modifier = Modifier.padding(start = 4.dp, top = 20.dp, bottom = 10.dp)) }
                 items(saved, key = { it.id }) { environment ->
                     MachineListCard(environment, selected?.id == environment.id, state, machineStatus(environment, state, probes),
                         onSelect = { onChoose(environment.id) }, modifier = Modifier.padding(bottom = 10.dp))
                 }
                 item {
-                    Text("ADD", style = TrefoilType.section, color = c.muted, modifier = Modifier.padding(start = 4.dp, top = 18.dp, bottom = 10.dp))
+                    Text(tr("ADD", "添加"), style = TrefoilType.section, color = c.muted, modifier = Modifier.padding(start = 4.dp, top = 18.dp, bottom = 10.dp))
                     AddTiles(state, onPair, onSsh, roomy = true, minHeight = MachinesLayoutSpec.ListAddTileMinHeight.dp)
                 }
             }
@@ -363,11 +363,13 @@ private fun MachineListCard(environment: SavedEnvironment, selected: Boolean, st
     val activeRoute = if (live) state.activeRoute else null
     val working = if (live) machineWorkingCount(state.threads) else 0
     val needsYou = if (live) state.threads.count { !it.archived && threadIndicator(it).kind in setOf("attention", "input") } else 0
+    val routeDesc = activeRoute?.let { tr("via ${routeKindLabel(it.kind)}", "通过 ${routeKindLabel(it.kind)}") }
+    val stateDesc = listOfNotNull(status.label, routeDesc).joinToString(tr(", ", "，"))
     Row(
         modifier.fillMaxWidth().clip(shape).background(c.s1).border(if (selected) 2.dp else 1.dp, if (selected) c.accent else c.line, shape)
             .testTag("machine-list-card-${environment.id}")
             .focusRing().handPointer().clickable(role = Role.Button, onClick = onSelect)
-            .semantics { this.selected = selected; stateDescription = listOfNotNull(status.label, activeRoute?.let { "via ${routeKindLabel(it.kind)}" }).joinToString(", ") }
+            .semantics { this.selected = selected; stateDescription = stateDesc }
             .padding(16.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
@@ -388,7 +390,7 @@ private fun MachineListCard(environment: SavedEnvironment, selected: Boolean, st
                 if (working > 0 || needsYou > 0) MachineCounts(working, needsYou)
             }
         }
-        if (current) Icon(TfIcons.Check, "Current machine", tint = c.accent)
+        if (current) Icon(TfIcons.Check, tr("Current machine", "当前设备"), tint = c.accent)
     }
 }
 
@@ -455,16 +457,16 @@ private fun MachineInspector(
             FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (current) {
                     Button(onClick = onConnect, enabled = !state.busy, colors = ButtonDefaults.buttonColors(containerColor = c.accent, contentColor = c.onAccent)) {
-                        Icon(TfIcons.Threads, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Open threads")
+                        Icon(TfIcons.Threads, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text(tr("Open threads", "打开对话"))
                     }
                     OutlinedButton(onClick = onDisconnect, border = BorderStroke(1.dp, c.line), colors = ButtonDefaults.outlinedButtonColors(contentColor = c.text)) {
-                        Icon(TfIcons.Disconnect, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Disconnect")
+                        Icon(TfIcons.Disconnect, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text(tr("Disconnect", "断开"))
                     }
                 } else {
-                    Button(onClick = onConnect, enabled = !state.busy, colors = ButtonDefaults.buttonColors(containerColor = c.accent, contentColor = c.onAccent)) { Text("Connect") }
+                    Button(onClick = onConnect, enabled = !state.busy, colors = ButtonDefaults.buttonColors(containerColor = c.accent, contentColor = c.onAccent)) { Text(tr("Connect", "连接")) }
                 }
                 OutlinedButton(onClick = onForget, enabled = !state.busy, border = BorderStroke(1.dp, c.line), colors = ButtonDefaults.outlinedButtonColors(contentColor = c.red)) {
-                    Icon(TfIcons.Trash, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Forget")
+                    Icon(TfIcons.Trash, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text(tr("Forget", "移除"))
                 }
             }
             if (live) {
@@ -472,10 +474,10 @@ private fun MachineInspector(
                 val needsYou = state.threads.count { !it.archived && threadIndicator(it).kind in setOf("attention", "input") }
                 val tightest = tightestLimitPercent(state.providers)
                 Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SummaryTile("Needs you", "$needsYou", if (needsYou > 0) c.amber else c.text, Modifier.weight(1f).fillMaxHeight())
-                    SummaryTile("Working", "$working", if (working > 0) c.blue else c.text, Modifier.weight(1f).fillMaxHeight())
+                    SummaryTile(tr("Needs you", "待处理"), "$needsYou", if (needsYou > 0) c.amber else c.text, Modifier.weight(1f).fillMaxHeight())
+                    SummaryTile(tr("Working", "运行中"), "$working", if (working > 0) c.blue else c.text, Modifier.weight(1f).fillMaxHeight())
                     // The tightest limit reads in its severity colour and is the widest tile: its chevron must not squeeze "NN% left".
-                    if (tightest != null) SummaryTile("Tightest limit", "$tightest% left", limitSeverity(tightest).color(c), Modifier.weight(1.3f).fillMaxHeight(), onClick = onOpenUsage)
+                    if (tightest != null) SummaryTile(tr("Tightest limit", "剩余最少额度"), tr("$tightest% left", "剩余 $tightest%"), limitSeverity(tightest).color(c), Modifier.weight(1.3f).fillMaxHeight(), onClick = onOpenUsage)
                 }
             }
             val card = RoundedCornerShape(16.dp)
@@ -539,12 +541,15 @@ private fun MachineCard(
     val routeCount = routeRows(environment, activeRoute).size
     val hover = remember { MutableInteractionSource() }
     val hovered by hover.collectIsHoveredAsState()
+    val routeDesc = activeRoute?.let { tr("via ${routeKindLabel(it.kind)}", "通过 ${routeKindLabel(it.kind)}") }
+    val cardStateDesc = listOfNotNull(status.label, routeDesc).joinToString(tr(", ", "，"))
+    val routesStateDesc = if (showRoutes) tr("Expanded", "已展开") else tr("Collapsed", "已折叠")
     Column(modifier.fillMaxWidth().clip(shape).background(c.s1).hoverable(hover).background(if (hovered) c.s2.copy(alpha = .55f) else Color.Transparent)
         .onSecondaryPress(enabled = !state.busy) { menu = true }.border(if (current) 2.dp else 1.dp, if (current) c.accent else c.line, shape)) {
     Row(
         Modifier.fillMaxWidth()
             .focusRing().handPointer(!state.busy).combinedClickable(enabled = !state.busy, role = Role.Button, onClick = onConnect, onLongClick = { menu = true })
-            .semantics { stateDescription = listOfNotNull(status.label, activeRoute?.let { "via ${routeKindLabel(it.kind)}" }).joinToString(", ") }
+            .semantics { stateDescription = cardStateDesc }
             .padding(16.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
@@ -574,9 +579,9 @@ private fun MachineCard(
                 }
             }
         }
-        if (current) Icon(TfIcons.Check, "Current machine", tint = c.accent)
+        if (current) Icon(TfIcons.Check, tr("Current machine", "当前设备"), tint = c.accent)
         Box {
-            TfIconButton(TfIcons.More, "Options for ${environment.name}", { menu = true }, Modifier.size(if (roomy) 48.dp else 40.dp), iconSize = 20.dp, tint = c.muted)
+            TfIconButton(TfIcons.More, tr("Options for ${environment.name}", "${environment.name} 的选项"), { menu = true }, Modifier.size(if (roomy) 48.dp else 40.dp), iconSize = 20.dp, tint = c.muted)
             DropdownMenu(menu, { menu = false }, containerColor = c.sheet, shape = RoundedCornerShape(16.dp)) {
                 MachineMenuItems(current, state, onDisconnect, onForget) { menu = false }
             }
@@ -584,10 +589,10 @@ private fun MachineCard(
     }
     if (fillHeight) Spacer(Modifier.weight(1f))
     if (roomy) HorizontalDivider(color = c.line)
-    Row(Modifier.fillMaxWidth().then(if (roomy) Modifier.heightIn(min = 48.dp) else Modifier).focusRing().handPointer().clickable(role = Role.Button) { showRoutes = !showRoutes }.semantics { stateDescription = if (showRoutes) "Expanded" else "Collapsed" }
+    Row(Modifier.fillMaxWidth().then(if (roomy) Modifier.heightIn(min = 48.dp) else Modifier).focusRing().handPointer().clickable(role = Role.Button) { showRoutes = !showRoutes }.semantics { stateDescription = routesStateDesc }
         .padding(start = 16.dp, end = 12.dp, top = if (roomy) 0.dp else 2.dp, bottom = if (roomy) 0.dp else 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(if (routeCount == 1) "1 route" else "$routeCount routes", style = TrefoilType.meta, color = c.muted, modifier = Modifier.weight(1f))
-        Icon(if (showRoutes) TfIcons.ChevronDown else TfIcons.ChevronRight, if (showRoutes) "Hide routes" else "Show routes", Modifier.size(18.dp), tint = c.muted)
+        Text(if (routeCount == 1) tr("1 route", "1 条路线") else tr("$routeCount routes", "$routeCount 条路线"), style = TrefoilType.meta, color = c.muted, modifier = Modifier.weight(1f))
+        Icon(if (showRoutes) TfIcons.ChevronDown else TfIcons.ChevronRight, if (showRoutes) tr("Hide routes", "隐藏连接路线") else tr("Show routes", "显示连接路线"), Modifier.size(18.dp), tint = c.muted)
     }
     if (showRoutes) RoutesSection(environment, activeRoute, onAllowLocalHttp, Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp), enabled = !state.busy)
     }
@@ -601,10 +606,10 @@ internal fun ColumnScope.MachineMenuItems(
 ) {
     val c = Tf.colors
     if (current) DropdownMenuItem(
-        text = { Text("Disconnect") }, leadingIcon = { Icon(TfIcons.Disconnect, null, Modifier.size(20.dp)) },
+        text = { Text(tr("Disconnect", "断开")) }, leadingIcon = { Icon(TfIcons.Disconnect, null, Modifier.size(20.dp)) },
         onClick = { close(); onDisconnect() })
     DropdownMenuItem(
-        text = { Text("Forget", color = c.red) }, enabled = !state.busy, leadingIcon = { Icon(TfIcons.Trash, null, Modifier.size(20.dp), tint = c.red) },
+        text = { Text(tr("Forget", "移除"), color = c.red) }, enabled = !state.busy, leadingIcon = { Icon(TfIcons.Trash, null, Modifier.size(20.dp), tint = c.red) },
         onClick = { close(); onForget() })
 }
 
@@ -650,45 +655,48 @@ internal fun PairDialog(busy: Boolean, dismiss: () -> Unit, attempt: ConnectionA
     val reveal = remember { BringIntoViewRequester() }
     LaunchedEffect(shownError) { if (shownError != null) reveal.bringIntoView() }
     // Window-level decision: from 600dp the dialog is a fixed 500dp card with "Paste link" inside the field; below, today's dialog.
+    val nameError = tr("Enter a display name.", "请输入显示名称。")
+    val linkError = tr("Enter a valid pairing link.", "请输入有效的配对链接。")
+    val httpError = tr("Choose whether to allow HTTP on this private network.", "请确认是否允许在此私有网络中使用 HTTP。")
     val wide = usesDialog(windowSizeDp().width.value)
     AlertDialog(onDismissRequest = dismiss, containerColor = c.sheet, shape = RoundedCornerShape(28.dp),
         modifier = if (wide) Modifier.width(AdaptiveSpec.DialogPairWidth.dp) else Modifier,
         properties = if (wide) DialogProperties(usePlatformDefaultWidth = false) else DialogProperties(),
-        icon = { Icon(TfIcons.Link, null, tint = c.accent) }, title = { Text("Pair an environment") }, text = {
+        icon = { Icon(TfIcons.Link, null, tint = c.accent) }, title = { Text(tr("Pair an environment", "配对环境")) }, text = {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.verticalScroll(rememberScrollState())) {
-            Text("Paste a pairing link from your T3 server. A link from any address works, including a T3 Connect tunnel address (https://…t3coderelay.com/pair#token=…). Trefoil verifies the environment before connecting.", color = c.muted)
-            OutlinedTextField(name, { name = it; error = null }, enabled = !busy, label = { Text("Display name") }, singleLine = true, shape = TfFieldShape, colors = tfFieldColors(), modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(url, { url = it; error = null }, enabled = !busy, label = { Text("Pairing link") }, visualTransformation = PasswordVisualTransformation(),
+            Text(tr("Paste a pairing link from your T3 server. A link from any address works, including a T3 Connect tunnel address (https://…t3coderelay.com/pair#token=…). Trefoil verifies the environment before connecting.", "请粘贴来自你的 T3 服务器的配对链接。任意地址的链接均可使用，包括 T3 Connect 隧道地址（https://…t3coderelay.com/pair#token=…）。Trefoil 会在连接前验证该环境。"), color = c.muted)
+            OutlinedTextField(name, { name = it; error = null }, enabled = !busy, label = { Text(tr("Display name", "显示名称")) }, singleLine = true, shape = TfFieldShape, colors = tfFieldColors(), modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(url, { url = it; error = null }, enabled = !busy, label = { Text(tr("Pairing link", "配对链接")) }, visualTransformation = PasswordVisualTransformation(),
                 textStyle = TrefoilType.mono.copy(fontSize = 14.sp, color = c.text), shape = TfFieldShape, colors = tfFieldColors(), modifier = Modifier.fillMaxWidth(),
                 // One masked line in the wide field: a wrapped mask would orphan a few dots on a second line.
                 singleLine = wide, maxLines = if (wide) 1 else 3,
                 trailingIcon = if (wide) ({ PasteLinkButton(busy, Modifier.padding(end = 4.dp), paste = pasteLink) }) else null)
             if (!wide) PasteLinkButton(busy, Modifier.align(Alignment.End), paste = pasteLink)
-            Text("Pairing links contain credentials. Keep them private.", style = MaterialTheme.typography.bodySmall, color = c.muted)
+            Text(tr("Pairing links contain credentials. Keep them private.", "配对链接包含登录凭据，请妥善保管、切勿外泄。"), style = MaterialTheme.typography.bodySmall, color = c.muted)
             if (privateHttp && wide) Column(Modifier.fillMaxWidth().background(c.s2, RoundedCornerShape(14.dp)).padding(horizontal = 10.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(insecure, { insecure = it; error = null }, enabled = !busy); Text("Allow unencrypted HTTP on this private network", Modifier.weight(1f)) }
-                Text("HTTP exposes pairing credentials and conversations to others on the network. Use only a network you trust.", style = MaterialTheme.typography.bodySmall, color = c.amber,
+                Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(insecure, { insecure = it; error = null }, enabled = !busy); Text(tr("Allow unencrypted HTTP on this private network", "允许在此私有网络中使用未加密的 HTTP"), Modifier.weight(1f)) }
+                Text(tr("HTTP exposes pairing credentials and conversations to others on the network. Use only a network you trust.", "HTTP 会将配对凭据和对话内容暴露给同一网络中的其他人。请仅在受信任的网络中使用。"), style = MaterialTheme.typography.bodySmall, color = c.amber,
                     // Flush with the checkbox label: 48dp checkbox slot.
                     modifier = Modifier.padding(start = 48.dp, end = 8.dp, bottom = 6.dp))
             } else if (privateHttp) {
-                Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(insecure, { insecure = it; error = null }, enabled = !busy); Text("Allow unencrypted HTTP on this private network", Modifier.weight(1f)) }
-                Text("HTTP exposes pairing credentials and conversations to others on the network. Use only a network you trust.", style = MaterialTheme.typography.bodySmall, color = c.amber)
+                Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(insecure, { insecure = it; error = null }, enabled = !busy); Text(tr("Allow unencrypted HTTP on this private network", "允许在此私有网络中使用未加密的 HTTP"), Modifier.weight(1f)) }
+                Text(tr("HTTP exposes pairing credentials and conversations to others on the network. Use only a network you trust.", "HTTP 会将配对凭据和对话内容暴露给同一网络中的其他人。请仅在受信任的网络中使用。"), style = MaterialTheme.typography.bodySmall, color = c.amber)
             }
-            if (busy) Row(verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(20.dp), color = c.accent, strokeWidth = 2.dp); Spacer(Modifier.width(8.dp)); Text(attempt.message.ifBlank { "Testing connection…" }) }
+            if (busy) Row(verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(20.dp), color = c.accent, strokeWidth = 2.dp); Spacer(Modifier.width(8.dp)); Text(attempt.message.ifBlank { tr("Testing connection…", "正在测试连接…") }) }
             shownError?.let { Text(it, color = c.red, modifier = Modifier.bringIntoViewRequester(reveal)) }
         }
     }, confirmButton = { Button(onClick = {
-        error = when { name.isBlank() -> "Enter a display name."; target == null -> "Enter a valid pairing link."; privateHttp && !insecure -> "Choose whether to allow HTTP on this private network."; else -> null }
+        error = when { name.isBlank() -> nameError; target == null -> linkError; privateHttp && !insecure -> httpError; else -> null }
         if (error == null) pair(url.trim(), name.trim(), privateHttp && insecure)
     }, enabled = !busy) {
         if (busy) { CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = c.onAccent); Spacer(Modifier.width(8.dp)) }
-        Text(if (busy) "Testing connection…" else "Pair")
+        Text(if (busy) tr("Testing connection…", "正在测试连接…") else tr("Pair", "配对"))
     } },
-        dismissButton = { TextButton(onClick = dismiss) { Text("Cancel", color = c.muted) } })
+        dismissButton = { TextButton(onClick = dismiss) { Text(tr("Cancel", "取消"), color = c.muted) } })
 }
 
 /** "Paste link": the caller's [paste] reads the clipboard, and only runs on this tap. */
 @Composable
 private fun PasteLinkButton(busy: Boolean, modifier: Modifier = Modifier, paste: () -> Unit) {
-    TextButton(onClick = paste, enabled = !busy, modifier = modifier) { Text("Paste link") }
+    TextButton(onClick = paste, enabled = !busy, modifier = modifier) { Text(tr("Paste link", "粘贴链接")) }
 }

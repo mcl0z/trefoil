@@ -72,7 +72,10 @@ internal fun readDocumentAttachment(resolver: ContentResolver, uri: Uri): Result
                 }
                 total
             }
-        }.getOrNull() ?: return Result.failure(IllegalStateException("Could not read ${sanitizeAttachmentFileName(rawName)}."))
+        }.getOrNull() ?: run {
+            val safeName = sanitizeAttachmentFileName(rawName)
+            return Result.failure(IllegalStateException(l10n("Could not read $safeName.", "无法读取 $safeName。")))
+        }
         measured
     }
     return validateAttachmentUploadSpec(rawName, mimeType, sizeBytes).map { spec ->
@@ -122,7 +125,7 @@ internal fun PendingAttachmentChips(
                 }
                 TfIconButton(
                     TfIcons.Close,
-                    "Remove ${item.spec.name}",
+                    tr("Remove ${item.spec.name}", "移除 ${item.spec.name}"),
                     { onRemove(item.localId) },
                     Modifier.size(32.dp),
                     enabled = enabled,

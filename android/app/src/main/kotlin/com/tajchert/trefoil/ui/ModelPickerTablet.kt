@@ -49,7 +49,7 @@ internal fun TabletPickerBody(ui: PickerUi, closeSheet: () -> Unit, loading: Boo
             when {
                 skeleton -> TabletSkeleton()
                 ui.models.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    EmptyState(TfIcons.Sparkle, "No models available", "Reconnect to refresh configuration.")
+                    EmptyState(TfIcons.Sparkle, tr("No models available", "暂无可用模型"), tr("Reconnect to refresh configuration.", "请重连以刷新配置。"))
                 }
                 // The options pane is 200dp in a dialog narrower than 640dp (a 673dp window leaves 625dp after the 24dp margins), else 224dp.
                 else -> BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -82,7 +82,8 @@ private fun ProviderRail(ui: PickerUi, onRail: (String) -> Unit) {
     Row(Modifier.fillMaxHeight()) {
         Column(Modifier.width(56.dp).fillMaxHeight().background(c.rail).navigationBarsPadding().verticalScroll(rememberScrollState()).padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             val onFavourites = !ui.searching && ui.activeTab == FAVOURITES_TAB
-            RailButton(onFavourites, if (favourites.isEmpty()) "Favourites" else "Favourites, ${favourites.size} models", { onRail(FAVOURITES_TAB) }) {
+            val favouritesDesc = if (favourites.isEmpty()) tr("Favourites", "收藏") else tr("Favourites, ${favourites.size} models", "收藏，${favourites.size} 个模型")
+            RailButton(onFavourites, favouritesDesc, { onRail(FAVOURITES_TAB) }) {
                 Icon(if (onFavourites) TfIcons.StarFilled else TfIcons.Star, null, Modifier.size(20.dp), tint = if (onFavourites) c.amber else c.muted)
             }
             ui.catalog.sections.forEach { section ->
@@ -125,7 +126,8 @@ private fun OptionsPane(
         if (reasoning != null) {
             val choices = reasoning.selectableChoices
             val choice = reasoningChoice(model, values, threadSelection)
-            SectionLabel(reasoning.label.ifBlank { "Reasoning" }, Modifier.padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 4.dp))
+            val reasoningLabel = if (reasoning.label.isBlank() || reasoning.label == "Reasoning") tr("Reasoning", "推理深度") else reasoning.label
+            SectionLabel(reasoningLabel, Modifier.padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 4.dp))
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 choices.forEachIndexed { index, option ->
                     val selected = option.id == choice?.id
@@ -133,7 +135,7 @@ private fun OptionsPane(
                     Row(
                         Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(shape).background(if (selected) (if (optionsEnabled) c.accentSoft else c.s2) else Color.Transparent)
                             .focusRing().handPointer().selectable(selected, optionsEnabled, Role.RadioButton) { onSetModelOption(reasoning.id, option.id) }
-                            .padding(horizontal = 12.dp, vertical = 6.dp).semantics { contentDescription = "${reasoning.label} ${option.label}" },
+                            .padding(horizontal = 12.dp, vertical = 6.dp).semantics { contentDescription = "$reasoningLabel ${option.label}" },
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Icon(TfIcons.effort(effortBarCount(index, choices.size)), null, Modifier.size(16.dp), tint = if (selected && optionsEnabled) c.accent else c.muted)
@@ -151,7 +153,7 @@ private fun OptionsPane(
         } else Spacer(Modifier.weight(1f))
         if (fast != null) {
             val on = fastModeOn(model, values)
-            val label = fast.label.ifBlank { "Fast mode" }
+            val label = if (fast.label.isBlank() || fast.label == "Fast mode") tr("Fast mode", "快速模式") else fast.label
             if (reasoning != null) HorizontalDivider(color = c.line)
             Column(Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp)) {
                 SectionLabel(label, Modifier.padding(start = 4.dp, bottom = 6.dp))
@@ -164,12 +166,12 @@ private fun OptionsPane(
                     )
                     SegmentedButton(
                         !on, { if (on) onSetModelOption(fast.id, false) }, SegmentedButtonDefaults.itemShape(0, 2), Modifier.heightIn(min = 48.dp), optionsEnabled, colors,
-                        border = SegmentedButtonDefaults.borderStroke(segmentBorder(!on, optionsEnabled)), icon = {}, label = { Text("Standard", style = MaterialTheme.typography.labelMedium.copy(fontSize = 13.sp), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        border = SegmentedButtonDefaults.borderStroke(segmentBorder(!on, optionsEnabled)), icon = {}, label = { Text(tr("Standard", "标准"), style = MaterialTheme.typography.labelMedium.copy(fontSize = 13.sp), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     )
                     SegmentedButton(
                         on, { if (!on) onSetModelOption(fast.id, true) }, SegmentedButtonDefaults.itemShape(1, 2), Modifier.heightIn(min = 48.dp), optionsEnabled, colors,
                         border = SegmentedButtonDefaults.borderStroke(segmentBorder(on, optionsEnabled)),
-                        icon = { Icon(TfIcons.Bolt, null, Modifier.size(SegmentedButtonDefaults.IconSize)) }, label = { Text("Fast", style = MaterialTheme.typography.labelMedium.copy(fontSize = 13.sp), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        icon = { Icon(TfIcons.Bolt, null, Modifier.size(SegmentedButtonDefaults.IconSize)) }, label = { Text(tr("Fast", "快速"), style = MaterialTheme.typography.labelMedium.copy(fontSize = 13.sp), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     )
                 }
             }
@@ -195,7 +197,8 @@ private fun segmentBorder(active: Boolean, enabled: Boolean): Color {
 private fun TabletSkeleton() {
     val c = Tf.colors
     val alpha = rememberSkeletonAlpha()
-    Row(Modifier.fillMaxSize().testTag("model-picker-loading").semantics(mergeDescendants = true) { contentDescription = "Loading models" }) {
+    val loadingDesc = tr("Loading models", "正在加载模型")
+    Row(Modifier.fillMaxSize().testTag("model-picker-loading").semantics(mergeDescendants = true) { contentDescription = loadingDesc }) {
         Column(Modifier.width(56.dp).fillMaxHeight().background(c.rail).navigationBarsPadding().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             val dot = if (c.isDark) c.s3 else c.muted.copy(alpha = .22f)
             repeat(3) { Box(Modifier.fillMaxWidth().height(48.dp), contentAlignment = Alignment.Center) { Box(Modifier.size(22.dp).graphicsLayer { this.alpha = alpha() }.background(dot, CircleShape)) } }
@@ -204,7 +207,7 @@ private fun TabletSkeleton() {
         Column(Modifier.weight(1f).fillMaxHeight().navigationBarsPadding()) {
             Spacer(Modifier.height(8.dp))
             OutlinedTextField(
-                "", {}, enabled = false, singleLine = true, placeholder = { Text("Search models…") }, shape = TfFieldShape, colors = tfFieldColors(),
+                "", {}, enabled = false, singleLine = true, placeholder = { Text(tr("Search models…", "搜索模型…")) }, shape = TfFieldShape, colors = tfFieldColors(),
                 leadingIcon = { Icon(TfIcons.Search, null, Modifier.size(18.dp), tint = c.muted.copy(alpha = .5f)) },
                 modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
             )

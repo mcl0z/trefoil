@@ -58,16 +58,32 @@ import com.tajchert.trefoil.ui.sidePanelTabTransform
 import kotlinx.coroutines.delay
 import com.tajchert.trefoil.ui.adaptive.handPointer
 import com.tajchert.trefoil.ui.adaptive.focusRing
+import com.tajchert.trefoil.ui.l10n
+import com.tajchert.trefoil.ui.tr
 
 /**
  * Tabs of the side panel beside the conversation, in header order. Saved by name only. [Thread] is the read-only inspector of a subagent
  * or side chat; its pill is labelled by the inspected thread's kind ([threadTabLabel]) and the tab exists only while a target is set.
  * [Issue] exists while an issue opened from a thread's chip is held for the panel.
  */
-internal enum class SidePanelTab(val label: String) { Preview("Preview"), Screens("Screens"), Agents("Agents"), Changes("Changes"), PullRequest("PR"), Thread("Thread"), Issue("Issue") }
+internal enum class SidePanelTab {
+    Preview, Screens, Agents, Changes, PullRequest, Thread, Issue;
+
+    val label: String
+        get() = when (this) {
+            Preview -> l10n("Preview", "预览")
+            Screens -> l10n("Screens", "屏幕")
+            Agents -> l10n("Agents", "代理")
+            Changes -> l10n("Changes", "变更")
+            PullRequest -> l10n("PR", "PR")
+            Thread -> l10n("Thread", "对话")
+            Issue -> l10n("Issue", "议题")
+        }
+}
 
 /** The Thread tab's pill label: "Side chat" for a side chat, "Subagent" for any subagent thread. */
-internal fun threadTabLabel(kind: SideThreadKind?): String = if (kind == SideThreadKind.SideChat) "Side chat" else "Subagent"
+internal fun threadTabLabel(kind: SideThreadKind?): String =
+    if (kind == SideThreadKind.SideChat) l10n("Side chat", "旁支对话") else l10n("Subagent", "子代理")
 
 /**
  * Which tabs exist: Preview with dev servers for this machine, Screens with the rail's Screens entry, Agents with a roster, Changes with checkpoints,
@@ -150,7 +166,8 @@ internal fun SidePanel(
     val c = Tf.colors
     val animationsOff = rememberAnimationsOff()
     fun labelOf(tab: SidePanelTab) = if (tab == SidePanelTab.Thread) threadLabel else tab.label
-    Column(modifier.fillMaxSize().background(c.bg).paneGroup("${labelOf(selected)} side panel", PaneOrder.SidePanel)) {
+    val selectedLabel = labelOf(selected)
+    Column(modifier.fillMaxSize().background(c.bg).paneGroup(tr("$selectedLabel side panel", "${selectedLabel}侧边栏"), PaneOrder.SidePanel)) {
         Row(Modifier.fillMaxWidth().height(64.dp).background(c.s1).padding(start = 8.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()).focusRequester(tabsFocus).selectableGroup(), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                 tabs.forEach { tab -> SidePanelTabPill(labelOf(tab), tab == selected, tab !in disabled) { onSelect(tab) } }
@@ -159,7 +176,7 @@ internal fun SidePanel(
                 TfIconButton(action.icon, action.description, action.onClick, Modifier.size(48.dp), enabled = action.enabled, iconSize = 22.dp, tint = if (action.enabled) c.text else c.muted)
                 Spacer(Modifier.width(4.dp))
             }
-            TfIconButton(TfIcons.Close, "Close side panel", onClose, Modifier.size(48.dp), iconSize = 22.dp)
+            TfIconButton(TfIcons.Close, tr("Close side panel", "关闭侧边栏"), onClose, Modifier.size(48.dp), iconSize = 22.dp)
         }
         HorizontalDivider(color = c.line)
         AnimatedContent(
@@ -195,8 +212,9 @@ internal fun SidePanelToggle(open: Boolean, onClick: () -> Unit, focus: FocusReq
         val side = 36.dp.toPx()
         drawRoundRect(tile, Offset((size.width - side) / 2f, (size.height - side) / 2f), Size(side, side), CornerRadius(10.dp.toPx()))
     } else Modifier
-    TfIconButton(TfIcons.PanelRight, if (open) "Close side panel" else "Open side panel", onClick, Modifier.size(48.dp).focusRequester(focus).then(active),
-        tint = if (open) c.accent else Color.Unspecified, iconSize = 22.dp, tooltip = tooltipWithShortcut(if (open) "Close side panel" else "Open side panel", ShortcutId.ToggleSidePanel))
+    val toggleLabel = if (open) tr("Close side panel", "关闭侧边栏") else tr("Open side panel", "打开侧边栏")
+    TfIconButton(TfIcons.PanelRight, toggleLabel, onClick, Modifier.size(48.dp).focusRequester(focus).then(active),
+        tint = if (open) c.accent else Color.Unspecified, iconSize = 22.dp, tooltip = tooltipWithShortcut(toggleLabel, ShortcutId.ToggleSidePanel))
 }
 
 /**

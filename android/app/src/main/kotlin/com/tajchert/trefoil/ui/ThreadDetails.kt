@@ -19,7 +19,11 @@ internal fun threadWorkStartedAt(thread: ThreadSummary): String? {
 internal fun formatWorkDuration(elapsedMillis: Long): String {
     val seconds = elapsedMillis.coerceAtLeast(0) / 1000
     val minutes = seconds / 60
-    return when { seconds < 60 -> "${seconds}s"; minutes < 60 -> "${minutes}m"; else -> "${minutes / 60}h ${minutes % 60}m" }
+    return when {
+        seconds < 60 -> l10n("${seconds}s", "${seconds}秒")
+        minutes < 60 -> l10n("${minutes}m", "${minutes}分")
+        else -> l10n("${minutes / 60}h ${minutes % 60}m", "${minutes / 60}小时${minutes % 60}分")
+    }
 }
 internal fun threadStatusLabel(thread: ThreadSummary, now: Long, connection: ConnectionStatus = ConnectionStatus.Connected): String {
     val status = threadIndicator(thread, connection)
@@ -38,7 +42,7 @@ internal fun threadProviders(thread: ThreadSummary, catalog: List<ProviderInstan
     return previous.mapNotNull { id -> catalog.firstOrNull { it.instanceId == id } } + current
 }
 internal fun providerDisplayName(provider: ProviderInstance): String {
-    val kind = when (provider.driver) { "codex" -> "Codex"; "claudeAgent" -> "Claude"; "opencode" -> "OpenCode"; "cursor" -> "Grok Build"; "grok" -> "Grok Build (legacy ACP)"; else -> humanizeProviderSlug(provider.driver) }
+    val kind = when (provider.driver) { "codex" -> "Codex"; "claudeAgent" -> "Claude"; "opencode" -> "OpenCode"; "cursor" -> "Grok Build"; "grok" -> l10n("Grok Build (legacy ACP)", "Grok Build（旧版 ACP）"); else -> humanizeProviderSlug(provider.driver) }
     val supplied = provider.displayName?.trim()?.takeIf { it.isNotEmpty() }
     if (supplied != null && supplied != kind) return supplied
     if (provider.instanceId != provider.driver) return humanizeProviderSlug(provider.instanceId).ifBlank { supplied ?: kind }

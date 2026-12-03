@@ -110,15 +110,15 @@ internal fun fastModeOn(model: ModelOption?, explicit: ModelOptionValues): Boole
 }
 
 /** Composer pill text: `<model>` plus ` · Fast` when Fast mode is on; effort has its own icon pill. */
-internal fun modelPillLabel(model: ModelOption?, explicit: ModelOptionValues, loading: Boolean = false, empty: String = "Model"): String {
-    if (model == null) return if (loading) "Loading models…" else empty
-    val parts = listOfNotNull(model.label, if (fastModeOn(model, explicit)) "Fast" else null)
+internal fun modelPillLabel(model: ModelOption?, explicit: ModelOptionValues, loading: Boolean = false, empty: String = l10n("Model", "模型")): String {
+    if (model == null) return if (loading) l10n("Loading models…", "正在加载模型…") else empty
+    val parts = listOfNotNull(model.label, if (fastModeOn(model, explicit)) l10n("Fast", "快速") else null)
     return parts.joinToString(" · ")
 }
 
 /** Accessibility text for the model pill: `Model: loading` while the catalog is on its way, `not set` without a model. */
 internal fun modelPillDescription(model: ModelOption?, explicit: ModelOptionValues, loading: Boolean): String =
-    "Model: " + if (model != null) modelPillLabel(model, explicit) else if (loading) "loading" else "not set"
+    l10n("Model: ", "模型：") + if (model != null) modelPillLabel(model, explicit) else if (loading) l10n("loading", "加载中") else l10n("not set", "未设置")
 
 /** Whether picking [model] leaves the sheet open for effort/Fast choices; [showFast] false means Fast mode has no control. */
 internal fun hasModelOptions(model: ModelOption?, showFast: Boolean = true): Boolean =
@@ -252,7 +252,7 @@ private fun PhonePickerBody(ui: PickerUi, closeSheet: () -> Unit, loading: Boole
             }
             Column(Modifier.fillMaxWidth()) {
                 if (ui.models.isEmpty()) {
-                    EmptyState(TfIcons.Sparkle, "No models available", "Reconnect to refresh configuration.", Modifier.padding(bottom = 24.dp))
+                    EmptyState(TfIcons.Sparkle, tr("No models available", "暂无可用模型"), tr("Reconnect to refresh configuration.", "请重连以刷新配置。"), Modifier.padding(bottom = 24.dp))
                     Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.navigationBars))
                     return@Column
                 }
@@ -275,8 +275,8 @@ private fun PhonePickerBody(ui: PickerUi, closeSheet: () -> Unit, loading: Boole
 internal fun PickerTitleRow(closeSheet: () -> Unit) {
     val c = Tf.colors
     Row(Modifier.padding(start = 20.dp, end = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text("Model", Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall, color = c.text)
-        TfIconButton(TfIcons.Close, "Close", closeSheet, Modifier.size(48.dp), tint = c.text)
+        Text(tr("Model", "模型"), Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall, color = c.text)
+        TfIconButton(TfIcons.Close, tr("Close", "关闭"), closeSheet, Modifier.size(48.dp), tint = c.text)
     }
 }
 
@@ -286,12 +286,13 @@ internal fun PickerSearchField(ui: PickerUi) {
     if (!(ui.models.size >= 5 || ui.query.isNotEmpty())) return
     val c = Tf.colors
     val focus = LocalFocusManager.current
+    val searchModelsDesc = tr("Search models", "搜索模型")
     OutlinedTextField(
-        ui.query, ui.setQuery, singleLine = true, placeholder = { Text("Search models…") }, shape = TfFieldShape, colors = tfFieldColors(),
+        ui.query, ui.setQuery, singleLine = true, placeholder = { Text(tr("Search models…", "搜索模型…")) }, shape = TfFieldShape, colors = tfFieldColors(),
         leadingIcon = { Icon(TfIcons.Search, null, Modifier.size(18.dp), tint = c.muted) },
-        trailingIcon = { if (ui.query.isNotEmpty()) TfIconButton(TfIcons.Close, "Clear search", { ui.setQuery("") }, iconSize = 18.dp, tint = c.muted) },
+        trailingIcon = { if (ui.query.isNotEmpty()) TfIconButton(TfIcons.Close, tr("Clear search", "清除搜索"), { ui.setQuery("") }, iconSize = 18.dp, tint = c.muted) },
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
-        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 8.dp).semantics { contentDescription = "Search models" },
+        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 8.dp).semantics { contentDescription = searchModelsDesc },
     )
 }
 
@@ -302,7 +303,7 @@ internal fun SingleProviderBanner(section: ProviderSection, threadSelection: Boo
     Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         ProviderMark(section.driver, null, Modifier.size(16.dp))
         Text(section.title, style = TrefoilType.meta.copy(fontWeight = FontWeight.SemiBold), color = c.text)
-        if (threadSelection) Text("· Locked to this thread", style = TrefoilType.meta, color = c.muted)
+        if (threadSelection) Text(tr("· Locked to this thread", "· 已锁定为当前对话"), style = TrefoilType.meta, color = c.muted)
     }
     HorizontalDivider(color = c.line)
 }
@@ -320,36 +321,36 @@ internal fun PickerLazyList(ui: PickerUi) {
             ui.searching -> {
                 if (ui.results.isEmpty()) item {
                     Column(Modifier.fillMaxWidth().padding(vertical = 32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("No models match \"${ui.query.trim()}\"", style = MaterialTheme.typography.bodyLarge, color = Tf.colors.muted, textAlign = TextAlign.Center)
-                        TextButton(onClick = { ui.setQuery("") }) { Text("Clear search", color = Tf.colors.accent) }
+                        Text(tr("No models match \"${ui.query.trim()}\"", "没有匹配“${ui.query.trim()}”的模型"), style = MaterialTheme.typography.bodyLarge, color = Tf.colors.muted, textAlign = TextAlign.Center)
+                        TextButton(onClick = { ui.setQuery("") }) { Text(tr("Clear search", "清除搜索"), color = Tf.colors.accent) }
                     }
                 }
                 itemsIndexed(ui.results, key = { _, m -> "s:${m.instanceId}:${m.model}" }) { _, option ->
                     val driver = providerDriver(option.instanceId, ui.providers)
                     ModelRow(option.label, instanceHeader(option.instanceId, ui.providers).takeIf { ui.multiProvider }, driver, option.badge, option.sameModelAs(highlighted), enabled,
-                        "Model ${option.label}", null, ui.favouriteRow(option), onClick = { pick(option) })
+                        tr("Model ${option.label}", "模型 ${option.label}"), null, ui.favouriteRow(option), onClick = { pick(option) })
                 }
             }
             !ui.multiProvider -> {
                 val section = ui.singleSection
                 if (ui.catalog.favorites.isNotEmpty()) {
-                    stickyHeader(key = "h:favourites") { PickerHeader("Favourites", top = 8.dp) }
+                    stickyHeader(key = "h:favourites") { PickerHeader(tr("Favourites", "收藏"), top = 8.dp) }
                     itemsIndexed(ui.catalog.favorites, key = { _, m -> "f:${m.instanceId}:${m.model}" }) { _, option ->
-                        ModelRow(option.label, null, null, option.badge, option.sameModelAs(highlighted), enabled, "Model ${option.label}", null, ui.favouriteRow(option), onClick = { pick(option) })
+                        ModelRow(option.label, null, null, option.badge, option.sameModelAs(highlighted), enabled, tr("Model ${option.label}", "模型 ${option.label}"), null, ui.favouriteRow(option), onClick = { pick(option) })
                     }
-                    stickyHeader(key = "h:all") { PickerHeader("All models", top = 12.dp) }
+                    stickyHeader(key = "h:all") { PickerHeader(tr("All models", "全部模型"), top = 12.dp) }
                 }
                 if (section != null) familyItems(section, highlighted, enabled, ui.expandedFamilies, pick, ui::favouriteRow)
             }
             ui.activeTab == FAVOURITES_TAB -> {
                 if (ui.catalog.favorites.isEmpty()) item {
-                    EmptyState(TfIcons.Star, "No favourites yet",
-                        if (ui.canStar) "Star models in any provider tab to pin them here and sync with desktop." else "Connect with settings write access to edit favourites.",
+                    EmptyState(TfIcons.Star, tr("No favourites yet", "暂无收藏模型"),
+                        if (ui.canStar) tr("Star models in any provider tab to pin them here and sync with desktop.", "在任意服务商标签页中收藏模型即可置顶显示，并与桌面端同步。") else tr("Connect with settings write access to edit favourites.", "需要具备设置写入权限的连接才能编辑收藏。"),
                         Modifier.padding(bottom = 16.dp))
                 }
                 itemsIndexed(ui.catalog.favorites, key = { _, m -> "f:${m.instanceId}:${m.model}" }) { _, option ->
                     ModelRow(option.label, instanceHeader(option.instanceId, ui.providers), providerDriver(option.instanceId, ui.providers), option.badge, option.sameModelAs(highlighted),
-                        enabled, "Model ${option.label}", null, ui.favouriteRow(option), onClick = { pick(option) })
+                        enabled, tr("Model ${option.label}", "模型 ${option.label}"), null, ui.favouriteRow(option), onClick = { pick(option) })
                 }
             }
             else -> ui.catalog.sections.firstOrNull { it.instanceId == ui.activeTab }?.let { familyItems(it, highlighted, enabled, ui.expandedFamilies, pick, ui::favouriteRow) }
@@ -389,9 +390,10 @@ private fun ModelPickerSkeleton() {
     val c = Tf.colors
     val alpha = rememberSkeletonAlpha()
     val barShape = RoundedCornerShape(12.dp)
-    Column(Modifier.fillMaxWidth().testTag("model-picker-loading").semantics(mergeDescendants = true) { contentDescription = "Loading models" }) {
+    val loadingModelsDesc = tr("Loading models", "正在加载模型")
+    Column(Modifier.fillMaxWidth().testTag("model-picker-loading").semantics(mergeDescendants = true) { contentDescription = loadingModelsDesc }) {
         OutlinedTextField(
-            "", {}, enabled = false, singleLine = true, placeholder = { Text("Search models…") }, shape = TfFieldShape, colors = tfFieldColors(),
+            "", {}, enabled = false, singleLine = true, placeholder = { Text(tr("Search models…", "搜索模型…")) }, shape = TfFieldShape, colors = tfFieldColors(),
             leadingIcon = { Icon(TfIcons.Search, null, Modifier.size(18.dp), tint = c.muted.copy(alpha = .5f)) },
             modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
         )
@@ -418,7 +420,7 @@ private fun LazyListScope.familyItems(
 ) {
     val firstLegacy = section.families.indexOfFirst { f -> f.versions.all { it.isLegacy } }.takeIf { it > 0 }
     section.families.forEachIndexed { index, family ->
-        if (index == firstLegacy) stickyHeader(key = "older:${section.instanceId}") { PickerHeader("Older", top = 12.dp) }
+        if (index == firstLegacy) stickyHeader(key = "older:${section.instanceId}") { PickerHeader(tr("Older", "较早版本"), top = 12.dp) }
         item(key = "fam:${section.instanceId}:${family.key}") {
             val multi = family.versions.size > 1
             val selectedMember = family.versions.firstOrNull { it.sameModelAs(highlighted) }
@@ -426,9 +428,10 @@ private fun LazyListScope.familyItems(
             val stateKey = "${section.instanceId}:${family.key}"
             val expanded = expandedFamilies[stateKey] ?: (selectedMember != null && selectedMember != family.latest)
             val title = if (multi) family.name else family.latest.label
-            val pill = if (multi) VersionPillSpec(versionLabel(shown) ?: shown.label, expanded, "${family.name} versions, ${versionLabel(shown) ?: shown.label}") { expandedFamilies[stateKey] = !expanded } else null
+            val verText = versionLabel(shown) ?: shown.label
+            val pill = if (multi) VersionPillSpec(verText, expanded, tr("${family.name} versions, $verText", "${family.name} 版本，$verText")) { expandedFamilies[stateKey] = !expanded } else null
             Column {
-                ModelRow(title, null, null, shown.badge, selectedMember != null, enabled, "Model ${if (multi) family.name else family.latest.label}", pill, star(shown, shown.label), onClick = { pick(shown) })
+                ModelRow(title, null, null, shown.badge, selectedMember != null, enabled, tr("Model ${if (multi) family.name else family.latest.label}", "模型 ${if (multi) family.name else family.latest.label}"), pill, star(shown, shown.label), onClick = { pick(shown) })
                 AnimatedVisibility(multi && expanded, enter = expandVertically(tween(180)) + fadeIn(tween(140)), exit = shrinkVertically(tween(180)) + fadeOut(tween(100))) {
                     FlowRow(Modifier.padding(start = 24.dp, end = 16.dp, top = 2.dp, bottom = 2.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         family.versions.forEachIndexed { vi, v -> VersionChip(family, v, vi == 0 && selectedMember != null && selectedMember != family.latest, v.sameModelAs(selectedMember), enabled, star(v, v.label).starred) { pick(v) } }
@@ -443,7 +446,8 @@ private fun LazyListScope.familyItems(
 private fun VersionChip(family: ModelFamily, version: ModelOption, offerLatest: Boolean, selected: Boolean, enabled: Boolean, favourite: Boolean, onClick: () -> Unit) {
     val c = Tf.colors
     val versionText = versionLabel(version) ?: version.label
-    val text = versionText + (if (offerLatest) " · Latest" else "") + (if (version.isLegacy) " · Legacy" else "")
+    val text = versionText + (if (offerLatest) tr(" · Latest", " · 最新") else "") + (if (version.isLegacy) tr(" · Legacy", " · 旧版") else "")
+    val versionDesc = tr("${family.name} version $versionText", "${family.name} 版本 $versionText")
     FilterChip(
         selected, onClick,
         label = {
@@ -453,7 +457,7 @@ private fun VersionChip(family: ModelFamily, version: ModelOption, offerLatest: 
             }
         },
         enabled = enabled,
-        modifier = Modifier.semantics { role = Role.RadioButton; contentDescription = "${family.name} version $versionText" },
+        modifier = Modifier.semantics { role = Role.RadioButton; contentDescription = versionDesc },
         leadingIcon = if (selected) ({ Icon(TfIcons.Check, null, Modifier.size(14.dp)) }) else null,
         trailingIcon = if (favourite) ({ Icon(TfIcons.StarFilled, null, Modifier.size(12.dp), tint = if (enabled) c.amber else c.amber.copy(alpha = .4f)) }) else null,
         colors = FilterChipDefaults.filterChipColors(
@@ -495,9 +499,10 @@ private fun ProviderTabs(catalog: ModelCatalog, active: String, onTab: (String) 
         },
         divider = { HorizontalDivider(color = c.line) },
     ) {
+        val favouritesDesc = if (catalog.favorites.isEmpty()) tr("Favourites", "收藏") else tr("Favourites, ${catalog.favorites.size} models", "收藏，${catalog.favorites.size} 个模型")
         Tab(
             active == FAVOURITES_TAB, { onTab(FAVOURITES_TAB) }, Modifier.heightIn(min = 48.dp).semantics {
-                contentDescription = if (catalog.favorites.isEmpty()) "Favourites" else "Favourites, ${catalog.favorites.size} models"
+                contentDescription = favouritesDesc
             },
         ) {
             Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -560,8 +565,9 @@ private fun ModelRow(
 private fun VersionPill(pill: VersionPillSpec, selected: Boolean, enabled: Boolean) {
     val c = Tf.colors
     val rotation by animateFloatAsState(if (pill.expanded) 180f else 0f, tween(180), label = "versionChevron")
+    val expandedState = if (pill.expanded) tr("Expanded", "已展开") else tr("Collapsed", "已折叠")
     Box(
-        Modifier.minimumInteractiveComponentSize().focusRing().handPointer().clickable(role = Role.Button, onClick = pill.toggle).semantics { contentDescription = pill.description; stateDescription = if (pill.expanded) "Expanded" else "Collapsed" },
+        Modifier.minimumInteractiveComponentSize().focusRing().handPointer().clickable(role = Role.Button, onClick = pill.toggle).semantics { contentDescription = pill.description; stateDescription = expandedState },
         contentAlignment = Alignment.Center,
     ) {
         val pillShape = RoundedCornerShape(8.dp)
@@ -579,7 +585,8 @@ private fun VersionPill(pill: VersionPillSpec, selected: Boolean, enabled: Boole
 @Composable
 private fun StarButton(star: StarSpec) {
     val c = Tf.colors
-    val description = if (star.starred) "Remove ${star.label} from favourites" else "Favourite ${star.label}"
+    val description = if (star.starred) tr("Remove ${star.label} from favourites", "从收藏中移除 ${star.label}") else tr("Favourite ${star.label}", "收藏 ${star.label}")
+    val unavailableDescription = tr("$description, unavailable", "$description，不可用")
     // The pop plays on a user tap only: it starts at rest (1f), so first composition and list recycling never animate.
     val scale = remember { Animatable(1f) }
     val scope = rememberCoroutineScope()
@@ -592,7 +599,7 @@ private fun StarButton(star: StarSpec) {
             if (!animationsOff) scope.launch { scale.snapTo(.6f); scale.animateTo(1f, spring(dampingRatio = 0.55f, stiffness = 600f)) }
             star.toggle()
         },
-        Modifier.size(48.dp).focusRing().handPointer(star.enabled).semantics { contentDescription = if (star.enabled) description else "$description, unavailable" }, enabled = star.enabled,
+        Modifier.size(48.dp).focusRing().handPointer(star.enabled).semantics { contentDescription = if (star.enabled) description else unavailableDescription }, enabled = star.enabled,
     ) {
         Icon(
             if (star.starred) TfIcons.StarFilled else TfIcons.Star, null, Modifier.size(18.dp).graphicsLayer { scaleX = scale.value; scaleY = scale.value }.alpha(if (star.enabled) 1f else .3f),
@@ -631,16 +638,19 @@ private fun ControlsDock(
             ProviderMark(driver, null, Modifier.size(14.dp))
             Text(model.shortName ?: model.label, Modifier.padding(start = 6.dp).weight(1f), style = TrefoilType.meta.copy(fontWeight = FontWeight.SemiBold), color = if (optionsEnabled) c.text else c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (!applied) WorkingSpinner(Modifier.padding(horizontal = 8.dp), size = 12.dp)
-            if (fast != null && reasoning != null) FilterChip(
-                on, { onSetModelOption(fast.id, !on) }, label = { Text("Fast", style = MaterialTheme.typography.labelMedium.copy(fontSize = 13.sp)) }, enabled = optionsEnabled,
-                modifier = Modifier.semantics { role = Role.Switch; contentDescription = fast.label.ifBlank { "Fast mode" } },
-                leadingIcon = { Icon(TfIcons.Bolt, null, Modifier.size(15.dp)) },
-                colors = FilterChipDefaults.filterChipColors(
-                    containerColor = Color.Transparent, labelColor = c.muted, iconColor = c.muted, selectedContainerColor = c.accentSoft, selectedLabelColor = c.accent, selectedLeadingIconColor = c.accent,
-                    disabledContainerColor = Color.Transparent, disabledLabelColor = c.muted, disabledLeadingIconColor = c.muted, disabledSelectedContainerColor = c.s2,
-                ),
-                border = FilterChipDefaults.filterChipBorder(optionsEnabled, on, borderColor = c.line, selectedBorderColor = c.accent, disabledBorderColor = c.line.copy(alpha = .5f), disabledSelectedBorderColor = c.line),
-            )
+            if (fast != null && reasoning != null) {
+                val fastDesc = if (fast.label.isBlank() || fast.label == "Fast mode") tr("Fast mode", "快速模式") else fast.label
+                FilterChip(
+                    on, { onSetModelOption(fast.id, !on) }, label = { Text(tr("Fast", "快速"), style = MaterialTheme.typography.labelMedium.copy(fontSize = 13.sp)) }, enabled = optionsEnabled,
+                    modifier = Modifier.semantics { role = Role.Switch; contentDescription = fastDesc },
+                    leadingIcon = { Icon(TfIcons.Bolt, null, Modifier.size(15.dp)) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        containerColor = Color.Transparent, labelColor = c.muted, iconColor = c.muted, selectedContainerColor = c.accentSoft, selectedLabelColor = c.accent, selectedLeadingIconColor = c.accent,
+                        disabledContainerColor = Color.Transparent, disabledLabelColor = c.muted, disabledLeadingIconColor = c.muted, disabledSelectedContainerColor = c.s2,
+                    ),
+                    border = FilterChipDefaults.filterChipBorder(optionsEnabled, on, borderColor = c.line, selectedBorderColor = c.accent, disabledBorderColor = c.line.copy(alpha = .5f), disabledSelectedBorderColor = c.line),
+                )
+            }
         }
         if (reasoning != null) {
             val choices = reasoning.selectableChoices
@@ -661,13 +671,14 @@ private fun ControlsDock(
                 }
             }
             val dockBackground = if (c.isDark) c.s1 else c.bg
+            val reasoningLabel = if (reasoning.label == "Reasoning") tr("Reasoning", "推理深度") else reasoning.label
             Box {
                 LazyRow(state = listState, contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     itemsIndexed(choices, key = { _, o -> o.id }) { index, option ->
                         val selected = option.id == choice?.id
                         FilterChip(
                             selected, { onSetModelOption(reasoning.id, option.id) }, label = { Text(option.label, style = MaterialTheme.typography.labelMedium.copy(fontSize = 13.sp)) }, enabled = optionsEnabled,
-                            modifier = Modifier.semantics { role = Role.RadioButton; contentDescription = "${reasoning.label} ${option.label}" },
+                            modifier = Modifier.semantics { role = Role.RadioButton; contentDescription = "$reasoningLabel ${option.label}" },
                             leadingIcon = { Icon(TfIcons.effort(effortBarCount(index, choices.size)), null, Modifier.size(14.dp)) },
                             colors = FilterChipDefaults.filterChipColors(
                                 containerColor = c.sheet, labelColor = c.text, iconColor = c.muted,
@@ -689,12 +700,13 @@ private fun ControlsDock(
                 Text(it, Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp), style = TrefoilType.meta, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         } else if (fast != null) {
+            val fastLabel = if (fast.label.isBlank() || fast.label == "Fast mode") tr("Fast mode", "快速模式") else fast.label
             Row(
-                Modifier.fillMaxWidth().heightIn(min = 52.dp).focusRing().handPointer().selectable(on, optionsEnabled, Role.Switch) { onSetModelOption(fast.id, !on) }.padding(horizontal = 16.dp).semantics { contentDescription = fast.label.ifBlank { "Fast mode" } },
+                Modifier.fillMaxWidth().heightIn(min = 52.dp).focusRing().handPointer().selectable(on, optionsEnabled, Role.Switch) { onSetModelOption(fast.id, !on) }.padding(horizontal = 16.dp).semantics { contentDescription = fastLabel },
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
-                    Text(fast.label.ifBlank { "Fast mode" }, style = MaterialTheme.typography.bodyLarge, color = if (optionsEnabled) c.text else c.muted)
+                    Text(fastLabel, style = MaterialTheme.typography.bodyLarge, color = if (optionsEnabled) c.text else c.muted)
                     fast.description?.let { Text(it, style = TrefoilType.preview, color = c.muted) }
                 }
                 Switch(on, null, enabled = optionsEnabled)
