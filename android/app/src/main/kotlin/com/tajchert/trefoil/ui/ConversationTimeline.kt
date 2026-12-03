@@ -39,7 +39,18 @@ internal fun conversationTimeline(messages: List<ConversationMessage>, activitie
         val time by lazy(LazyThreadSafetyMode.NONE) { timelineInstant(message?.createdAt ?: activity?.startedAt) }
     }
     // T3 `deriveTimelineEntriesFromVisibleTurnItems` never shows checkpoint items in the timeline.
-    val all = messages.map { Item(message = it) } + activities.filter { it.kind != "checkpoint" }.map { Item(activity = it) }
+    // Also hide redundant wrapper tool rows (e.g. `delegate_task` / `invoke_subagent`) when the same run already
+    // emits structured `subagent` items, so parallel subagents stay contiguous and collapse into one avatar-stack group.
+    val runsWithSubagents = activities.asSequence()
+        .filter { it.kind == "subagent" && it.runId != null }
+        .mapNotNull { it.runId }
+        .toSet()
+    val filteredActivities = activities.filter { activity ->
+        if (activity.kind == "checkpoint") return@filter false
+        if (activity.runId in runsWithSubagents && isSubagentDelegationTool(activity)) return@filter false
+        true
+    }
+    val all = messages.map { Item(message = it) } + filteredActivities.map { Item(activity = it) }
     val ordered = if (all.any { it.ordinal != null }) {
         val known = all.filter { it.ordinal != null }.sortedBy { it.ordinal }.toMutableList()
         // A legacy/unmatched row must not discard the authoritative order of other rows.
@@ -68,9 +79,9 @@ internal fun conversationTimeline(messages: List<ConversationMessage>, activitie
             val activity = item.activity
             val previousActivity = previous?.activities?.lastOrNull()
             if (previous != null && previousActivity != null && !activity.standalone && !previousActivity.standalone &&
-                activity.runId != null && previousActivity.runId == activity.runId && previousActivity.runAttemptId == activity.runAttemptId &&
+                activity.runId != null && previousActivity.runId == activity.runId &&
                 (previousActivity.kind == "subagent") == (activity.kind == "subagent") &&
-                (activity.kind != "subagent" || previousActivity.providerTurnId == activity.providerTurnId)) {
+                (activity.kind == "subagent" || previousActivity.runAttemptId == activity.runAttemptId)) {
                 result[result.lastIndex] = previous.copy(activities = previous.activities + activity)
             } else result += ConversationEntry.Activities(listOf(activity))
         }
@@ -79,6 +90,16 @@ internal fun conversationTimeline(messages: List<ConversationMessage>, activitie
 }
 
 internal fun timelineInstant(value: String?): Instant? = value?.let { runCatching { Instant.parse(it) }.getOrNull() }
+
+private val delegationToolPattern = Regex("""(?i)(?:^|[._:/-])(?:delegate_task|invoke_subagent|spawn_agent|subagent_launch)$""")
+
+private fun isSubagentDelegationTool(activity: ToolActivity): Boolean {
+    if (activity.kind == "subagent" || activity.standalone) return false
+    val title = activity.title.trim()
+    return delegationToolPattern.containsMatchIn(title) ||
+        title.contains("delegate_task", ignoreCase = true) ||
+        title.contains("invoke_subagent", ignoreCase = true)
+}
 
 /** Legacy attention flag (includes interruptions); grouping and folding no longer use it. Prefer [displayFailure]. */
 internal val ToolActivity.needsAttention: Boolean get() =

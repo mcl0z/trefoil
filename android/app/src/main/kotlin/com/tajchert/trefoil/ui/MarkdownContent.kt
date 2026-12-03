@@ -280,6 +280,122 @@ internal fun rememberLinkified(text: String): AnnotatedString {
 
 internal fun isSafeLink(url: String) = url.startsWith("http://", true) || url.startsWith("https://", true)
 
+private val fileExtensionPattern = Regex(
+    """(?i)^(?:[.~]?/)?(?:[\w.\-@]+/)*[\w.\-@]+\.(?:kt|kts|java|go|ts|tsx|js|jsx|mjs|cjs|py|rs|rb|c|cc|cpp|h|hpp|cs|swift|m|php|sh|zsh|bash|sql|json|jsonl|yaml|yml|toml|xml|html|htm|css|scss|less|md|txt|gradle|properties|env|conf|cfg|ini|lock|apk|zip|tar|gz|png|jpg|jpeg|webp|svg|pdf|proto|graphql)(?::\d+(?:-\d+|:\d+)?)?$"""
+)
+private val pathLikePattern = Regex("""^(?:[.~]?/[\w.\-@/]+|[\w.\-]+/[\w.\-@/]+)(?::\d+(?:-\d+|:\d+)?)?$""")
+private val dottedSymbolPattern = Regex("""^[a-zA-Z_][\w$]*(?:\.[a-zA-Z_][\w$]*)+(?:\(\))?$""")
+private val functionCallPattern = Regex("""^[a-zA-Z_][\w$]*\([^)\n]{0,32}\)$""")
+private val badgeCodePattern = Regex("""^(?:[A-Z]{1,5}-\d{1,6}|P[0-4]|CVE-\d{4}-\d+|[A-Z][A-Z0-9_]{2,})$""")
+private val queryOrFlagPattern = Regex("""^(?:\?[a-zA-Z0-9_=&-]+|--?[a-zA-Z0-9][\w-]*|/[a-zA-Z0-9._:/-]+)$""")
+private val pascalTypePattern = Regex("""^[A-Z][a-z0-9]+(?:[A-Z][a-zA-Z0-9]*)+$""")
+
+/**
+ * Semantic styling for inline code spans (inspired by T3 Code & GitHub/Shiki restrained palettes):
+ * - File names / paths -> sky blue
+ * - Dotted RPC / method / function calls -> soft violet
+ * - Issue/ticket IDs & UPPER_CONSTANTS -> warm amber
+ * - Query params / CLI flags / routes -> mint green
+ * - PascalCase types -> soft teal
+ * - Other identifiers -> subtle tinted neutral
+ */
+private fun inlineCodeSpanStyle(token: String, c: TrefoilColors, codeSize: TextUnit, defaultBg: Color): SpanStyle {
+    val t = token.trim()
+    val hasExplicitBg = defaultBg != Color.Transparent
+    fun bg(dark: Long, light: Long): Color = if (!hasExplicitBg) Color.Transparent else Color(if (c.isDark) dark else light)
+    fun fg(dark: Long, light: Long): Color = Color(if (c.isDark) dark else light)
+    return when {
+        fileExtensionPattern.matches(t) || pathLikePattern.matches(t) -> SpanStyle(
+            fontFamily = MonoFamily,
+            fontSize = codeSize,
+            fontWeight = FontWeight.Medium,
+            color = fg(0xFF7DD3FC, 0xFF0369A1),
+            background = bg(0xFF152534, 0xFFE5F2FA),
+        )
+        dottedSymbolPattern.matches(t) || functionCallPattern.matches(t) -> SpanStyle(
+            fontFamily = MonoFamily,
+            fontSize = codeSize,
+            color = fg(0xFFC4B5FD, 0xFF6D28D9),
+            background = bg(0xFF221D33, 0xFFF0EBFA),
+        )
+        badgeCodePattern.matches(t) -> SpanStyle(
+            fontFamily = MonoFamily,
+            fontSize = codeSize,
+            fontWeight = FontWeight.Medium,
+            color = fg(0xFFF5C26B, 0xFFB45309),
+            background = bg(0xFF2B2214, 0xFFFAF0DE),
+        )
+        queryOrFlagPattern.matches(t) -> SpanStyle(
+            fontFamily = MonoFamily,
+            fontSize = codeSize,
+            color = fg(0xFF7AD8A8, 0xFF047857),
+            background = bg(0xFF152820, 0xFFE3F4EC),
+        )
+        pascalTypePattern.matches(t) -> SpanStyle(
+            fontFamily = MonoFamily,
+            fontSize = codeSize,
+            color = fg(0xFF7DD8D8, 0xFF0E7490),
+            background = defaultBg,
+        )
+        else -> SpanStyle(
+            fontFamily = MonoFamily,
+            fontSize = codeSize,
+            color = fg(0xFFE6C8A8, 0xFF334155),
+            background = defaultBg,
+        )
+    }
+}
+
+private val codeHighlightKeywords = setOf(
+    "fun", "val", "var", "class", "object", "interface", "enum", "sealed", "data", "override", "suspend",
+    "private", "public", "internal", "protected", "return", "if", "else", "when", "for", "while", "do",
+    "try", "catch", "finally", "throw", "import", "package", "func", "type", "struct", "map", "chan",
+    "go", "defer", "select", "case", "default", "switch", "break", "continue", "const", "let", "function",
+    "async", "await", "export", "from", "new", "typeof", "readonly", "def", "lambda", "with", "as",
+    "in", "not", "and", "or", "is", "pass", "yield", "raise", "fn", "pub", "mut", "impl", "trait",
+    "match", "use", "mod", "SELECT", "FROM", "WHERE", "INSERT", "UPDATE", "DELETE", "JOIN", "CREATE",
+    "TABLE", "ORDER", "GROUP", "BY", "LIMIT",
+)
+private val codeHighlightLiterals = setOf("true", "false", "null", "nil", "None", "True", "False", "undefined", "this", "self", "super")
+private val codeTokenRegex = Regex(
+    """(//[^\n]*|/\*[\s\S]*?\*/|#[^\n]*)|("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\\n])*`)|(@[A-Za-z_]\w*)|(\b\d+(?:\.\d+)?(?:[uUlLfF]*)\b)|(\b[A-Za-z_]\w*\b)"""
+)
+
+private fun highlightCodeBlock(code: String, language: String, c: TrefoilColors): AnnotatedString {
+    if (code.length > 24_000) return AnnotatedString(code)
+    val commentColor = c.muted.copy(alpha = 0.82f)
+    val stringColor = Color(if (c.isDark) 0xFF7AD8A8 else 0xFF047857)
+    val keywordColor = Color(if (c.isDark) 0xFFC4B5FD else 0xFF6D28D9)
+    val numberColor = Color(if (c.isDark) 0xFFF5C26B else 0xFFB45309)
+    val typeColor = Color(if (c.isDark) 0xFF7DD3FC else 0xFF0369A1)
+    val annotationColor = Color(if (c.isDark) 0xFFF4B55B else 0xFF955700)
+    val hashIsComment = language.lowercase() in setOf("py", "python", "sh", "bash", "zsh", "shell", "yaml", "yml", "toml", "ruby", "rb", "dockerfile", "makefile", "")
+    return buildAnnotatedString {
+        var cursor = 0
+        codeTokenRegex.findAll(code).forEach { m ->
+            val raw = m.value
+            if (m.groups[1] != null && raw.startsWith("#") && !hashIsComment) return@forEach
+            if (m.range.first > cursor) append(code.substring(cursor, m.range.first))
+            val style = when {
+                m.groups[1] != null -> SpanStyle(color = commentColor, fontStyle = FontStyle.Italic)
+                m.groups[2] != null -> SpanStyle(color = stringColor)
+                m.groups[3] != null -> SpanStyle(color = annotationColor)
+                m.groups[4] != null -> SpanStyle(color = numberColor)
+                m.groups[5] != null -> when {
+                    raw in codeHighlightKeywords -> SpanStyle(color = keywordColor, fontWeight = FontWeight.Medium)
+                    raw in codeHighlightLiterals -> SpanStyle(color = numberColor)
+                    raw.first().isUpperCase() && raw.any { it.isLowerCase() } -> SpanStyle(color = typeColor)
+                    else -> null
+                }
+                else -> null
+            }
+            if (style != null) withStyle(style) { append(raw) } else append(raw)
+            cursor = m.range.last + 1
+        }
+        if (cursor < code.length) append(code.substring(cursor))
+    }
+}
+
 private fun AnnotatedString.Builder.appendInline(text: String, c: TrefoilColors, codeSize: TextUnit, codeBg: Color, onLink: (String) -> Unit) {
     var cursor = 0
     inlineRegex.findAll(text).forEach { m ->
@@ -288,12 +404,15 @@ private fun AnnotatedString.Builder.appendInline(text: String, c: TrefoilColors,
         fun inner(s: String) = appendInline(s, c, codeSize, codeBg, onLink)
         when {
             g[1] != null -> append(g[1]!!.value)
-            g[2] != null -> withStyle(SpanStyle(fontFamily = MonoFamily, fontSize = codeSize, background = codeBg)) { append(g[2]!!.value) }
+            g[2] != null -> withStyle(inlineCodeSpanStyle(g[2]!!.value, c, codeSize, codeBg)) { append(g[2]!!.value) }
             g[3] != null -> {
+                val label = g[3]!!.value
                 val url = (g[4] ?: g[5])!!.value
                 if (isSafeLink(url)) {
-                    appendLink(url, c, onLink) { inner(g[3]!!.value) }
-                } else inner(g[3]!!.value)
+                    appendLink(url, c, onLink) { inner(label) }
+                } else if (url.startsWith("/") || url.startsWith("file://", true) || fileExtensionPattern.matches(label.trim())) {
+                    withStyle(inlineCodeSpanStyle(label, c, codeSize, codeBg)) { append(label) }
+                } else inner(label)
             }
             g[6] != null -> g[6]!!.value.let { url -> appendLink(url, c, onLink) { append(url) } }
             g[7] != null -> {
@@ -397,7 +516,7 @@ private fun MdNodeView(
                     TfIconButton(Icons.Default.ContentCopy, "Copy code", { clipboard.setText(AnnotatedString(node.text)) }, Modifier.size(if (layout.wide) 48.dp else 36.dp), iconSize = 15.dp, tint = c.muted)
                 }
                 val codeScroll = rememberScrollState()
-                val baseCode = remember(node.text) { AnnotatedString(node.text) }
+                val baseCode = remember(node.text, node.language, c) { highlightCodeBlock(node.text, node.language, c) }
                 val codeText = rememberOptionalTailText(baseCode, trackTail, tailFadeActive, c.text)
                 // Wide pane: a long line fades out at the edge it can still scroll towards.
                 Text(codeText, Modifier.then(if (layout.wide) Modifier.scrollEdgeFades(codeScroll, c.s1, CodeFadeWidth) else Modifier)

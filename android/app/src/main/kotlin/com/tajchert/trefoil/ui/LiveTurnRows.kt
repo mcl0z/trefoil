@@ -4,6 +4,7 @@
  */
 package com.tajchert.trefoil.ui
 
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -25,7 +26,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -213,7 +217,7 @@ internal fun ComposerAgentsPill(
         shape = CircleShape,
         color = c.s2,
         contentColor = c.text,
-        border = BorderStroke(1.dp, if (running) c.blue.copy(alpha = 0.45f) else c.line),
+        border = BorderStroke(1.dp, c.line),
         shadowElevation = 1.dp,
     ) {
         Row(
@@ -251,9 +255,9 @@ internal fun ComposerAgentsPill(
 }
 
 /**
- * Work that outlives the parent's turn (T3 mobile background status): its title, one line per task, and Details for the
- * Agents sheet. Subagent lines mirror T3 Code's SubagentTimelineLink (avatar + status dot + live progress + tabular timer)
- * and open their child thread. Stop stays per agent in the sheet.
+ * Work that outlives the parent's turn: when representing subagents, mirrors T3 Code's compact
+ * collapsed horizontal avatar-stack row (`(A)(A)(A)(+3)  6 个子代理 / 6 个运行中  1m 38s ⌄`) that
+ * expands into the detailed agent list on tap; non-subagent background commands keep a compact card.
  */
 @Composable
 internal fun BackgroundWorkRow(
@@ -264,12 +268,187 @@ internal fun BackgroundWorkRow(
     subagents: List<Subagent> = emptyList(),
 ) {
     val c = Tf.colors
-    // Disconnected or stale data cannot vouch that the work still runs: no spinner, muted title.
     val spinning = work.waiting && live
     val openAgents = onOpenAgents?.takeIf { work.hasSubagents }
     val subagentsById = remember(subagents) { subagents.associateBy { it.id } }
     val subagentsByChildThread = remember(subagents) {
         subagents.mapNotNull { agent -> agent.childThreadId?.let { it to agent } }.toMap()
+    }
+    val subagentItems = remember(work.items) { work.items.filter { it.kind == "subagent" } }
+    val allSubagents = subagentItems.isNotEmpty() && subagentItems.size == work.items.size
+    if (allSubagents && subagentItems.size >= 2) {
+        val matchedAgents = remember(subagentItems, subagentsById, subagentsByChildThread) {
+            subagentItems.map { item ->
+                subagentsById[item.taskId]
+                    ?: item.childThreadId?.let(subagentsByChildThread::get)
+                    ?: Subagent(
+                        id = item.taskId,
+                        threadId = "",
+                        driver = "",
+                        status = if (work.waiting) "running" else "completed",
+                        title = item.label,
+                        childThreadId = item.childThreadId,
+                    )
+            }
+        }
+        val groupKey = remember(work.items) { "bg:" + work.items.joinToString(",") { it.taskId } }
+        var expanded by rememberSaveable(groupKey) { mutableStateOf(false) }
+        val anyActive = spinning && matchedAgents.any { it.isActive }
+        val now = rememberThreadWorkClock(anyActive)
+        val countLabel = tr("${matchedAgents.size} subagents", "${matchedAgents.size} 个子代理")
+        val statusSummary = remember(matchedAgents, spinning, isChineseLocale()) {
+            val activeCount = if (spinning) matchedAgents.count { it.isActive }.coerceAtLeast(1) else 0
+            val completedCount = matchedAgents.count { subagentTone(it.status) == SubagentTone.Completed }
+            val failedCount = matchedAgents.count { subagentTone(it.status) == SubagentTone.Failed }
+            buildList {
+                if (activeCount > 0) add(l10n("$activeCount running", "$activeCount 个运行中"))
+                if (completedCount > 0) add(l10n("$completedCount completed", "$completedCount 个已完成"))
+                if (failedCount > 0) add(l10n("$failedCount failed", "$failedCount 个失败"))
+            }.joinToString(" · ").ifEmpty { work.title }
+        }
+        val groupElapsed = remember(matchedAgents, now, anyActive) {
+            val earliest = matchedAgents.mapNotNull { validThreadInstant(it.startedAt) }.minOrNull() ?: return@remember null
+            val latest = if (anyActive) now else matchedAgents.mapNotNull { validThreadInstant(it.completedAt ?: it.updatedAt) }.maxOrNull() ?: return@remember null
+            (latest - earliest).coerceAtLeast(0L).takeIf { it > 0L }?.let(::formatSubagentDuration)
+        }
+        Column(
+            Modifier.fillMaxWidth()
+                .testTag("background-work-row")
+                .animateContentSize(),
+        ) {
+            Row(
+                Modifier.fillMaxWidth()
+                    .heightIn(min = 44.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .focusRing(RoundedCornerShape(12.dp))
+                    .handPointer()
+                    .clickable(
+                        role = Role.Button,
+                        onClickLabel = if (expanded) tr("Collapse $countLabel", "收起$countLabel") else tr("Expand $countLabel", "展开$countLabel"),
+                    ) { expanded = !expanded }
+                    .semantics(mergeDescendants = true) { contentDescription = work.accessibilityLabel }
+                    .padding(vertical = 6.dp, horizontal = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                SubagentAvatarStack(agents = matchedAgents, ringColor = c.bg)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    Text(
+                        text = countLabel,
+                        style = TrefoilType.meta.copy(fontSize = 14.sp, fontWeight = FontWeight.SemiBold),
+                        color = c.text,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = statusSummary,
+                        style = TrefoilType.meta.copy(fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Normal),
+                        color = if (spinning) c.blue else c.muted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (groupElapsed != null) {
+                    Text(
+                        text = groupElapsed,
+                        style = TrefoilType.meta.copy(fontSize = 12.sp, fontWeight = FontWeight.Normal, fontFeatureSettings = "tnum"),
+                        color = c.muted,
+                        maxLines = 1,
+                    )
+                }
+                Icon(
+                    if (expanded) TfIcons.ChevronDown else TfIcons.ChevronRight,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                    tint = c.muted,
+                )
+            }
+            if (expanded) {
+                Surface(
+                    Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 4.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    color = c.s1,
+                    contentColor = c.text,
+                    border = BorderStroke(1.dp, c.line),
+                ) {
+                    Column(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+                        subagentItems.forEachIndexed { index, item ->
+                            if (index > 0) {
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(start = 50.dp, end = 12.dp),
+                                    thickness = 0.5.dp,
+                                    color = c.line.copy(alpha = 0.55f),
+                                )
+                            }
+                            val matched = matchedAgents[index]
+                            val threadId = item.childThreadId ?: matched.childThreadId
+                            val open = if (threadId != null && onOpenThread != null) ({ onOpenThread(threadId) }) else openAgents
+                            val rowNow = rememberThreadWorkClock(matched.isActive && live)
+                            val row = remember(matched, rowNow, isChineseLocale()) { subagentTimelineRow(matched, rowNow) }
+                            val failedColor = c.red.copy(alpha = .85f)
+                            val trailing = TrefoilType.meta.copy(fontSize = 12.sp, fontWeight = FontWeight.Normal, fontFeatureSettings = "tnum")
+                            Row(
+                                Modifier.fillMaxWidth()
+                                    .heightIn(min = 46.dp)
+                                    .testTag("background-work-item-${item.taskId}")
+                                    .then(
+                                        if (open != null) {
+                                            Modifier.focusRing().handPointer().clickable(
+                                                role = Role.Button,
+                                                onClickLabel = tr("Open ${row.title}", "打开 ${row.title}"),
+                                                onClick = open,
+                                            )
+                                        } else Modifier,
+                                    )
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                SubagentAvatar(row.driver, row.tone, ringColor = c.s1)
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                    Text(
+                                        text = row.title,
+                                        style = TrefoilType.meta.copy(fontSize = 13.5.sp, fontWeight = FontWeight.Medium),
+                                        color = c.text,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    val subline = listOfNotNull(
+                                        row.detail ?: row.statusLabel,
+                                        row.runsOn?.let { tr("on $it", "运行于 $it") },
+                                    ).joinToString(" · ")
+                                    Text(
+                                        text = subline,
+                                        style = TrefoilType.meta.copy(fontSize = 11.5.sp, lineHeight = 15.sp, fontWeight = FontWeight.Normal),
+                                        color = if (row.failed) failedColor else c.muted,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                if (row.elapsed != null) {
+                                    Text(row.elapsed, style = trailing, color = c.muted, maxLines = 1)
+                                }
+                                if (open != null) {
+                                    Icon(TfIcons.ChevronRight, null, Modifier.size(14.dp), tint = c.muted.copy(alpha = .7f))
+                                }
+                            }
+                        }
+                        if (openAgents != null) {
+                            HorizontalDivider(thickness = 0.5.dp, color = c.line.copy(alpha = 0.55f))
+                            Row(
+                                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp),
+                                horizontalArrangement = Arrangement.End,
+                            ) {
+                                TextButton(onClick = openAgents, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)) {
+                                    Text(tr("Manage agents", "管理代理"), style = TrefoilType.meta.copy(fontWeight = FontWeight.Medium))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return
     }
     Surface(
         Modifier.fillMaxWidth().testTag("background-work-row"),
@@ -433,33 +612,168 @@ internal fun BackgroundWorkRow(
     }
 }
 
-/** A run of `subagent` items: grouped in a subtle T3-style card when 2+ agents run together, or one inline row. */
+/**
+ * A run of `subagent` items: 1 renders inline; 2+ mirror T3 Code's `V2SubagentGroup` —
+ * a compact horizontal header with overlapping circular provider avatars (`+N` overflow),
+ * summary count & live status, total elapsed timer, and tap-to-expand list.
+ */
 @Composable
 internal fun SubagentActivityRows(activities: List<ToolActivity>, subagents: List<Subagent>, onOpenThread: ((String) -> Unit)?, onOpenAgents: (() -> Unit)?) {
     val agents = remember(activities, subagents) { subagentsForGroup(activities, subagents) }
     if (agents.isEmpty()) return
-    val c = Tf.colors
     if (agents.size == 1) {
         SubagentTimelineRow(agents.single(), onOpenThread, onOpenAgents)
-    } else {
-        Surface(
-            Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(14.dp),
-            color = c.s1,
-            contentColor = c.text,
-            border = BorderStroke(1.dp, c.line),
+        return
+    }
+    val c = Tf.colors
+    val groupKey = remember(activities) { activities.firstOrNull()?.id ?: agents.first().id }
+    var expanded by rememberSaveable(groupKey) { mutableStateOf(false) }
+    val anyActive = remember(agents) { agents.any { it.isActive } }
+    val anyFailed = remember(agents) { agents.any { subagentTone(it.status) == SubagentTone.Failed } }
+    val now = rememberThreadWorkClock(anyActive)
+    val label = tr("${agents.size} subagents", "${agents.size} 个子代理")
+    val statusSummary = remember(agents, isChineseLocale()) {
+        val activeCount = agents.count { it.isActive }
+        val completedCount = agents.count { subagentTone(it.status) == SubagentTone.Completed }
+        val failedCount = agents.count { subagentTone(it.status) == SubagentTone.Failed }
+        val stoppedCount = agents.size - activeCount - completedCount - failedCount
+        buildList {
+            if (activeCount > 0) add(l10n("$activeCount running", "$activeCount 运行中"))
+            if (completedCount > 0) add(l10n("$completedCount completed", "$completedCount 已完成"))
+            if (failedCount > 0) add(l10n("$failedCount failed", "$failedCount 失败"))
+            if (stoppedCount > 0) add(l10n("$stoppedCount stopped", "$stoppedCount 已停止"))
+        }.joinToString(" · ")
+    }
+    val groupElapsed = remember(agents, now) {
+        val earliest = agents.mapNotNull { validThreadInstant(it.startedAt) }.minOrNull() ?: return@remember null
+        val latest = if (anyActive) now else agents.mapNotNull { validThreadInstant(it.completedAt ?: it.updatedAt) }.maxOrNull() ?: return@remember null
+        (latest - earliest).coerceAtLeast(0L).takeIf { it > 0L }?.let(::formatSubagentDuration)
+    }
+    val headerAlpha = if (expanded || anyActive) 1f else 0.72f
+    Column(
+        Modifier.fillMaxWidth()
+            .testTag("subagent-group-$groupKey")
+            .animateContentSize(),
+    ) {
+        Row(
+            Modifier.fillMaxWidth()
+                .heightIn(min = 44.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .focusRing(RoundedCornerShape(12.dp))
+                .handPointer()
+                .clickable(
+                    role = Role.Button,
+                    onClickLabel = if (expanded) tr("Collapse $label", "收起$label") else tr("Expand $label", "展开$label"),
+                ) { expanded = !expanded }
+                .padding(vertical = 6.dp, horizontal = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp)) {
-                agents.forEachIndexed { index, agent ->
-                    if (index > 0) {
-                        HorizontalDivider(
-                            modifier = Modifier.padding(start = 36.dp),
-                            thickness = 0.5.dp,
-                            color = c.line.copy(alpha = 0.55f),
-                        )
-                    }
-                    key(agent.id) { SubagentTimelineRow(agent, onOpenThread, onOpenAgents) }
+            SubagentAvatarStack(agents = agents, ringColor = c.bg)
+            Column(Modifier.weight(1f).graphicsLayer { alpha = headerAlpha }, verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Text(
+                    text = label,
+                    style = TrefoilType.meta.copy(fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold),
+                    color = c.text,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (statusSummary.isNotEmpty()) {
+                    Text(
+                        text = statusSummary,
+                        style = TrefoilType.meta.copy(fontSize = 11.5.sp, lineHeight = 15.sp, fontWeight = FontWeight.Normal),
+                        color = when {
+                            anyActive -> c.blue
+                            anyFailed -> c.red.copy(alpha = 0.85f)
+                            else -> c.muted
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
+            }
+            if (groupElapsed != null) {
+                Text(
+                    text = groupElapsed,
+                    style = TrefoilType.meta.copy(fontSize = 12.sp, fontWeight = FontWeight.Normal, fontFeatureSettings = "tnum"),
+                    color = c.muted,
+                    maxLines = 1,
+                )
+            }
+            Icon(
+                if (expanded) TfIcons.ChevronDown else TfIcons.ChevronRight,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+                tint = c.muted,
+            )
+        }
+        if (expanded) {
+            Surface(
+                Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 4.dp),
+                shape = RoundedCornerShape(14.dp),
+                color = c.s1,
+                contentColor = c.text,
+                border = BorderStroke(1.dp, c.line),
+            ) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp)) {
+                    agents.forEachIndexed { index, agent ->
+                        if (index > 0) {
+                            HorizontalDivider(
+                                modifier = Modifier.padding(start = 36.dp),
+                                thickness = 0.5.dp,
+                                color = c.line.copy(alpha = 0.55f),
+                            )
+                        }
+                        key(agent.id) { SubagentTimelineRow(agent, onOpenThread, onOpenAgents) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** T3 Code-style overlapping circular avatar stack (up to 3 provider marks + `+N` overflow badge). */
+@Composable
+private fun SubagentAvatarStack(agents: List<Subagent>, ringColor: androidx.compose.ui.graphics.Color) {
+    val c = Tf.colors
+    val shown = agents.take(3)
+    val overflow = (agents.size - shown.size).coerceAtLeast(0)
+    val itemCount = shown.size + if (overflow > 0) 1 else 0
+    val step = 18.dp
+    val diameter = 26.dp
+    val totalWidth = diameter + step * (itemCount - 1).coerceAtLeast(0)
+    Box(Modifier.width(totalWidth).height(diameter)) {
+        shown.forEachIndexed { index, agent ->
+            Box(
+                Modifier
+                    .offset(x = step * index)
+                    .size(diameter)
+                    .background(ringColor, CircleShape)
+                    .padding(2.dp)
+                    .background(c.s2, CircleShape)
+                    .border(1.dp, c.line, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                ProviderMark(agent.driver, null, Modifier.size(13.dp))
+            }
+        }
+        if (overflow > 0) {
+            Box(
+                Modifier
+                    .offset(x = step * shown.size)
+                    .size(diameter)
+                    .background(ringColor, CircleShape)
+                    .padding(2.dp)
+                    .background(c.s3, CircleShape)
+                    .border(1.dp, c.line, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "+$overflow",
+                    style = TrefoilType.meta.copy(fontSize = 10.sp, fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum"),
+                    color = c.muted,
+                    maxLines = 1,
+                )
             }
         }
     }
