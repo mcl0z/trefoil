@@ -6,12 +6,28 @@ package com.tajchert.trefoil.ui
 import com.tajchert.trefoil.ui.shell.RegisterShortcut
 import com.tajchert.trefoil.ui.shell.ShortcutId
 import com.tajchert.trefoil.ui.shell.alternateFollowUp
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -20,8 +36,10 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalUriHandler
@@ -233,6 +251,10 @@ internal fun Conversation(
         settle(clear = false)
         if (restore) editText(sentText)
     }
+    // Tracks whether this composer just submitted a message so its bubble plays the send entrance animation.
+    val expectingSentBubble = remember(state.environment?.id, composerKey) { booleanArrayOf(false) }
+    var autoHide by remember(state.environment?.id, composerKey) { mutableStateOf(ComposerAutoHideState()) }
+    var composerFocusToken by remember(state.environment?.id, composerKey) { mutableIntStateOf(0) }
     /**
      * The one send path: the Send button and the seeded first prompt both go through here. [requested] is the delivery the
      * user chose (the button's label or the menu entry); it is revalidated against the live state, never downgraded to a plain send.
@@ -242,6 +264,8 @@ internal fun Conversation(
         val route = routeSend(state, draft != null, requested)
         if (route == SendRoute.Refused) return false
         edited = true // the accepted send clears the stored draft; a late-loading one must not refill the composer
+        expectingSentBubble[0] = true
+        autoHide = ComposerAutoHideState()
         idsAtSend = ArrayList(state.messages.map { it.id } + state.queuedMessages.map { it.messageId })
         revisionAtSend = editRevision
         submitted = value
@@ -347,6 +371,20 @@ internal fun Conversation(
     val entries = remember(state.selectedThreadId, state.messages, state.activities, state.activeRunId, state.runs) {
         foldMemo?.fold(state.selectedThreadId, state.messages, state.activities, state.activeRunId, state.runs)
             ?: foldConversationTimeline(conversationTimeline(state.messages, state.activities), state.activeRunId, state.runs)
+    }
+    val seenEntryKeys = remember(state.environment?.id, composerKey) { entries.mapTo(mutableSetOf()) { it.key } }
+    val hadInitialSnapshot = remember(state.environment?.id, composerKey) { booleanArrayOf(entries.isNotEmpty()) }
+    val animatedSentKeys = remember(state.environment?.id, composerKey) { mutableSetOf<String>() }
+    val newlySentKeys = remember(entries) {
+        newlySentUserMessageKeys(seenEntryKeys, entries, hadInitialSnapshot[0], expectingSentBubble[0])
+    }
+    SideEffect {
+        if (newlySentKeys.isNotEmpty()) {
+            animatedSentKeys.addAll(newlySentKeys)
+            expectingSentBubble[0] = false
+        }
+        if (entries.isNotEmpty()) hadInitialSnapshot[0] = true
+        entries.forEach { seenEntryKeys.add(it.key) }
     }
     val roster = remember(state.runs, state.subagents, draft) { if (draft == null) subagentRoster(state.runs, state.subagents) else null }
     val streaming = state.messages.any { it.streaming }
@@ -485,6 +523,39 @@ internal fun Conversation(
     val mcpSignIn = remember(appMcpSignIn, readOnly, draft == null, state.selectedThreadId) {
         appMcpSignIn.forConversation(state.selectedThreadId?.takeIf { draft == null && !readOnly })
     }
+    val reducedMotion = rememberAnimationsOff()
+    val focusManager = LocalFocusManager.current
+    val conversationKeyboard = LocalSoftwareKeyboardController.current
+    val density = LocalDensity.current
+    val providerSubagent = thread != null && thread.isProviderNativeSubagentThread()
+    val canAutoHide = canAutoHideComposer(
+        isDraft = draft != null,
+        hasEntries = entries.isNotEmpty(),
+        hasRequests = state.requests.isNotEmpty(),
+        hasQueued = state.queuedMessages.isNotEmpty() || state.queueHeld,
+        waiting = submitted != null,
+        readOnly = readOnlyNotice != null || providerSubagent,
+        handoffClosesComposer = selectedHandoff?.closesComposer == true,
+    )
+    val composerCollapsed = autoHide.collapsed && canAutoHide
+    LaunchedEffect(canAutoHide) { if (!canAutoHide && autoHide.collapsed) autoHide = ComposerAutoHideState() }
+    LaunchedEffect(citingMessageId) { if (citingMessageId != null && autoHide.collapsed) autoHide = ComposerAutoHideState() }
+    LaunchedEffect(composerCollapsed) {
+        if (composerCollapsed) {
+            focusManager.clearFocus()
+            conversationKeyboard?.hide()
+        }
+    }
+    val latestCanAutoHide by rememberUpdatedState(canAutoHide)
+    val autoHideConnection = remember(density, state.environment?.id, composerKey) {
+        ComposerAutoHideConnection(
+            collapseThresholdPx = with(density) { COMPOSER_AUTO_HIDE_COLLAPSE_DP.toPx() },
+            expandThresholdPx = with(density) { COMPOSER_AUTO_HIDE_EXPAND_DP.toPx() },
+            canCollapse = { latestCanAutoHide },
+            getState = { autoHide },
+            onStateChange = { autoHide = it },
+        )
+    }
     // The layout follows the width of the pane this conversation is given, never the window: a pane under 600dp is the phone UI.
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val layout = remember(maxWidth) { conversationLayoutFor(maxWidth.value) }
@@ -509,7 +580,7 @@ internal fun Conversation(
                 CompositionLocalProvider(LocalUriHandler provides timelineUriHandler) { Box(Modifier.weight(1f)) {
                     // Wide: the list spans the pane (scrolling and the scrollbar work anywhere) and centres the reading column with its side padding.
                     val sidePadding = if (layout.wide) layout.contentPadding.dp else 16.dp
-                    LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(start = sidePadding, end = sidePadding, top = if (compactHeight) 8.dp else 16.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    LazyColumn(Modifier.fillMaxSize().nestedScroll(autoHideConnection), state = list, contentPadding = PaddingValues(start = sidePadding, end = sidePadding, top = if (compactHeight) 8.dp else 16.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                         if (state.busy && entries.isEmpty()) item { LinearProgressIndicator(Modifier.fillMaxWidth(), color = c.accent, trackColor = c.s2) }
                         if (!state.busy && entries.isEmpty() && state.activeRunId == null) item {
                             Column(Modifier.fillMaxWidth().padding(vertical = 56.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -521,7 +592,9 @@ internal fun Conversation(
                         val entryRow: @Composable (ConversationEntry) -> Unit = { entry ->
                             when (entry) {
                                 is ConversationEntry.Message -> if (entry.message.role == "user" && isThreadMoveMessage(entry.message.id, entry.message.linkedSender)) ProseBlock { ThreadMovedDivider(entry.message.linkedSenderEnvironmentId?.let(handoff.machineNames::get)) }
-                                    else MessageRow(entry.message, entry.stacked, showMetadata = entry.message.id in metadataIds)
+                                    else SentMessageReveal(entry.message.role == "user" && (entry.key in newlySentKeys || entry.key in animatedSentKeys), reducedMotion) {
+                                        MessageRow(entry.message, entry.stacked, showMetadata = entry.message.id in metadataIds)
+                                    }
                                 is ConversationEntry.Activities -> if (entry.activities.size == 1 && entry.activities[0].handoffRequest != null) ProseBlock { HandoffRequestCard(entry.activities[0].handoffRequest!!, if (readOnly) HandoffUi(machineNames = handoff.machineNames) else handoff) }
                                 else ProseBlock {
                                     if (entry.isSubagentGroup) SubagentActivityRows(entry.activities, state.subagents, onOpenThread, onOpenAgents)
@@ -548,10 +621,29 @@ internal fun Conversation(
                         items(state.requests, key = { "request:${it.id}" }) { ProseBlock { if (readOnly) ReadOnlyRequestNotice(it) else RequestCard(it, canSend, respond) } }
                         item(key = "bottom") { Spacer(Modifier.height(1.dp)) }
                     }
-                    if (!nearBottom) Surface(onClick = { following = true; scope.launch { list.animateScrollToItem(list.layoutInfo.totalItemsCount - 1) } },
-                        modifier = Modifier.align(Alignment.BottomCenter).padding(12.dp).focusRing(RoundedCornerShape(16.dp)).handPointer(), shape = RoundedCornerShape(16.dp), color = c.s2, contentColor = c.text, border = BorderStroke(1.dp, c.line), shadowElevation = 2.dp) {
-                        Row(Modifier.height(32.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Icon(TfIcons.ChevronDown, null, Modifier.size(16.dp)); Text("Latest", style = TrefoilType.meta.copy(color = c.text))
+                    if (!nearBottom || composerCollapsed) Row(
+                        Modifier.align(Alignment.BottomCenter).padding(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (!nearBottom) Surface(
+                            onClick = { following = true; autoHide = ComposerAutoHideState(); scope.launch { list.animateScrollToItem(list.layoutInfo.totalItemsCount - 1) } },
+                            modifier = Modifier.focusRing(RoundedCornerShape(16.dp)).handPointer(),
+                            shape = RoundedCornerShape(16.dp), color = c.s2, contentColor = c.text, border = BorderStroke(1.dp, c.line), shadowElevation = 2.dp,
+                        ) {
+                            Row(Modifier.height(32.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Icon(TfIcons.ChevronDown, null, Modifier.size(16.dp)); Text("Latest", style = TrefoilType.meta.copy(color = c.text))
+                            }
+                        }
+                        if (composerCollapsed) Surface(
+                            onClick = { autoHide = ComposerAutoHideState(); composerFocusToken++ },
+                            modifier = Modifier.testTag("expand-composer-pill").focusRing(RoundedCornerShape(16.dp)).handPointer(),
+                            shape = RoundedCornerShape(16.dp), color = c.s2, contentColor = c.text, border = BorderStroke(1.dp, c.line), shadowElevation = 2.dp,
+                        ) {
+                            Row(Modifier.height(32.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Icon(TfIcons.Edit, null, Modifier.size(15.dp), tint = if (text.isNotBlank()) c.accent else c.text)
+                                Text(composerPlaceholder(state, draft != null), style = TrefoilType.meta.copy(color = c.text))
+                            }
                         }
                     }
                 } }
@@ -567,12 +659,19 @@ internal fun Conversation(
                         workspace.missing?.takeIf { it.environmentId == state.environment?.id && it.threadId == state.selectedThreadId }?.let { ReadingDock(phoneHorizontal = 12.dp, top = 4.dp) { MissingWorkspaceCard(it, workspace) } }
                     }
                     QuickReplies(state.requests, canSend, respond)
-                    val providerSubagent = thread != null && thread.isProviderNativeSubagentThread()
-                    if (!providerSubagent && onOpenThread != null && sideChats.isNotEmpty()) ReadingDock(phoneHorizontal = 12.dp, top = 4.dp) { SideChatsRow(sideChats, onOpenThread, onDelete = deleteSideChat) }
-                    if (providerSubagent) ReadOnlySubagentBar(thread!!, clock, onOpenParent)
-                    else ConversationComposer(state, draft, text, ::editText, submitted != null, stopPending, onSetRuntimeMode, onSetModel, onSetModelOption, onSetModelFavorite,
-                        stop = interrupt, onSend = { mode -> submit(text, mode) }, canWriteNow = rawState.canWrite, queueBusy = stopKey(state.environment?.id, state.selectedThreadId) in queueOperationKeys, onCancelQueued = onCancelQueued, onSteerQueued = onSteerQueued, onResumeQueue = onResumeQueue, promptSuggestions = promptSuggestions,
-                        sideInFlight = sideChat.inFlight, sideNotice = sideNotice, onStartSideChat = ::startSideChat, sendHeldNotice = WORKSPACE_MISSING_SEND_NOTICE.takeIf { workspaceHold })
+                    AnimatedVisibility(
+                        visible = !composerCollapsed,
+                        enter = if (reducedMotion) EnterTransition.None else expandVertically(tween(220, easing = FastOutSlowInEasing), expandFrom = Alignment.Top) + fadeIn(tween(180, easing = FastOutSlowInEasing)),
+                        exit = if (reducedMotion) ExitTransition.None else shrinkVertically(tween(200, easing = FastOutSlowInEasing), shrinkTowards = Alignment.Top) + fadeOut(tween(140, easing = FastOutLinearInEasing)),
+                    ) {
+                        Column {
+                            if (!providerSubagent && onOpenThread != null && sideChats.isNotEmpty()) ReadingDock(phoneHorizontal = 12.dp, top = 4.dp) { SideChatsRow(sideChats, onOpenThread, onDelete = deleteSideChat) }
+                            if (providerSubagent) ReadOnlySubagentBar(thread!!, clock, onOpenParent)
+                            else ConversationComposer(state, draft, text, ::editText, submitted != null, stopPending, onSetRuntimeMode, onSetModel, onSetModelOption, onSetModelFavorite,
+                                stop = interrupt, onSend = { mode -> submit(text, mode) }, canWriteNow = rawState.canWrite, queueBusy = stopKey(state.environment?.id, state.selectedThreadId) in queueOperationKeys, onCancelQueued = onCancelQueued, onSteerQueued = onSteerQueued, onResumeQueue = onResumeQueue, promptSuggestions = promptSuggestions,
+                                sideInFlight = sideChat.inFlight, sideNotice = sideNotice, onStartSideChat = ::startSideChat, sendHeldNotice = WORKSPACE_MISSING_SEND_NOTICE.takeIf { workspaceHold }, focusRequestToken = composerFocusToken)
+                        }
+                    }
                 }
             }
         }
@@ -677,6 +776,8 @@ internal fun ConversationComposer(
     sideInFlight: Boolean = false, sideNotice: String? = null, onStartSideChat: (String) -> Unit = {},
     /** Non-null holds every send (the primary button except Stop, steering and "Send now" of queued messages) and says why. */
     sendHeldNotice: String? = null,
+    /** Incremented when the collapsed composer pill is tapped to expand and focus the editor. */
+    focusRequestToken: Int = 0,
 ) {
     val c = Tf.colors
     val compactHeight = LocalCompactHeight.current
@@ -730,6 +831,13 @@ internal fun ConversationComposer(
     val scope = rememberCoroutineScope()
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(focusRequestToken) {
+        if (focusRequestToken > 0) {
+            withFrameNanos { }
+            runCatching { focus.requestFocus() }
+            keyboard?.show()
+        }
+    }
     val haptics = LocalHapticFeedback.current
     var dragX by remember { mutableFloatStateOf(0f) }
     // 0 -> 1 while an accepted suggestion turns from ghost colour into the draft's colour.
@@ -862,26 +970,62 @@ private fun FollowUpSegment(label: String, icon: ImageVector, selected: Boolean,
 @Composable
 private fun PrimaryComposerButton(button: ComposerButton, canSteer: Boolean, stop: () -> Unit, onSend: (FollowUpMode?) -> Unit) {
     val c = Tf.colors
+    val reducedMotion = rememberAnimationsOff()
+    val scope = rememberCoroutineScope()
+    val pressScale = remember { Animatable(1f) }
     var menu by remember { mutableStateOf(false) }
-    val (icon, container, content) = when (button.action) {
-        ComposerPrimary.Stop -> Triple(TfIcons.Stop, c.text, c.bg)
-        ComposerPrimary.Steer -> Triple(TfIcons.Steer, c.accent, c.onAccent)
-        ComposerPrimary.Queue -> Triple(TfIcons.Queue, c.accent, c.onAccent)
-        ComposerPrimary.Send -> Triple(TfIcons.Send, c.accent, c.onAccent)
+    val (container, content) = when (button.action) {
+        ComposerPrimary.Stop -> c.text to c.bg
+        ComposerPrimary.Steer -> c.accent to c.onAccent
+        ComposerPrimary.Queue -> c.accent to c.onAccent
+        ComposerPrimary.Send -> c.accent to c.onAccent
     }
+    val animatedContainer by animateColorAsState(container, tween(if (reducedMotion) 0 else 180), label = "composer-btn-bg")
+    val animatedContent by animateColorAsState(content, tween(if (reducedMotion) 0 else 180), label = "composer-btn-fg")
     // The menu only makes sense while a follow-up can be sent: close it when the run ends or writes stop.
     LaunchedEffect(button.offersAlternate, button.enabled) { if (!button.offersAlternate || !button.enabled) menu = false }
     Box {
-        Surface(shape = CircleShape, color = container, contentColor = content,
-            modifier = Modifier.size(if (LocalConversationLayout.current.wide) 48.dp else 44.dp).alpha(if (button.enabled) 1f else .4f)
+        Surface(shape = CircleShape, color = animatedContainer, contentColor = animatedContent,
+            modifier = Modifier.size(if (LocalConversationLayout.current.wide) 48.dp else 44.dp)
+                .graphicsLayer { scaleX = pressScale.value; scaleY = pressScale.value }
+                .alpha(if (button.enabled) 1f else .4f)
                 .semantics { contentDescription = button.action.description; role = Role.Button }
                 .focusRing().handPointer().combinedClickable(
                     enabled = button.enabled,
                     onLongClickLabel = if (button.offersAlternate) "Choose steer or queue" else null,
                     onLongClick = if (button.offersAlternate) ({ menu = true }) else null,
-                    onClick = { if (button.action == ComposerPrimary.Stop) stop() else onSend(button.action.followUp) },
+                    onClick = {
+                        if (!reducedMotion && button.action != ComposerPrimary.Stop) {
+                            scope.launch {
+                                pressScale.snapTo(0.86f)
+                                pressScale.animateTo(1f, spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMedium))
+                            }
+                        }
+                        if (button.action == ComposerPrimary.Stop) stop() else onSend(button.action.followUp)
+                    },
                 )) {
-            Box(contentAlignment = Alignment.Center) { Icon(icon, null, Modifier.size(22.dp)) }
+            Box(contentAlignment = Alignment.Center) {
+                AnimatedContent(
+                    targetState = button.action,
+                    transitionSpec = {
+                        if (reducedMotion) ContentTransform(EnterTransition.None, ExitTransition.None, sizeTransform = null)
+                        else ContentTransform(
+                            targetContentEnter = fadeIn(tween(150, easing = FastOutSlowInEasing)) + scaleIn(tween(170, easing = FastOutSlowInEasing), initialScale = 0.78f),
+                            initialContentExit = fadeOut(tween(100, easing = FastOutLinearInEasing)) + scaleOut(tween(100, easing = FastOutLinearInEasing), targetScale = 0.78f),
+                            sizeTransform = null,
+                        )
+                    },
+                    label = "composer-btn-icon",
+                ) { action ->
+                    val actionIcon = when (action) {
+                        ComposerPrimary.Stop -> TfIcons.Stop
+                        ComposerPrimary.Steer -> TfIcons.Steer
+                        ComposerPrimary.Queue -> TfIcons.Queue
+                        ComposerPrimary.Send -> TfIcons.Send
+                    }
+                    Icon(actionIcon, null, Modifier.size(22.dp))
+                }
+            }
         }
         DropdownMenu(menu && button.offersAlternate && button.enabled, { menu = false }) {
             DropdownMenuItem(text = { Column { Text("Steer message"); Text(if (canSteer) "Redirect the running turn now" else "Not supported by this agent right now", style = MaterialTheme.typography.labelSmall, color = c.muted) } },
