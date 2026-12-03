@@ -4,12 +4,6 @@
  */
 package com.tajchert.trefoil.ui
 
-import android.provider.Settings
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -27,8 +21,6 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -53,26 +45,33 @@ internal fun WorkingTurnHeader(startedAt: Long?) {
     val label = if (startedAt != null) "Working for ${workingTimerLabel(now - startedAt)}" else "Working…"
     Column(Modifier.fillMaxWidth().testTag("working-header")) {
         Row(Modifier.fillMaxWidth().heightIn(min = 32.dp).padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(label, style = WorkRowText.copy(fontFeatureSettings = "tnum"), color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            ShimmerWipeText(
+                text = label,
+                style = WorkRowText.copy(fontFeatureSettings = "tnum"),
+                baseColor = c.muted,
+                highlightColor = c.text.copy(alpha = 0.85f),
+                transitionKey = workingHeaderTransitionKey(label),
+            )
         }
         HorizontalDivider(color = c.line)
     }
 }
 
-/** Trailing live indicator: reasoning glyph and a softly pulsing muted label (static when animations are off). */
+/** Trailing live indicator: reasoning glyph and a shimmering muted label (static when animations are off). */
 @Composable
 internal fun ThinkingRow(label: String) {
     val c = Tf.colors
-    val context = LocalContext.current
-    val reducedMotion = remember(context) {
-        runCatching { Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }.getOrDefault(false)
-    }
-    val pulse = if (reducedMotion) null else rememberInfiniteTransition(label = "thinking")
-        .animateFloat(1f, .45f, infiniteRepeatable(tween(1100), RepeatMode.Reverse), label = "thinking-alpha")
-    Row(Modifier.fillMaxWidth().heightIn(min = 32.dp).testTag("thinking-row").semantics(mergeDescendants = true) {}.padding(vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Icon(TfIcons.Reasoning, null, Modifier.size(16.dp), tint = c.muted.copy(alpha = .7f))
-        Text(label, Modifier.graphicsLayer { alpha = pulse?.value ?: 1f }, style = WorkRowText, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    Box(
+        Modifier.fillMaxWidth().heightIn(min = 32.dp).testTag("thinking-row").semantics(mergeDescendants = true) {}.padding(vertical = 4.dp),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        LiveStatusShimmerRow(
+            snapshot = LiveStatusSnapshot(label = label, icon = TfIcons.Reasoning),
+            style = WorkRowText,
+            baseColor = c.muted,
+            highlightColor = c.text,
+            iconTint = c.muted.copy(alpha = .7f),
+        )
     }
 }
 

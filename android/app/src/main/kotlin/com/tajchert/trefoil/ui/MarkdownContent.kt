@@ -324,15 +324,65 @@ private fun rememberInline(text: String, codeSize: TextUnit = 13.sp, codeBg: Col
 }
 
 @Composable
-internal fun MarkdownContent(text: String, modifier: Modifier = Modifier, streaming: Boolean = false) {
+internal fun MarkdownContent(
+    text: String,
+    modifier: Modifier = Modifier,
+    streaming: Boolean = false,
+    streamingId: String? = null,
+) {
+    val reducedMotion = rememberAnimationsOff()
+    val textAtMount = remember(streamingId) { text }
+    val remounted = remember(streamingId) { streamingId != null && ShownStreamingIds.has(streamingId) }
+    LaunchedEffect(streaming, streamingId) {
+        if (streaming && streamingId != null) ShownStreamingIds.mark(streamingId)
+    }
+
     val nodes = remember(text) { parseMarkdown(text) }
+    val initialNodeCount = remember(streamingId) { if (textAtMount.isEmpty()) 0 else nodes.size }
+    val streamingAnimActive = shouldAnimateStreaming(
+        streaming = streaming,
+        reducedMotion = reducedMotion,
+        remounted = remounted,
+        text = text,
+        textAtMount = textAtMount,
+    )
+
     SelectionContainer(modifier) {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) { nodes.forEach { MdNodeView(it, streaming) } }
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            nodes.forEachIndexed { index, node ->
+                key(index) {
+                    val isNewBlock = index >= initialNodeCount
+                    val isLastBlock = index == nodes.lastIndex
+                    StreamingBlockReveal(animate = streamingAnimActive && isNewBlock) {
+                        MdNodeView(
+                            node = node,
+                            streaming = streaming,
+                            trackTail = streaming && isLastBlock,
+                            tailFadeActive = streamingAnimActive && isLastBlock,
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
 @Composable
-private fun MdNodeView(node: MdNode, streaming: Boolean = false) {
+private fun rememberOptionalTailText(
+    base: AnnotatedString,
+    trackTail: Boolean,
+    tailFadeActive: Boolean,
+    textColor: Color,
+): AnnotatedString =
+    if (trackTail) rememberStreamingAnnotatedString(base, active = tailFadeActive, textColor = textColor) else base
+
+@Composable
+private fun MdNodeView(
+    node: MdNode,
+    streaming: Boolean = false,
+    trackTail: Boolean = false,
+    tailFadeActive: Boolean = false,
+) {
     val c = Tf.colors
     val clipboard = LocalClipboardManager.current
     // Wide column: prose-like nodes read at prose width, start-aligned; code and tables keep the whole column (same start edge).
@@ -347,24 +397,27 @@ private fun MdNodeView(node: MdNode, streaming: Boolean = false) {
                     TfIconButton(Icons.Default.ContentCopy, "Copy code", { clipboard.setText(AnnotatedString(node.text)) }, Modifier.size(if (layout.wide) 48.dp else 36.dp), iconSize = 15.dp, tint = c.muted)
                 }
                 val codeScroll = rememberScrollState()
+                val baseCode = remember(node.text) { AnnotatedString(node.text) }
+                val codeText = rememberOptionalTailText(baseCode, trackTail, tailFadeActive, c.text)
                 // Wide pane: a long line fades out at the edge it can still scroll towards.
-                Text(node.text, Modifier.then(if (layout.wide) Modifier.scrollEdgeFades(codeScroll, c.s1, CodeFadeWidth) else Modifier)
+                Text(codeText, Modifier.then(if (layout.wide) Modifier.scrollEdgeFades(codeScroll, c.s1, CodeFadeWidth) else Modifier)
                     .horizontalScroll(codeScroll).padding(start = 14.dp, end = 14.dp, bottom = 12.dp), style = TrefoilType.code, color = c.text)
             }
         }
         is MdNode.Heading -> {
             val size = when (node.level) { 1 -> 21; 2 -> 19; 3 -> 17; else -> 15 }
-            Text(rememberInline(node.text, (size - 2).sp), prose, style = TrefoilType.message.copy(fontSize = size.sp, lineHeight = (size + 7).sp, fontWeight = FontWeight.SemiBold), color = c.text)
+            val headingText = rememberOptionalTailText(rememberInline(node.text, (size - 2).sp), trackTail, tailFadeActive, c.text)
+            Text(headingText, prose, style = TrefoilType.message.copy(fontSize = size.sp, lineHeight = (size + 7).sp, fontWeight = FontWeight.SemiBold), color = c.text)
         }
-        is MdNode.Paragraph -> Text(rememberInline(node.text), prose, style = TrefoilType.message, color = c.text)
+        is MdNode.Paragraph -> Text(rememberOptionalTailText(rememberInline(node.text), trackTail, tailFadeActive, c.text), prose, style = TrefoilType.message, color = c.text)
         is MdNode.Image -> MarkdownInlineImage(node.alt, node.src, streaming, prose)
         MdNode.Rule -> Box(prose.fillMaxWidth().padding(vertical = 4.dp).height(1.dp).background(c.line))
         is MdNode.Quote -> Row(prose.height(IntrinsicSize.Min)) {
             Box(Modifier.width(3.dp).fillMaxHeight().background(c.line, RoundedCornerShape(2.dp)))
-            Text(rememberInline(node.text), Modifier.padding(start = 12.dp), style = TrefoilType.message, color = c.muted)
+            Text(rememberOptionalTailText(rememberInline(node.text), trackTail, tailFadeActive, c.muted), Modifier.padding(start = 12.dp), style = TrefoilType.message, color = c.muted)
         }
         is MdNode.ListBlock -> Column(prose, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            node.items.forEach { item ->
+            node.items.forEachIndexed { itemIndex, item ->
                 Row(Modifier.padding(start = (item.depth * 20).dp), verticalAlignment = Alignment.Top) {
                     if (item.checked != null) {
                         Box(Modifier.padding(top = 4.dp, end = 8.dp).size(16.dp).clip(RoundedCornerShape(4.dp))
@@ -373,7 +426,15 @@ private fun MdNodeView(node: MdNode, streaming: Boolean = false) {
                             if (item.checked) Icon(Icons.Default.Check, null, Modifier.size(12.dp), tint = c.onAccent)
                         }
                     } else Text(item.marker, Modifier.widthIn(min = 20.dp).padding(end = 4.dp), style = TrefoilType.message, color = c.muted)
-                    Text(rememberInline(item.text), Modifier.weight(1f), style = TrefoilType.message, color = if (item.checked == true) c.muted else c.text)
+                    val itemColor = if (item.checked == true) c.muted else c.text
+                    val isLastItem = itemIndex == node.items.lastIndex
+                    val itemText = rememberOptionalTailText(
+                        base = rememberInline(item.text),
+                        trackTail = trackTail && isLastItem,
+                        tailFadeActive = tailFadeActive && isLastItem,
+                        textColor = itemColor,
+                    )
+                    Text(itemText, Modifier.weight(1f), style = TrefoilType.message, color = itemColor)
                 }
             }
         }

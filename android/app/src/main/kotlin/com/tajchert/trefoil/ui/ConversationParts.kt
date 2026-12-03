@@ -73,12 +73,18 @@ internal fun MessageRow(message: ConversationMessage, stacked: Boolean, showMeta
                 }
             }
         } else {
-            MarkdownContent(message.text, Modifier.fillMaxWidth(), streaming = message.streaming)
+            MarkdownContent(message.text, Modifier.fillMaxWidth(), streaming = message.streaming, streamingId = message.id)
         }
         MessageFileCards(message, cardWidth, excludePaths = inlineImagePaths)
-        if (message.streaming) Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            WorkingSpinner(size = 14.dp)
-            Text("Writing…", style = TrefoilType.meta, color = c.blue)
+        if (message.streaming) {
+            val animationsOff = rememberAnimationsOff()
+            LiveStatusShimmerRow(
+                snapshot = LiveStatusSnapshot(label = "Writing…"),
+                modifier = Modifier.padding(top = 10.dp),
+                style = TrefoilType.meta,
+                baseColor = c.blue,
+                leading = { WorkingSpinner(size = 14.dp, animated = !animationsOff) },
+            )
         } else if (showMetadata) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 val time = messageTime(message.updatedAt ?: message.createdAt)
@@ -126,7 +132,7 @@ private val WorkIcon.vector: ImageVector get() = when (this) {
     WorkIcon.Error -> TfIcons.Alert
 }
 
-/** One 32dp row: icon (or spinner) + single-line label + optional trailing content + small chevron when it toggles something. */
+/** One 26dp row: icon (or spinner) + single-line label + optional trailing content + small chevron when it toggles something. */
 @Composable
 private fun WorkRow(
     icon: ImageVector, iconTint: Color, label: String, labelColor: Color, expanded: Boolean?, onClick: (() -> Unit)?, onClickLabel: String,
@@ -134,20 +140,31 @@ private fun WorkRow(
     trailing: @Composable RowScope.() -> Unit = {},
 ) {
     val c = Tf.colors
-    Row(Modifier.fillMaxWidth().heightIn(min = 32.dp)
+    Row(Modifier.fillMaxWidth().heightIn(min = 26.dp)
         .then(if (onClick != null) Modifier.focusRing().handPointer().clickable(role = Role.Button, onClickLabel = onClickLabel, onClick = onClick) else Modifier)
         .then(if (description != null || (expanded != null && onClick != null)) Modifier.semantics(mergeDescendants = true) {
             description?.let { contentDescription = it }
             if (expanded != null && onClick != null) stateDescription = if (expanded) "Expanded" else "Collapsed"
         } else Modifier)
-        .padding(vertical = 4.dp), verticalAlignment = if (wrapLabel) Alignment.Top else Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        // A wrapped label's icon centres on its first line (18sp line height) rather than the whole block.
-        val iconModifier = if (wrapLabel) Modifier.padding(top = 1.dp).size(16.dp) else Modifier.size(16.dp)
-        if (spinner) WorkingSpinner(size = 16.dp) else Icon(icon, null, iconModifier, tint = iconTint)
+        .padding(vertical = 2.dp), verticalAlignment = if (wrapLabel) Alignment.Top else Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         val style = if (labelWeight != null) WorkRowText.copy(fontWeight = labelWeight) else WorkRowText
-        // Wrapped labels are notices: the whole text is the content, so it stays selectable (e.g. a login command to copy).
-        if (wrapLabel) SelectionContainer(Modifier.weight(1f, fill = false)) { Text(label, style = style, color = labelColor) }
-        else Text(label, Modifier.weight(1f, fill = false), style = style, color = labelColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (spinner && !wrapLabel) {
+            val animationsOff = rememberAnimationsOff()
+            LiveStatusShimmerRow(
+                snapshot = LiveStatusSnapshot(label = label, icon = icon),
+                modifier = Modifier.weight(1f, fill = false),
+                style = style,
+                baseColor = labelColor,
+                leading = { WorkingSpinner(size = 16.dp, animated = !animationsOff) },
+            )
+        } else {
+            // A wrapped label's icon centres on its first line (18sp line height) rather than the whole block.
+            val iconModifier = if (wrapLabel) Modifier.padding(top = 1.dp).size(16.dp) else Modifier.size(16.dp)
+            if (spinner) WorkingSpinner(size = 16.dp, animated = !rememberAnimationsOff()) else Icon(icon, null, iconModifier, tint = iconTint)
+            // Wrapped labels are notices: the whole text is the content, so it stays selectable (e.g. a login command to copy).
+            if (wrapLabel) SelectionContainer(Modifier.weight(1f, fill = false)) { Text(label, style = style, color = labelColor) }
+            else Text(label, Modifier.weight(1f, fill = false), style = style, color = labelColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
         trailing()
         if (expanded != null) Icon(if (expanded) TfIcons.ChevronDown else TfIcons.ChevronRight, null, Modifier.size(14.dp), tint = c.muted)
     }
@@ -169,14 +186,18 @@ internal fun CompletedWork(
             Icon(if (expanded) TfIcons.ChevronDown else TfIcons.ChevronRight, if (expanded) "Collapse completed work" else "Expand completed work", Modifier.size(14.dp), tint = c.muted)
         }
         HorizontalDivider(color = c.line)
-        if (expanded) Column(Modifier.padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            work.entries.forEach { entry ->
+        if (expanded) Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            work.entries.forEachIndexed { index, entry ->
+                val prev = work.entries.getOrNull(index - 1)
+                val extraTop = if (prev != null && (prev is ConversationEntry.Message || entry is ConversationEntry.Message)) 4.dp else 0.dp
                 key(entry.key) {
-                    when (entry) {
-                        is ConversationEntry.Message -> MessageRow(entry.message, false, false)
-                        is ConversationEntry.Activities -> if (entry.isSubagentGroup) SubagentActivityRows(entry.activities, subagents, onOpenThread, onOpenAgents)
-                            else WorkGroup(entry.activities, live = false, canLoadActivity = canLoadActivity, onLoadActivity = onLoadActivity)
-                        is ConversationEntry.HtmlRender, is ConversationEntry.Work -> Unit
+                    Box(if (extraTop > 0.dp) Modifier.padding(top = extraTop) else Modifier) {
+                        when (entry) {
+                            is ConversationEntry.Message -> MessageRow(entry.message, false, false)
+                            is ConversationEntry.Activities -> if (entry.isSubagentGroup) SubagentActivityRows(entry.activities, subagents, onOpenThread, onOpenAgents)
+                                else WorkGroup(entry.activities, live = false, canLoadActivity = canLoadActivity, onLoadActivity = onLoadActivity)
+                            is ConversationEntry.HtmlRender, is ConversationEntry.Work -> Unit
+                        }
                     }
                 }
             }

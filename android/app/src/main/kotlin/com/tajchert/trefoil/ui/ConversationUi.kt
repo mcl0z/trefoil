@@ -55,6 +55,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -98,6 +99,7 @@ import androidx.compose.ui.res.stringResource
 import com.tajchert.trefoil.ui.htmlrender.HtmlRenderCard
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.tajchert.trefoil.R
@@ -592,7 +594,7 @@ internal fun Conversation(
                 CompositionLocalProvider(LocalUriHandler provides timelineUriHandler) { Box(Modifier.weight(1f)) {
                     // Wide: the list spans the pane (scrolling and the scrollbar work anywhere) and centres the reading column with its side padding.
                     val sidePadding = if (layout.wide) layout.contentPadding.dp else 16.dp
-                    LazyColumn(Modifier.fillMaxSize().nestedScroll(autoHideConnection), state = list, contentPadding = PaddingValues(start = sidePadding, end = sidePadding, top = if (compactHeight) 8.dp else 16.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    LazyColumn(Modifier.fillMaxSize().nestedScroll(autoHideConnection), state = list, contentPadding = PaddingValues(start = sidePadding, end = sidePadding, top = if (compactHeight) 8.dp else 16.dp, bottom = 8.dp)) {
                         if (state.busy && entries.isEmpty()) item { LinearProgressIndicator(Modifier.fillMaxWidth(), color = c.accent, trackColor = c.s2) }
                         if (!state.busy && entries.isEmpty() && state.activeRunId == null) item {
                             Column(Modifier.fillMaxWidth().padding(vertical = 56.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -601,37 +603,98 @@ internal fun Conversation(
                                 Text(if (draft != null) "Your first message starts the thread." else "Send a message to get started.", Modifier.padding(top = 6.dp), style = TrefoilType.preview, color = c.muted)
                             }
                         }
-                        val entryRow: @Composable (ConversationEntry) -> Unit = { entry ->
-                            when (entry) {
-                                is ConversationEntry.Message -> if (entry.message.role == "user" && isThreadMoveMessage(entry.message.id, entry.message.linkedSender)) ProseBlock { ThreadMovedDivider(entry.message.linkedSenderEnvironmentId?.let(handoff.machineNames::get)) }
-                                    else SentMessageReveal(newlyAppendedStyles[entry.key] ?: animatedMessageStyles[entry.key], reducedMotion) {
-                                        MessageRow(entry.message, entry.stacked, showMetadata = entry.message.id in metadataIds)
+                        val entryRow: @Composable (ConversationEntry, Dp) -> Unit = { entry, topSpacing ->
+                            val spacingModifier = if (topSpacing > 0.dp && !entry.isInvisibleEmptyWorkGroup()) Modifier.padding(top = topSpacing) else Modifier
+                            Box(spacingModifier) {
+                                when (entry) {
+                                    is ConversationEntry.Message -> if (entry.message.role == "user" && isThreadMoveMessage(entry.message.id, entry.message.linkedSender)) ProseBlock { ThreadMovedDivider(entry.message.linkedSenderEnvironmentId?.let(handoff.machineNames::get)) }
+                                        else SentMessageReveal(newlyAppendedStyles[entry.key] ?: animatedMessageStyles[entry.key], reducedMotion) {
+                                            MessageRow(entry.message, entry.stacked, showMetadata = entry.message.id in metadataIds)
+                                        }
+                                    is ConversationEntry.Activities -> if (entry.activities.size == 1 && entry.activities[0].handoffRequest != null) ProseBlock { HandoffRequestCard(entry.activities[0].handoffRequest!!, if (readOnly) HandoffUi(machineNames = handoff.machineNames) else handoff) }
+                                    else ProseBlock {
+                                        if (entry.isSubagentGroup) SubagentActivityRows(entry.activities, state.subagents, onOpenThread, onOpenAgents)
+                                        else WorkGroup(entry.activities, live = state.activeRunId != null && entry.activities.first().runId == state.activeRunId, canLoadActivity = canLoadActivity, onLoadActivity = onLoadActivity)
                                     }
-                                is ConversationEntry.Activities -> if (entry.activities.size == 1 && entry.activities[0].handoffRequest != null) ProseBlock { HandoffRequestCard(entry.activities[0].handoffRequest!!, if (readOnly) HandoffUi(machineNames = handoff.machineNames) else handoff) }
-                                else ProseBlock {
-                                    if (entry.isSubagentGroup) SubagentActivityRows(entry.activities, state.subagents, onOpenThread, onOpenAgents)
-                                    else WorkGroup(entry.activities, live = state.activeRunId != null && entry.activities.first().runId == state.activeRunId, canLoadActivity = canLoadActivity, onLoadActivity = onLoadActivity)
+                                    is ConversationEntry.HtmlRender -> HtmlRenderRow(entry.activity)
+                                    is ConversationEntry.Work -> ProseBlock { CompletedWork(entry, canLoadActivity, onLoadActivity, subagents = state.subagents, onOpenThread = onOpenThread, onOpenAgents = onOpenAgents) }
                                 }
-                                is ConversationEntry.HtmlRender -> HtmlRenderRow(entry.activity)
-                                is ConversationEntry.Work -> ProseBlock { CompletedWork(entry, canLoadActivity, onLoadActivity, subagents = state.subagents, onOpenThread = onOpenThread, onOpenAgents = onOpenAgents) }
                             }
                         }
-                        if (window.hasEarlier) item(key = LOAD_EARLIER_KEY) { ProseBlock { LoadEarlierTurnsRow(onLoadEarlier) } }
-                        else if (historyRow != null) item(key = LOAD_HISTORY_KEY) { ProseBlock { LoadEarlierHistoryRow(historyRow, history.message, onRetryHistory) } }
+                        if (window.hasEarlier) item(key = LOAD_EARLIER_KEY) { Box(Modifier.padding(bottom = 14.dp)) { ProseBlock { LoadEarlierTurnsRow(onLoadEarlier) } } }
+                        else if (historyRow != null) item(key = LOAD_HISTORY_KEY) { Box(Modifier.padding(bottom = 14.dp)) { ProseBlock { LoadEarlierHistoryRow(historyRow, history.message, onRetryHistory) } } }
                         // The active turn opens with its "Working for" header, right after the prompt that started it.
                         // The window always keeps the header's turn, so its index maps into the visible tail.
                         val headerAt = liveTurn.headerIndex?.minus(window.hiddenCount)?.coerceIn(0, shown.size)
-                        items(if (headerAt == null) shown else shown.subList(0, headerAt), key = { it.key }, contentType = ::timelineContentType) { entryRow(it) }
+                        val shownBefore = if (headerAt == null) shown else shown.subList(0, headerAt)
+                        itemsIndexed(shownBefore, key = { _, it -> it.key }, contentType = { _, it -> timelineContentType(it) }) { index, entry ->
+                            val previous = (index - 1 downTo 0).firstNotNullOfOrNull { i -> shownBefore[i].takeUnless { it.isInvisibleEmptyWorkGroup() } }
+                            entryRow(entry, timelineItemTopSpacingDp(previous, entry))
+                        }
+                        val shownAfter = if (headerAt != null) shown.subList(headerAt, shown.size) else emptyList()
                         if (headerAt != null) {
                             val headerKey = state.activeRunId?.let(::workingHeaderKey)?.takeIf { key -> entries.none { it.key == key } } ?: "working-header"
-                            item(key = headerKey) { ProseBlock { WorkingTurnHeader(turnStartedAt) } }
-                            items(shown.subList(headerAt, shown.size), key = { it.key }, contentType = ::timelineContentType) { entryRow(it) }
+                            val headerTop = if (shownBefore.any { !it.isInvisibleEmptyWorkGroup() }) 14.dp else 0.dp
+                            val headerBottom = if (shownAfter.any { !it.isInvisibleEmptyWorkGroup() } || liveTurn.orphanSubagents.isNotEmpty() || liveTurn.thinkingLabel != null || backgroundWork != null || state.requests.isNotEmpty()) 10.dp else 0.dp
+                            item(key = headerKey) { Box(Modifier.padding(top = headerTop, bottom = headerBottom)) { ProseBlock { WorkingTurnHeader(turnStartedAt) } } }
+                            itemsIndexed(shownAfter, key = { _, it -> it.key }, contentType = { _, it -> timelineContentType(it) }) { index, entry ->
+                                val previous = (index - 1 downTo 0).firstNotNullOfOrNull { i -> shownAfter[i].takeUnless { it.isInvisibleEmptyWorkGroup() } }
+                                entryRow(entry, timelineItemTopSpacingDp(previous, entry))
+                            }
                         }
-                        items(liveTurn.orphanSubagents, key = { "subagent:${it.id}" }) { ProseBlock { SubagentTimelineRow(it, onOpenThread, onOpenAgents) } }
-                        liveTurn.thinkingLabel?.let { label -> item(key = "thinking") { ProseBlock { ThinkingRow(label) } } }
-                        backgroundWork?.let { work -> item(key = "background-work") { ProseBlock { BackgroundWorkRow(work, onOpenThread, onOpenAgents, live = state.canRead && state.connection == ConnectionStatus.Connected) } } }
-                        items(state.requests, key = { "request:${it.id}" }) { ProseBlock { if (readOnly) ReadOnlyRequestNotice(it) else RequestCard(it, canSend, respond) } }
-                        item(key = "bottom") { Spacer(Modifier.height(1.dp)) }
+                        val hasVisibleEntries = shown.any { !it.isInvisibleEmptyWorkGroup() }
+                        val hasVisibleAfter = shownAfter.any { !it.isInvisibleEmptyWorkGroup() }
+                        itemsIndexed(liveTurn.orphanSubagents, key = { _, it -> "subagent:${it.id}" }) { index, agent ->
+                            val top = when {
+                                index > 0 -> 8.dp
+                                hasVisibleAfter -> 10.dp
+                                headerAt != null -> 0.dp // WorkingTurnHeader bottom already provides 10.dp
+                                hasVisibleEntries -> 10.dp
+                                else -> 0.dp
+                            }
+                            Box(if (top > 0.dp) Modifier.padding(top = top) else Modifier) {
+                                ProseBlock { SubagentTimelineRow(agent, onOpenThread, onOpenAgents) }
+                            }
+                        }
+                        liveTurn.thinkingLabel?.let { label ->
+                            val thinkingTop = when {
+                                liveTurn.orphanSubagents.isNotEmpty() -> 8.dp
+                                hasVisibleAfter -> 10.dp
+                                headerAt != null -> 0.dp // WorkingTurnHeader bottom already provides 10.dp
+                                hasVisibleEntries -> 10.dp
+                                else -> 0.dp
+                            }
+                            item(key = "thinking") {
+                                Box(if (thinkingTop > 0.dp) Modifier.padding(top = thinkingTop) else Modifier) {
+                                    ProseBlock { ThinkingRow(label) }
+                                }
+                            }
+                        }
+                        backgroundWork?.let { work ->
+                            val bgTop = when {
+                                liveTurn.thinkingLabel != null || liveTurn.orphanSubagents.isNotEmpty() || hasVisibleAfter -> 12.dp
+                                headerAt != null -> 2.dp // WorkingTurnHeader bottom (10.dp) + 2.dp = 12.dp
+                                hasVisibleEntries -> 14.dp
+                                else -> 0.dp
+                            }
+                            item(key = "background-work") {
+                                Box(if (bgTop > 0.dp) Modifier.padding(top = bgTop) else Modifier) {
+                                    ProseBlock { BackgroundWorkRow(work, onOpenThread, onOpenAgents, live = state.canRead && state.connection == ConnectionStatus.Connected) }
+                                }
+                            }
+                        }
+                        itemsIndexed(state.requests, key = { _, it -> "request:${it.id}" }) { index, request ->
+                            val reqTop = when {
+                                index > 0 || backgroundWork != null || liveTurn.thinkingLabel != null || liveTurn.orphanSubagents.isNotEmpty() || hasVisibleAfter -> 14.dp
+                                headerAt != null -> 4.dp // WorkingTurnHeader bottom (10.dp) + 4.dp = 14.dp
+                                hasVisibleEntries -> 14.dp
+                                else -> 0.dp
+                            }
+                            Box(if (reqTop > 0.dp) Modifier.padding(top = reqTop) else Modifier) {
+                                ProseBlock { if (readOnly) ReadOnlyRequestNotice(request) else RequestCard(request, canSend, respond) }
+                            }
+                        }
+                        item(key = "bottom") { Spacer(Modifier.height(14.dp)) }
                     }
                     val pillEnter = if (reducedMotion) EnterTransition.None else fadeIn(tween(180, easing = ComposerEmphasizedDecelerate)) +
                         scaleIn(spring(dampingRatio = 0.78f, stiffness = 460f), initialScale = 0.88f) +
@@ -1318,3 +1381,27 @@ internal fun LoadEarlierHistoryRow(state: HistoryRowState, message: String?, onC
 
 /** Launching a thread needs the shell (projects, models), not a fresh projection of whichever thread is open. `canWrite` implies it. */
 internal val ClientState.canLaunchThreads: Boolean get() = canWrite || (canWriteThreads && connection == ConnectionStatus.Connected)
+
+private fun ConversationEntry.isCompactToolActivities(): Boolean =
+    this is ConversationEntry.Activities &&
+        !isSubagentGroup &&
+        !(activities.size == 1 && activities[0].handoffRequest != null)
+
+private fun ConversationEntry.isInvisibleEmptyWorkGroup(): Boolean =
+    isCompactToolActivities() && (this as ConversationEntry.Activities).activities.none { it.visibleInGroup() }
+
+/**
+ * Computes the top spacing before [current] when preceded by [previous] in the conversation timeline:
+ * - adjacent non-subagent tool activity groups: `2.dp`
+ * - between a tool/activity group and a message: `10.dp`
+ * - all other adjacent entries (messages, folds, renders, subagent groups): `14.dp`
+ * - leading item (`previous == null`): `0.dp`
+ */
+internal fun timelineItemTopSpacingDp(previous: ConversationEntry?, current: ConversationEntry): Dp {
+    if (previous == null) return 0.dp
+    if (previous.isCompactToolActivities() && current.isCompactToolActivities()) return 2.dp
+    if ((previous is ConversationEntry.Activities && current is ConversationEntry.Message) ||
+        (previous is ConversationEntry.Message && current is ConversationEntry.Activities)
+    ) return 10.dp
+    return 14.dp
+}
