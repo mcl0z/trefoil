@@ -20,6 +20,7 @@ import com.tajchert.trefoil.ui.issues.IssuesUi
 import com.tajchert.trefoil.ui.platform.DesktopWindowMetrics
 import com.tajchert.trefoil.ui.platform.LocalDesktopWindowMetrics
 import com.tajchert.trefoil.ui.pr.PullRequestUi
+import com.tajchert.trefoil.ui.settings.SettingsActions
 
 fun main() {
     val model = DesktopAppModel()
@@ -40,8 +41,9 @@ fun main() {
                         heightDp = maxHeight.value.toInt().coerceAtLeast(480),
                     )
                 }
+                val appearance by model.appearance.collectAsState()
                 CompositionLocalProvider(LocalDesktopWindowMetrics provides metrics) {
-                    TrefoilTheme {
+                    TrefoilTheme(appearance = appearance) {
                         DesktopAppContent(model)
                     }
                 }
@@ -90,6 +92,34 @@ private fun DesktopAppContent(model: DesktopAppModel) {
     val workspaceMissing by model.workspaceRecovery.state.collectAsState()
     val workspaceMoves by model.workspaceMoves.state.collectAsState()
     val mcpSignInState by model.mcpSignIn.state.collectAsState()
+    val appearance by model.appearance.collectAsState()
+    val providerActionBusy by model.providerActionBusy.collectAsState()
+    val settingsNotice by model.settingsNotice.collectAsState()
+    val settingsActions = remember(hideTestFiles, providerActionBusy, settingsNotice) {
+        SettingsActions(
+            onUpdateAppearance = model::updateAppearance,
+            onResetAppearance = model::resetAppearance,
+            keepConnected = false,
+            onKeepConnectedChange = {},
+            agentNotifications = false,
+            onAgentNotificationsChange = {},
+            hideTestFiles = hideTestFiles,
+            onHideTestFilesChange = model::setHideTestFiles,
+            isDesktop = true,
+            onRefreshProviders = model::refreshProviders,
+            onUpdateProvider = model::updateProvider,
+            onUpdateAllProviders = model::updateAllProviders,
+            onUpdateProviderInstance = model::updateProviderInstance,
+            onToggleModelFavorite = model::setModelFavorite,
+            onToggleModelHidden = model::setModelHidden,
+            onUpdateServerSettings = model::updateServerSettings,
+            onSetDefaultRuntimeMode = model::setDefaultRuntimeMode,
+            onRunStorageCleanup = model::runStorageCleanup,
+            providerActionBusy = providerActionBusy,
+            settingsNotice = settingsNotice,
+            appVersionLabel = "v0.28.0-custom.18",
+        )
+    }
 
     val issuesUi = remember(issueList, issueDetail, issueLinkPending, issueStart, issueLinkNotice) {
         IssuesUi(
@@ -262,6 +292,8 @@ private fun DesktopAppContent(model: DesktopAppModel) {
                 onAgentNotificationsChange = {},
                 changes = changesUi,
                 pullRequests = pullRequestUi,
+                appearance = appearance,
+                settingsActions = settingsActions,
             )
         }
     }

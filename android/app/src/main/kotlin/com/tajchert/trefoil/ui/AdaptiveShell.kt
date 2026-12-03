@@ -33,6 +33,7 @@ internal data class ShellActions(
     /** Dev servers and port forwarding; null hides the entry (not connected, or the server does not support it). */
     val onDevServers: (() -> Unit)? = null,
     val onUsage: (() -> Unit)? = null,
+    val onSettings: (() -> Unit)? = null,
     /** Cross-project issue list; null hides the entry (not connected, or the server has no issue support). */
     val onIssues: (() -> Unit)? = null,
     val onDisconnect: (() -> Unit)? = null,
@@ -111,26 +112,28 @@ internal fun ShellMenuButton(state: ClientState, actions: ShellActions, tint: Co
 /** Items of the overflow menu; split out so previews can render them without a popup window. */
 @Composable
 internal fun ColumnScope.ShellMenuItems(state: ClientState, actions: ShellActions, close: () -> Unit) {
-    if (actions.onScreens != null) DropdownMenuItem(text = { Text("Screen sessions") }, enabled = !state.busy,
+    if (actions.onScreens != null) DropdownMenuItem(text = { Text(tr("Screen sessions", "屏幕会话")) }, enabled = !state.busy,
         leadingIcon = { Icon(TfIcons.Screens, null, Modifier.size(20.dp)) }, onClick = { close(); actions.onScreens.invoke() })
-    if (actions.onDevServers != null) DropdownMenuItem(text = { Text("Dev servers") }, enabled = !state.busy,
+    if (actions.onDevServers != null) DropdownMenuItem(text = { Text(tr("Dev servers", "开发服务")) }, enabled = !state.busy,
         leadingIcon = { Icon(TfIcons.Globe, null, Modifier.size(20.dp)) }, onClick = { close(); actions.onDevServers.invoke() })
-    if (actions.onIssues != null) DropdownMenuItem(text = { Text("Issues") }, enabled = !state.busy,
+    if (actions.onIssues != null) DropdownMenuItem(text = { Text(tr("Issues", "议题")) }, enabled = !state.busy,
         leadingIcon = { Icon(TfIcons.Issues, null, Modifier.size(20.dp)) }, onClick = { close(); actions.onIssues.invoke() })
-    if (actions.onUsage != null) DropdownMenuItem(text = { Text("Limits & usage") },
+    if (actions.onUsage != null) DropdownMenuItem(text = { Text(tr("Limits & usage", "额度与用量")) },
         leadingIcon = { Icon(TfIcons.Gauge, null, Modifier.size(20.dp)) }, onClick = { close(); actions.onUsage.invoke() })
-    DropdownMenuItem(text = { Text("Machines") }, leadingIcon = { Icon(TfIcons.Desktop, null, Modifier.size(20.dp)) },
+    if (actions.onSettings != null) DropdownMenuItem(text = { Text(tr("Settings", "设置")) },
+        leadingIcon = { Icon(TfIcons.Settings, null, Modifier.size(20.dp)) }, onClick = { close(); actions.onSettings.invoke() })
+    DropdownMenuItem(text = { Text(tr("Machines", "设备列表")) }, leadingIcon = { Icon(TfIcons.Desktop, null, Modifier.size(20.dp)) },
         onClick = { close(); actions.onMachines() })
-    DropdownMenuItem(text = { Text("Connect machine") }, enabled = !state.busy, leadingIcon = { Icon(TfIcons.Plus, null, Modifier.size(20.dp)) },
+    DropdownMenuItem(text = { Text(tr("Connect machine", "连接新设备")) }, enabled = !state.busy, leadingIcon = { Icon(TfIcons.Plus, null, Modifier.size(20.dp)) },
         onClick = { close(); actions.onConnectMachine() })
     if (actions.onKeepConnectedChange != null || actions.onAgentNotificationsChange != null) HorizontalDivider(Modifier.padding(vertical = 4.dp))
-    if (actions.onKeepConnectedChange != null) DropdownMenuItem(text = { Text("Keep connected in background") },
+    if (actions.onKeepConnectedChange != null) DropdownMenuItem(text = { Text(tr("Keep connected in background", "后台保持连接")) },
         trailingIcon = { Checkbox(checked = actions.keepConnected, onCheckedChange = null) },
         onClick = { close(); actions.onKeepConnectedChange.invoke(!actions.keepConnected) })
-    if (actions.onAgentNotificationsChange != null) DropdownMenuItem(text = { Text("Notify about agent activity") },
+    if (actions.onAgentNotificationsChange != null) DropdownMenuItem(text = { Text(tr("Notify about agent activity", "开启代理通知")) },
         trailingIcon = { Checkbox(checked = actions.agentNotifications, onCheckedChange = null) },
         onClick = { close(); actions.onAgentNotificationsChange.invoke(!actions.agentNotifications) })
-    if (actions.onDisconnect != null) DropdownMenuItem(text = { Text("Disconnect machine") },
+    if (actions.onDisconnect != null) DropdownMenuItem(text = { Text(tr("Disconnect machine", "断开设备连接")) },
         leadingIcon = { Icon(TfIcons.Disconnect, null, Modifier.size(20.dp)) }, onClick = { close(); actions.onDisconnect.invoke() })
 }
 

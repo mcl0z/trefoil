@@ -166,6 +166,20 @@ data class ProviderInstance(
     val displayName: String? = null, val accentColor: String? = null, val enabled: Boolean = true,
     /** Server `ServerProvider.usageLimits`; null when the provider reports none. Last good value is kept by the server. */
     val usageLimits: ProviderUsageLimits? = null,
+    val status: String? = null,
+    val installed: Boolean? = null,
+    val version: String? = null,
+    val authStatus: String? = null,
+    val authLabel: String? = null,
+    val message: String? = null,
+    val checkedAt: String? = null,
+    val updateAvailable: Boolean = false,
+    val latestVersion: String? = null,
+    val updateActionLabel: String? = null,
+    val updateCommand: String? = null,
+    val updateStatus: String? = null,
+    val updateMessage: String? = null,
+    val isDefault: Boolean = false,
 )
 data class Question(val id: String, val title: String, val options: List<String> = emptyList(), val multiple: Boolean = false, val required: Boolean = true)
 data class RuntimeRequest(val id: String, val title: String, val detail: String = "", val questions: List<Question> = emptyList(), val canApprove: Boolean = true)
@@ -247,6 +261,15 @@ data class ThreadDraft(
     val issueLink: ThreadIssueLink? = null,
 )
 enum class ConnectionStatus { Disconnected, Connecting, Connected, Reconnecting, Error }
+/** Server-wide settings mirrored from `ServerConfig.settings` and `settingsUpdated`. */
+data class ServerSettingsState(
+    val promptSuggestionsEnabled: Boolean = false,
+    val enableProviderUpdateChecks: Boolean = true,
+    val continueThreadsAfterServerUpdate: Boolean = false,
+    val autoResumeLimitedThreads: Boolean = false,
+    val snoozeLimitedThreads: Boolean = false,
+    val enablePreviewTunnel: Boolean? = null,
+)
 data class ClientState(
     val environment: SavedEnvironment? = null,
     val connection: ConnectionStatus = ConnectionStatus.Disconnected,
@@ -378,6 +401,10 @@ data class ClientState(
     val hostPressure: HostPressure? = null,
     /** Server-paged older history of the selected thread; see [ThreadHistoryState] and [TrefoilClient.loadEarlierHistory]. */
     val threadHistory: ThreadHistoryState = ThreadHistoryState(),
+    /** Session grants `access:write` scope. */
+    val canWriteAccess: Boolean = false,
+    /** Live server settings mirrored from config snapshot and `settingsUpdated`. */
+    val serverSettings: ServerSettingsState = ServerSettingsState(),
 )
 
 /** State of the selected thread's server history paging (`GET /api/orchestration/threads/{id}/history`). */
@@ -553,6 +580,18 @@ interface TrefoilClient {
     suspend fun setModelOption(id: String, value: Any) { error("Model option changes are unavailable") }
     /** Stars or unstars one model with `server.updateSettings` `setModelFavorites`; never replayed after a disconnect. */
     suspend fun setModelFavorite(key: ModelKey, favorite: Boolean) { error("Favourites are unavailable") }
+    /** Refreshes provider statuses and model catalogs from the server (`server.refreshProviders`). */
+    suspend fun refreshProviders(refreshModels: Boolean = true, reloadSecrets: Boolean = true, instanceId: String? = null) {}
+    /** Runs a server-managed provider CLI update (`server.updateProvider`). */
+    suspend fun updateProvider(driver: String, instanceId: String? = null, targetVersion: String? = null) {}
+    /** Patches server settings (`server.updateSettings`). */
+    suspend fun updateServerSettings(patch: Map<String, Any?>) {}
+    /** Updates a provider instance's display name, accent color, or enabled state via `server.updateSettings` `providerInstanceMutation`. */
+    suspend fun updateProviderInstance(instanceId: String, displayName: String? = null, accentColor: String? = null, enabled: Boolean? = null) {}
+    /** Hides or unhides one model via `server.updateSettings` `setModelsHidden`. */
+    suspend fun setModelHidden(key: ModelKey, hidden: Boolean) {}
+    /** Triggers server storage cleanup (`server.runStorageCleanup`) and returns a summary string, or null if unsupported. */
+    suspend fun runStorageCleanup(): String? = null
     /**
      * Reads historical cost/token usage of the connected environment (`server.getUsageSummary`).
      * [awaitRefresh] false asks for a provisional answer (`provisional: true`, served from a 60 s cache); true always

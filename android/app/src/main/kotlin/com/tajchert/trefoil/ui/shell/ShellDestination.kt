@@ -11,7 +11,7 @@ import com.tajchert.trefoil.ui.canLaunchThreads
  * [Screens] and [Servers] belong to one environment and fall back to [Threads] when the environment changes.
  * [Machines] is only a destination while connected; without an environment Machines owns the window anyway.
  */
-internal enum class ShellDestination { Threads, Screens, Servers, Usage, Machines, Issues;
+internal enum class ShellDestination { Threads, Screens, Servers, Usage, Machines, Issues, Settings;
     /** Destinations scoped to the environment they were opened for. */
     val environmentScoped: Boolean get() = this == Screens || this == Servers || this == Issues
 }
@@ -40,6 +40,7 @@ internal fun shellBack(
     panelDocked: Boolean = false, besideRail: Boolean = false, inspectorOpen: Boolean = false, issueDetailOpen: Boolean = false,
 ): ShellBack? = when {
     destination == ShellDestination.Usage -> ShellBack.ToThreads
+    destination == ShellDestination.Settings -> ShellBack.ToThreads
     destination == ShellDestination.Machines -> if (connected) ShellBack.ToThreads else null
     // Issues: a pushed detail (single pane: a phone, or a hinged window) returns to the list first, then the list returns to Threads. The
     // caller passes issueDetailOpen = false while two flat panes keep the detail beside the list, so Back leaves the destination.

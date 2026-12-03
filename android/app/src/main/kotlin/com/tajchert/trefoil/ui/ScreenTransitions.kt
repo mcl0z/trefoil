@@ -20,7 +20,7 @@ import androidx.compose.ui.Alignment
 import kotlin.math.roundToInt
 
 /** Destinations hosted outside the thread list and conversation. */
-internal enum class SecondaryRoute { Usage, Machines, DevServers, Issues, Screens }
+internal enum class SecondaryRoute { Usage, Machines, DevServers, Issues, Screens, Settings }
 
 /** Top-level shell layout states switched inside [TrefoilApp]'s main content area. */
 internal sealed interface ShellRoute {
@@ -94,7 +94,9 @@ internal fun resolveSecondaryRoute(
     showDevServers: Boolean,
     showIssues: Boolean,
     showScreens: Boolean,
+    showSettings: Boolean = false,
 ): SecondaryRoute? = when {
+    showSettings -> SecondaryRoute.Settings
     showUsage -> SecondaryRoute.Usage
     machines -> SecondaryRoute.Machines
     showDevServers -> SecondaryRoute.DevServers

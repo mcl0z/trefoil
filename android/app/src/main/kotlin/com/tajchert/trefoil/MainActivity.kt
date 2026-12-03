@@ -41,6 +41,7 @@ import com.tajchert.trefoil.ui.PromptSuggestionUi
 import com.tajchert.trefoil.ui.SideChatUi
 import com.tajchert.trefoil.ui.ThreadWorkspaceUi
 import com.tajchert.trefoil.ui.TrefoilApp
+import com.tajchert.trefoil.ui.settings.SettingsActions
 import com.tajchert.trefoil.ui.ConversationExtrasUi
 import com.tajchert.trefoil.ui.LocalConversationExtras
 import com.tajchert.trefoil.ui.LocalMcpSignIn
@@ -303,6 +304,34 @@ class MainActivity : ComponentActivity() {
                     onSearchThreadMessages = model::searchThreadMessages,
                 )
             }
+            val appearance by model.appearance.collectAsStateWithLifecycle()
+            val providerActionBusy by model.providerActionBusy.collectAsStateWithLifecycle()
+            val settingsNotice by model.settingsNotice.collectAsStateWithLifecycle()
+            val settingsActions = remember(keepConnected, agentNotifications, hideTestFiles, providerActionBusy, settingsNotice) {
+                SettingsActions(
+                    onUpdateAppearance = model::updateAppearance,
+                    onResetAppearance = model::resetAppearance,
+                    keepConnected = keepConnected,
+                    onKeepConnectedChange = ::onKeepConnectedChange,
+                    agentNotifications = agentNotifications,
+                    onAgentNotificationsChange = ::onAgentNotificationsChange,
+                    hideTestFiles = hideTestFiles,
+                    onHideTestFilesChange = model::setHideTestFiles,
+                    isDesktop = false,
+                    onRefreshProviders = model::refreshProviders,
+                    onUpdateProvider = model::updateProvider,
+                    onUpdateAllProviders = model::updateAllProviders,
+                    onUpdateProviderInstance = model::updateProviderInstance,
+                    onToggleModelFavorite = model::setModelFavorite,
+                    onToggleModelHidden = model::setModelHidden,
+                    onUpdateServerSettings = model::updateServerSettings,
+                    onSetDefaultRuntimeMode = model::setDefaultRuntimeMode,
+                    onRunStorageCleanup = model::runStorageCleanup,
+                    providerActionBusy = providerActionBusy,
+                    settingsNotice = settingsNotice,
+                    appVersionLabel = "v0.28.0-custom.18",
+                )
+            }
             ProvideWindowFold { CompositionLocalProvider(LocalMcpSignIn provides mcpSignInUi, LocalConversationExtras provides conversationExtrasUi) { TrefoilApp(
                 onThreadShown = model::setThreadShown,
                 onHtmlPreviewTheme = model::setHtmlPreviewTheme,
@@ -396,6 +425,8 @@ class MainActivity : ComponentActivity() {
                 onAgentNotificationsChange = ::onAgentNotificationsChange,
                 changes = changesUi,
                 pullRequests = pullRequestUi,
+                appearance = appearance,
+                settingsActions = settingsActions,
             ) } }
         }
     }

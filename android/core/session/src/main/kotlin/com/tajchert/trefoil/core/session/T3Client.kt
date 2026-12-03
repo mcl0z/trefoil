@@ -178,6 +178,8 @@ class T3Client(
     private var serverPreferences = ModelPreferences()
     /** Favourite changes sent on this connection and not answered yet, oldest first: shown optimistically, never resent. */
     private val pendingFavorites = mutableListOf<FavoriteChange>()
+    /** Hidden model changes sent on this connection and not answered yet, oldest first. */
+    private val pendingHiddenModels = mutableListOf<HiddenModelChange>()
     private var serverBrowser = false
     private var browserScreensFresh = false
     private var deviceScreensFresh = false
@@ -334,7 +336,7 @@ class T3Client(
         val current = state.value
         current.environment?.id?.let { id ->
             environmentStates.remove(id)
-            environmentStates[id] = current.copy(canWrite = false, canWriteThreads = false, canWriteSettings = false, canWriteSourceControl = false, pullRequestsSupported = false, pullRequestChecksSupported = false, canRead = false, shellLive = false, canReadUsage = false, queuedMessages = emptyList(), queueHeld = false, canSteer = false, canStop = false, busy = false, error = null, screens = ScreenCatalog(), localServers = LocalServerCatalog(), portForwards = emptyList(), promptSuggestion = null, inspector = null, sideChatsSupported = false, threadWorkspaceMovesSupported = false, threadHandoffSupported = false, hostPressure = null, canManageProviders = false, usageAccessAnswers = null)
+            environmentStates[id] = current.copy(canWrite = false, canWriteThreads = false, canWriteSettings = false, canWriteAccess = false, canWriteSourceControl = false, pullRequestsSupported = false, pullRequestChecksSupported = false, canRead = false, shellLive = false, canReadUsage = false, queuedMessages = emptyList(), queueHeld = false, canSteer = false, canStop = false, busy = false, error = null, screens = ScreenCatalog(), localServers = LocalServerCatalog(), portForwards = emptyList(), promptSuggestion = null, inspector = null, sideChatsSupported = false, threadWorkspaceMovesSupported = false, threadHandoffSupported = false, hostPressure = null, canManageProviders = false, usageAccessAnswers = null, serverSettings = ServerSettingsState())
             evictRetained()
         }
     }
@@ -660,7 +662,7 @@ class T3Client(
             projection = JsonObject(emptyMap())
             // The inspector's stream ended with the old connection; a reconnect to the same environment keeps its stale rows.
             val staleInspector = state.value.inspector?.takeIf { state.value.environment?.id == environment.id }?.copy(ready = false)
-            update { retained.copy(inspector = staleInspector, sideChatsSupported = false, threadWorkspaceMovesSupported = false, threadHandoffSupported = false, hostPressure = null, canManageProviders = false, usageAccessAnswers = null, environment = environment, connection = ConnectionStatus.Connecting, canWrite = false, canWriteThreads = false, canWriteSettings = false, canWriteSourceControl = false, pullRequestsSupported = false, pullRequestChecksSupported = false, modelPreferences = ModelPreferences(), canRead = false, shellLive = false, canReadUsage = false, queuedMessages = emptyList(), queueHeld = false, canSteer = false, canStop = false, busy = false, error = null, settlementUndo = null, threadActionsConfigured = false, activeRoute = null,
+            update { retained.copy(inspector = staleInspector, sideChatsSupported = false, threadWorkspaceMovesSupported = false, threadHandoffSupported = false, hostPressure = null, canManageProviders = false, usageAccessAnswers = null, environment = environment, connection = ConnectionStatus.Connecting, canWrite = false, canWriteThreads = false, canWriteSettings = false, canWriteAccess = false, canWriteSourceControl = false, pullRequestsSupported = false, pullRequestChecksSupported = false, modelPreferences = ModelPreferences(), serverSettings = ServerSettingsState(), canRead = false, shellLive = false, canReadUsage = false, queuedMessages = emptyList(), queueHeld = false, canSteer = false, canStop = false, busy = false, error = null, settlementUndo = null, threadActionsConfigured = false, activeRoute = null,
                 localServers = LocalServerCatalog(), previewTunnelSetting = null, previewTunnelDisabled = false, portForwards = emptyList(), promptSuggestion = null) }
         }
         // Set once the session check succeeded: any later failure is [ConnectFailure.AfterSession].
@@ -677,6 +679,7 @@ class T3Client(
                 (session["permissions"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull },
                 (session["scopes"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty())
             val mayWriteSourceControl = permissions?.any { (it as? JsonPrimitive)?.contentOrNull == "source-control:write" } == true
+            val mayWriteAccess = permissions?.any { (it as? JsonPrimitive)?.contentOrNull == "access:write" } == true
             val ticket = if (environment.id in legacyTicketEnvironments) {
                 ticketRequest("/api/auth/websocket-ticket")
             } else {
@@ -770,6 +773,7 @@ class T3Client(
             val providers = providerInstances(config)
             val endpoints = directEndpointHints(config)
             val suggestions = promptSuggestionsSetting(config["settings"] as? JsonObject)
+            val parsedServerSettings = parseServerSettings(config["settings"] as? JsonObject)
             beforeConnectPublished?.invoke()
             synchronized(lifecycleLock) {
                 check(epoch == generation) { "Connection was cancelled" }
@@ -784,7 +788,7 @@ class T3Client(
                 update { it.copy(canManageProviders = mayManageProviders, usageAccessAnswers = settingsProviderInstances?.let(::usageAccessAnswers)) }
                 // An early shell synchronized before its origin was known has a checkpoint without its cursor.
                 if (shellSynced) checkpointShell(marker = false)
-                update { it.copy(connection = ConnectionStatus.Connected, threadActionsConfigured = true, activeRoute = route, canReadUsage = mayReadUsage, models = models, providers = providers, providerCommands = commands, defaultRuntimeMode = defaultMode, defaultModelSelection = defaultModel, projectDefaults = projectDefaults, modelPreferences = preferences, threadStopSupported = threadStop, sideChatsSupported = sideChats, threadWorkspaceMovesSupported = workspaceMoves, issuesSupported = issues, issueLinkedThreadsSupported = issueLinkedThreads, pullRequestsSupported = pullRequestsCapable, pullRequestChecksSupported = pullRequestChecksCapable, threadHandoffSupported = handoffSupported, canWriteSourceControl = mayWriteSourceControl, previewTunnelSetting = tunnel.capability, previewTunnelDisabled = tunnel.disabled,
+                update { it.copy(connection = ConnectionStatus.Connected, threadActionsConfigured = true, activeRoute = route, canReadUsage = mayReadUsage, models = models, providers = providers, providerCommands = commands, defaultRuntimeMode = defaultMode, defaultModelSelection = defaultModel, projectDefaults = projectDefaults, modelPreferences = preferences, serverSettings = parsedServerSettings, threadStopSupported = threadStop, sideChatsSupported = sideChats, threadWorkspaceMovesSupported = workspaceMoves, issuesSupported = issues, issueLinkedThreadsSupported = issueLinkedThreads, pullRequestsSupported = pullRequestsCapable, pullRequestChecksSupported = pullRequestChecksCapable, threadHandoffSupported = handoffSupported, canWriteSourceControl = mayWriteSourceControl, canWriteAccess = mayWriteAccess, previewTunnelSetting = tunnel.capability, previewTunnelDisabled = tunnel.disabled,
                     selectedModel = it.selectedModel?.let { selected -> models.firstOrNull { m -> m.instanceId == selected.instanceId && m.model == selected.model } ?: selected }) }
                 // Route hints (a second config snapshot and the link-state read) would compete with the snapshot on a slow
                 // link; they wait for the shell's synchronized marker.
@@ -896,8 +900,8 @@ class T3Client(
         if (!configPublished) { earlyConfigEvents += event; return }
         streamProviders(event, configProviders)?.let(::applyConfigProviders)
         when (event.string("type")) {
-            "settingsUpdated" -> ((event["payload"] as? JsonObject)?.get("settings") as? JsonObject)?.let { applyTunnelConfig(tunnelConfig.withSettings(it)); applyModelPreferences(it); applyPromptSuggestionsSetting(promptSuggestionsSetting(it)) }
-            "snapshot" -> (event["config"] as? JsonObject)?.let { applyTunnelConfig(tunnelConfig.withConfig(it)); applyModelPreferences(it["settings"] as? JsonObject); applyPromptSuggestionsSetting(promptSuggestionsSetting(it["settings"] as? JsonObject)); parseHostPressure(it["hostPressure"])?.let(::applyHostPressure) }
+            "settingsUpdated" -> ((event["payload"] as? JsonObject)?.get("settings") as? JsonObject)?.let { applyTunnelConfig(tunnelConfig.withSettings(it)); applyModelPreferences(it); applyPromptSuggestionsSetting(promptSuggestionsSetting(it)); applyServerSettings(it) }
+            "snapshot" -> (event["config"] as? JsonObject)?.let { applyTunnelConfig(tunnelConfig.withConfig(it)); applyModelPreferences(it["settings"] as? JsonObject); applyPromptSuggestionsSetting(promptSuggestionsSetting(it["settings"] as? JsonObject)); applyServerSettings(it["settings"] as? JsonObject); parseHostPressure(it["hostPressure"])?.let(::applyHostPressure) }
             "hostPressureUpdated" -> parseHostPressure(event["payload"])?.let(::applyHostPressure)
         }
         if (event.string("type") != "snapshot") return
@@ -917,6 +921,34 @@ class T3Client(
         val commands = catalogProviderCommands(providers)
         update { it.copy(models = models, providers = instances, providerCommands = commands,
             selectedModel = it.selectedModel?.let { selected -> models.firstOrNull { m -> m.instanceId == selected.instanceId && m.model == selected.model } ?: selected }) }
+    }
+
+    private fun mergeProviders(existing: List<JsonObject>, incoming: List<JsonObject>): List<JsonObject> {
+        if (incoming.isEmpty()) return existing
+        if (existing.isEmpty()) return incoming
+        val byId = incoming.associateBy { it.string("instanceId") }
+        val merged = existing.map { byId[it.string("instanceId")] ?: it }.toMutableList()
+        val seen = existing.mapTo(mutableSetOf()) { it.string("instanceId") }
+        for (item in incoming) {
+            if (item.string("instanceId") !in seen) merged += item
+        }
+        return merged
+    }
+
+    /** Adopts [ServerSettingsState] and new-thread defaults from server [settings]. Caller holds [lifecycleLock]. */
+    private fun applyServerSettings(settings: JsonObject?) {
+        if (settings == null) return
+        val next = parseServerSettings(settings, state.value.serverSettings)
+        val defaultMode = RuntimeMode.fromWire(settings.string("defaultRuntimeMode"))
+        val (defaultModel, projDefaults) = newThreadDefaults(settings)
+        update {
+            it.copy(
+                serverSettings = next,
+                defaultRuntimeMode = defaultMode ?: it.defaultRuntimeMode,
+                defaultModelSelection = if ("defaultModelSelection" in settings) defaultModel else it.defaultModelSelection,
+                projectDefaults = if ("projectSettingsOverrides" in settings) projDefaults else it.projectDefaults,
+            )
+        }
     }
 
     /**
@@ -950,12 +982,17 @@ class T3Client(
         val answers = settingsProviderInstances?.let(::usageAccessAnswers)
         if (state.value.usageAccessAnswers != answers) update { it.copy(usageAccessAnswers = answers) }
     }
-    /** Publishes [serverPreferences] with the [pendingFavorites] on top. Caller holds [lifecycleLock]. */
+    /** Publishes [serverPreferences] with [pendingFavorites] and [pendingHiddenModels] on top. Caller holds [lifecycleLock]. */
     private fun publishModelPreferences() {
         val favorites = pendingFavorites.fold(serverPreferences.favorites) { list, change ->
             if (!change.favorite) list - change.key else if (change.key in list) list else list + change.key
         }
-        val shown = serverPreferences.copy(favorites = favorites)
+        val hiddenModels = pendingHiddenModels.fold(serverPreferences.hiddenModels) { map, change ->
+            val current = map[change.key.instanceId].orEmpty()
+            val updated = if (change.hidden) current + change.key.model else current - change.key.model
+            if (updated.isEmpty()) map - change.key.instanceId else map + (change.key.instanceId to updated)
+        }
+        val shown = serverPreferences.copy(favorites = favorites, hiddenModels = hiddenModels)
         if (state.value.modelPreferences != shown) update { it.copy(modelPreferences = shown) }
     }
 
@@ -1257,8 +1294,8 @@ class T3Client(
         resetRoute()
         resetScreens()
         stopPortForwards()
-        undoPlan = null; pendingModelSelections = null; serverPreferences = ModelPreferences(); pendingFavorites.clear()
-        update { it.copy(connection =ConnectionStatus.Error, canWrite = false, canWriteThreads = false, canWriteSettings = false, canWriteSourceControl = false, pullRequestsSupported = false, pullRequestChecksSupported = false, modelPreferences = ModelPreferences(), canRead = false, shellLive = false, canReadUsage = false, queuedMessages = emptyList(), queueHeld = false, canSteer = false, canStop = false, busy = false, error = message, threadActionsConfigured = false, settlementUndo = null, activeRoute = null, sideChatsSupported = false, threadWorkspaceMovesSupported = false, threadHandoffSupported = false, hostPressure = null, issuesSupported = false, issueLinkedThreadsSupported = false, canManageProviders = false, usageAccessAnswers = null) }
+        undoPlan = null; pendingModelSelections = null; serverPreferences = ModelPreferences(); pendingFavorites.clear(); pendingHiddenModels.clear()
+        update { it.copy(connection =ConnectionStatus.Error, canWrite = false, canWriteThreads = false, canWriteSettings = false, canWriteAccess = false, canWriteSourceControl = false, pullRequestsSupported = false, pullRequestChecksSupported = false, modelPreferences = ModelPreferences(), serverSettings = ServerSettingsState(), canRead = false, shellLive = false, canReadUsage = false, queuedMessages = emptyList(), queueHeld = false, canSteer = false, canStop = false, busy = false, error = message, threadActionsConfigured = false, settlementUndo = null, activeRoute = null, sideChatsSupported = false, threadWorkspaceMovesSupported = false, threadHandoffSupported = false, hostPressure = null, issuesSupported = false, issueLinkedThreadsSupported = false, canManageProviders = false, usageAccessAnswers = null) }
         pending.values.forEach { it.completeExceptionally(IllegalStateException(message)) }; pending.clear()
         streams.clear(); heartbeat?.cancel(); stopReplyWatch(); socket?.cancel(); socket = null
         pullRequestSessionLost()
@@ -1289,8 +1326,8 @@ class T3Client(
         resetRoute()
         resetScreens()
         stopPortForwards()
-        undoPlan = null; pendingModelSelections = null; serverPreferences = ModelPreferences(); pendingFavorites.clear()
-        update { it.copy(connection =ConnectionStatus.Disconnected, canWrite = false, canWriteThreads = false, canWriteSettings = false, canWriteSourceControl = false, pullRequestsSupported = false, pullRequestChecksSupported = false, modelPreferences = ModelPreferences(), canRead = false, shellLive = false, canReadUsage = false, queuedMessages = emptyList(), queueHeld = false, canSteer = false, canStop = false, busy = false, error = reason ?: it.error, threadActionsConfigured = false, settlementUndo = null, activeRoute = null, sideChatsSupported = false, threadWorkspaceMovesSupported = false, threadHandoffSupported = false, hostPressure = null, issuesSupported = false, issueLinkedThreadsSupported = false, canManageProviders = false, usageAccessAnswers = null) }
+        undoPlan = null; pendingModelSelections = null; serverPreferences = ModelPreferences(); pendingFavorites.clear(); pendingHiddenModels.clear()
+        update { it.copy(connection =ConnectionStatus.Disconnected, canWrite = false, canWriteThreads = false, canWriteSettings = false, canWriteAccess = false, canWriteSourceControl = false, pullRequestsSupported = false, pullRequestChecksSupported = false, modelPreferences = ModelPreferences(), serverSettings = ServerSettingsState(), canRead = false, shellLive = false, canReadUsage = false, queuedMessages = emptyList(), queueHeld = false, canSteer = false, canStop = false, busy = false, error = reason ?: it.error, threadActionsConfigured = false, settlementUndo = null, activeRoute = null, sideChatsSupported = false, threadWorkspaceMovesSupported = false, threadHandoffSupported = false, hostPressure = null, issuesSupported = false, issueLinkedThreadsSupported = false, canManageProviders = false, usageAccessAnswers = null) }
     }
 
     private fun usageEnvironment(): SavedEnvironment {
@@ -3146,6 +3183,231 @@ class T3Client(
             }
         }
     }
+    /** One hidden-model change; compared by identity, so two equal changes in flight stay separate. */
+    private class HiddenModelChange(val key: ModelKey, val hidden: Boolean)
+
+    override suspend fun refreshProviders(refreshModels: Boolean, reloadSecrets: Boolean, instanceId: String?) {
+        val epoch = synchronized(lifecycleLock) {
+            check(socket != null && state.value.connection == ConnectionStatus.Connected) { "Connect before refreshing providers" }
+            generation
+        }
+        val payload = buildJsonObject {
+            put("refreshModels", refreshModels)
+            put("reloadSecrets", reloadSecrets)
+            if (instanceId != null) put("instanceId", instanceId)
+        }
+        val reply = rpc("server.refreshProviders", payload, epoch).jsonObject
+        val returned = reply.objects("providers")
+        synchronized(lifecycleLock) {
+            if (epoch == generation && returned.isNotEmpty()) {
+                applyConfigProviders(mergeProviders(configProviders, returned))
+            }
+        }
+    }
+
+    override suspend fun updateProvider(driver: String, instanceId: String?, targetVersion: String?): Unit = mutating {
+        val epoch = synchronized(lifecycleLock) {
+            check(socket != null && state.value.connection == ConnectionStatus.Connected) { "Connect before updating a provider" }
+            check(state.value.canManageProviders) { "This session cannot manage providers" }
+            generation
+        }
+        val payload = buildJsonObject {
+            put("provider", driver)
+            if (instanceId != null) put("instanceId", instanceId)
+            if (targetVersion != null) put("targetVersion", targetVersion)
+        }
+        val reply = try {
+            rpc(
+                "server.updateProvider",
+                payload,
+                epoch,
+                guard = { state.value.canManageProviders && state.value.connection == ConnectionStatus.Connected },
+                timeoutMillis = maxOf(requestTimeoutMillis, 120_000L),
+            ).jsonObject
+        } catch (error: ServerRejected) {
+            val reason = error.error?.string("reason")?.takeIf { it.isNotBlank() }
+                ?: error.error?.string("message")?.takeIf { it.isNotBlank() }
+                ?: error.reason?.reason?.takeIf { it.isNotBlank() }
+            throw IllegalStateException(reason ?: "Provider update failed", error)
+        }
+        val returned = reply.objects("providers")
+        synchronized(lifecycleLock) {
+            if (epoch == generation && returned.isNotEmpty()) {
+                applyConfigProviders(mergeProviders(configProviders, returned))
+            }
+        }
+    }
+
+    override suspend fun updateServerSettings(patch: Map<String, Any?>): Unit = mutating {
+        val epoch = synchronized(lifecycleLock) {
+            check(socket != null && state.value.connection == ConnectionStatus.Connected) { "Connect before changing settings" }
+            check(state.value.canWriteSettings) { "This session cannot change server settings" }
+            generation
+        }
+        val patchJson = buildJsonObject { patch.forEach { (k, v) -> put(k, anyToJsonElement(v)) } }
+        val payload = buildJsonObject { put("patch", patchJson) }
+        val reply = rpc(
+            "server.updateSettings",
+            payload,
+            epoch,
+            guard = { state.value.canWriteSettings && state.value.connection == ConnectionStatus.Connected },
+        )
+        val replyObj = reply as? JsonObject
+        synchronized(lifecycleLock) {
+            if (epoch == generation) {
+                val updatedSettings = if (replyObj != null && replyObj.isNotEmpty()) JsonObject(patchJson + replyObj) else patchJson
+                if ("enablePreviewTunnel" in updatedSettings) applyTunnelConfig(tunnelConfig.withSettings(updatedSettings))
+                if ("promptSuggestionsEnabled" in updatedSettings) applyPromptSuggestionsSetting(promptSuggestionsSetting(updatedSettings))
+                applyServerSettings(updatedSettings)
+                applyModelPreferences(updatedSettings)
+            }
+        }
+    }
+
+    override suspend fun updateProviderInstance(instanceId: String, displayName: String?, accentColor: String?, enabled: Boolean?): Unit = mutating {
+        val (epoch, mergedInstance) = synchronized(lifecycleLock) {
+            check(socket != null && state.value.connection == ConnectionStatus.Connected) { "Connect before changing provider settings" }
+            check(state.value.canManageProviders || state.value.canWriteSettings) { "This session cannot change provider settings" }
+            val saved = settingsProviderInstances?.get(instanceId)
+            val driver = (saved?.get("driver") as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+                ?: state.value.providers.firstOrNull { it.instanceId == instanceId }?.driver
+                ?: configProviders.firstOrNull { it.string("instanceId") == instanceId }?.string("driver")?.takeIf { it.isNotBlank() }
+                ?: instanceId
+            val merged = buildJsonObject {
+                if (saved != null) {
+                    saved.forEach { (key, value) ->
+                        if ((key == "displayName" && displayName != null) ||
+                            (key == "accentColor" && accentColor != null) ||
+                            (key == "enabled" && enabled != null)
+                        ) return@forEach
+                        put(key, value)
+                    }
+                    if ("driver" !in saved) put("driver", driver)
+                } else {
+                    put("driver", driver)
+                }
+                if (displayName != null) {
+                    val trimmed = displayName.trim()
+                    if (trimmed.isNotEmpty()) put("displayName", trimmed)
+                }
+                if (accentColor != null) {
+                    val trimmed = accentColor.trim()
+                    if (trimmed.isNotEmpty()) put("accentColor", trimmed)
+                }
+                if (enabled != null) {
+                    put("enabled", enabled)
+                }
+            }
+            generation to merged
+        }
+        val payload = buildJsonObject {
+            put("patch", JsonObject(emptyMap()))
+            put("providerInstanceMutation", buildJsonObject {
+                put("operation", "upsert")
+                put("instanceId", instanceId)
+                put("instance", mergedInstance)
+            })
+        }
+        val reply = rpc(
+            "server.updateSettings",
+            payload,
+            epoch,
+            guard = { (state.value.canManageProviders || state.value.canWriteSettings) && state.value.connection == ConnectionStatus.Connected },
+        )
+        synchronized(lifecycleLock) {
+            if (epoch == generation) {
+                val replyInstances = (reply as? JsonObject)
+                    ?.takeIf { "providerInstances" in it }
+                    ?.let(::providerInstanceSettings)
+                settingsProviderInstances = replyInstances
+                    ?: (settingsProviderInstances.orEmpty() + (instanceId to mergedInstance))
+                publishUsageAccess()
+                val updatedProviders = state.value.providers.map { existing ->
+                    if (existing.instanceId != instanceId) existing
+                    else existing.copy(
+                        displayName = if (displayName != null) displayName.trim().takeIf { it.isNotEmpty() } else existing.displayName,
+                        accentColor = if (accentColor != null) accentColor.trim().takeIf { it.isNotEmpty() } else existing.accentColor,
+                        enabled = enabled ?: existing.enabled,
+                    )
+                }
+                if (updatedProviders != state.value.providers) {
+                    update { it.copy(providers = updatedProviders) }
+                }
+            }
+        }
+    }
+
+    override suspend fun setModelHidden(key: ModelKey, hidden: Boolean): Unit = mutating {
+        val notSent = "Wait for a fresh connection before changing hidden models"
+        val (epoch, change) = synchronized(lifecycleLock) {
+            check(state.value.canWriteSettings) { notSent }
+            val change = HiddenModelChange(key, hidden)
+            pendingHiddenModels += change
+            publishModelPreferences()
+            generation to change
+        }
+        val payload = buildJsonObject {
+            put("patch", buildJsonObject {
+                put("setModelsHidden", buildJsonArray {
+                    add(buildJsonObject {
+                        put("provider", key.instanceId)
+                        put("model", key.model)
+                        put("hidden", hidden)
+                    })
+                })
+            })
+        }
+        try {
+            rpc("server.updateSettings", payload, epoch, guard = { state.value.canWriteSettings })
+            synchronized(lifecycleLock) {
+                if (epoch == generation) {
+                    pendingHiddenModels.remove(change)
+                    val current = serverPreferences.hiddenModels[key.instanceId].orEmpty()
+                    val updated = if (hidden) current + key.model else current - key.model
+                    val nextMap = if (updated.isEmpty()) serverPreferences.hiddenModels - key.instanceId
+                    else serverPreferences.hiddenModels + (key.instanceId to updated)
+                    serverPreferences = serverPreferences.copy(hiddenModels = nextMap)
+                    publishModelPreferences()
+                }
+            }
+        } catch (error: Exception) {
+            synchronized(lifecycleLock) {
+                if (epoch == generation && pendingHiddenModels.remove(change)) publishModelPreferences()
+            }
+            if (error is CancellationException) throw error
+            throw IllegalStateException(when (error) {
+                is CommandNotSent -> notSent
+                is ServerRejected -> "T3 rejected the hidden model change. Try again."
+                else -> "The hidden model change was not confirmed."
+            }, error)
+        }
+    }
+
+    override suspend fun runStorageCleanup(): String? {
+        val epoch = synchronized(lifecycleLock) {
+            check(socket != null && state.value.connection == ConnectionStatus.Connected) { "Connect before running storage cleanup" }
+            check(state.value.canWriteSettings) { "This session cannot run storage cleanup" }
+            generation
+        }
+        val reply = rpc(
+            "server.runStorageCleanup",
+            JsonObject(emptyMap()),
+            epoch,
+            guard = { state.value.canWriteSettings && state.value.connection == ConnectionStatus.Connected },
+            timeoutMillis = maxOf(requestTimeoutMillis, 120_000L),
+        )
+        val report = reply as? JsonObject ?: return null
+        val counts = report["counts"] as? JsonObject
+        val removed = (counts?.get("removed") as? JsonPrimitive)?.longOrNull ?: 0L
+        val kept = (counts?.get("kept") as? JsonPrimitive)?.longOrNull ?: 0L
+        val failed = (counts?.get("failed") as? JsonPrimitive)?.longOrNull ?: 0L
+        val bytesFreed = (report["bytesFreed"] as? JsonPrimitive)?.longOrNull ?: 0L
+        if (counts == null && report["bytesFreed"] == null) return "Cleanup completed"
+        val bytesLabel = formatCleanupBytes(bytesFreed)
+        return if (failed > 0L) "$removed removed, $kept kept, $failed failed ($bytesLabel freed)"
+        else "$removed removed, $kept kept ($bytesLabel freed)"
+    }
+
     /** A thread model selection compared by value: instance, model, and explicit options. */
     private data class ModelSelection(val instanceId: String, val model: String, val options: ModelOptionValues)
     /**
@@ -3443,7 +3705,7 @@ class T3Client(
         if (environmentStates[id]?.shellLoaded == true) return false
         val base = (if (shown) current else environmentStates[id]) ?: ClientState()
         val restored = base.copy(projects = shell.projects, threads = shell.threads, shellLoaded = true, shellLive = false,
-            canWrite = false, canWriteThreads = false, canWriteSettings = false, canWriteSourceControl = false, pullRequestsSupported = false, pullRequestChecksSupported = false, canRead = false, canReadUsage = false, busy = false, promptSuggestion = null, hostPressure = null, canManageProviders = false, usageAccessAnswers = null)
+            canWrite = false, canWriteThreads = false, canWriteSettings = false, canWriteAccess = false, canWriteSourceControl = false, pullRequestsSupported = false, pullRequestChecksSupported = false, canRead = false, canReadUsage = false, busy = false, promptSuggestion = null, hostPressure = null, canManageProviders = false, usageAccessAnswers = null)
         if (shown) mutable.value = restored
         environmentStates.remove(id)
         environmentStates[id] = restored
@@ -3747,6 +4009,44 @@ internal const val SHELL_REFRESH_STALE_LINK_MS = 30_000L
 /** Server setting `promptSuggestionsEnabled`; only a JSON `true` counts (older servers omit it and lack the method). */
 internal fun promptSuggestionsSetting(settings: JsonObject?): Boolean =
     (settings?.get("promptSuggestionsEnabled") as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull == true
+
+/** Parses [ServerSettingsState] from server `settings` JSON, keeping [fallback] for any omitted or non-matching field. */
+internal fun parseServerSettings(settings: JsonObject?, fallback: ServerSettingsState = ServerSettingsState()): ServerSettingsState {
+    if (settings == null) return fallback
+    fun bool(key: String, default: Boolean): Boolean =
+        (settings[key] as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull ?: default
+    val previewTunnel = (settings["enablePreviewTunnel"] as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull
+        ?: fallback.enablePreviewTunnel
+    return ServerSettingsState(
+        promptSuggestionsEnabled = bool("promptSuggestionsEnabled", fallback.promptSuggestionsEnabled),
+        enableProviderUpdateChecks = bool("enableProviderUpdateChecks", fallback.enableProviderUpdateChecks),
+        continueThreadsAfterServerUpdate = bool("continueThreadsAfterServerUpdate", fallback.continueThreadsAfterServerUpdate),
+        autoResumeLimitedThreads = bool("autoResumeLimitedThreads", fallback.autoResumeLimitedThreads),
+        snoozeLimitedThreads = bool("snoozeLimitedThreads", fallback.snoozeLimitedThreads),
+        enablePreviewTunnel = previewTunnel,
+    )
+}
+
+private fun anyToJsonElement(value: Any?): JsonElement = when (value) {
+    null -> JsonNull
+    is JsonElement -> value
+    is Boolean -> JsonPrimitive(value)
+    is Number -> JsonPrimitive(value)
+    is String -> JsonPrimitive(value)
+    is Map<*, *> -> buildJsonObject {
+        value.forEach { (k, v) -> if (k != null) put(k.toString(), anyToJsonElement(v)) }
+    }
+    is Iterable<*> -> buildJsonArray { value.forEach { add(anyToJsonElement(it)) } }
+    is Array<*> -> buildJsonArray { value.forEach { add(anyToJsonElement(it)) } }
+    else -> JsonPrimitive(value.toString())
+}
+
+private fun formatCleanupBytes(bytes: Long): String = when {
+    bytes < 1024L -> "$bytes B"
+    bytes < 1024L * 1024L -> "${bytes / 1024L} KB"
+    bytes < 1024L * 1024L * 1024L -> String.format(java.util.Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
+    else -> String.format(java.util.Locale.US, "%.1f GB", bytes / (1024.0 * 1024.0 * 1024.0))
+}
 
 /** Capability `environment.capabilities.htmlPreviewTheme`: only a JSON `true` means the server has `subscribeHtmlPreviewTheme`. */
 internal fun htmlPreviewThemeCapability(config: JsonObject): Boolean =

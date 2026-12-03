@@ -72,4 +72,5 @@ internal fun detailPaneTitle(destination: ShellDestination, conversationTitle: S
         ShellDestination.Usage -> "Usage"
         ShellDestination.Machines -> "Machines"
         ShellDestination.Issues -> "Issues"
+        ShellDestination.Settings -> "Settings"
     }

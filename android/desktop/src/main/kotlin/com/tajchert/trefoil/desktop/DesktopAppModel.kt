@@ -12,6 +12,7 @@ import com.tajchert.trefoil.security.EnvironmentStore
 import com.tajchert.trefoil.security.EnvironmentWrites
 import com.tajchert.trefoil.ui.*
 import com.tajchert.trefoil.ui.AttachmentUploadProgress as UiAttachmentUploadProgress
+import com.tajchert.trefoil.ui.settings.ClientAppearanceSettings
 import com.tajchert.trefoil.ui.platform.platformElapsedRealtime
 import com.tajchert.trefoil.ui.platform.platformOpenExternalUrl
 import com.tajchert.trefoil.ui.ports.PortForwardCoordinator
@@ -78,6 +79,156 @@ internal class DesktopAppModel(
     val sshLogin: StateFlow<SshConnectionInput?> = _sshLogin.asStateFlow()
     private val _hideTestFiles = MutableStateFlow(prefs.hideTestFiles)
     val hideTestFiles: StateFlow<Boolean> = _hideTestFiles.asStateFlow()
+    private val _appearance = MutableStateFlow(loadAppearanceSettings())
+    val appearance: StateFlow<ClientAppearanceSettings> = _appearance.asStateFlow()
+    private val _providerActionBusy = MutableStateFlow<Set<String>>(emptySet())
+    val providerActionBusy: StateFlow<Set<String>> = _providerActionBusy.asStateFlow()
+    private val _settingsNotice = MutableStateFlow<String?>(null)
+    val settingsNotice: StateFlow<String?> = _settingsNotice.asStateFlow()
+
+    private fun loadAppearanceSettings(): ClientAppearanceSettings {
+        val keys = listOf("themeMode", "language", "uiFont", "codeFont", "fontScale", "codeFontSizeSp", "chatWidth", "timestampFormat", "sideThreadOpenMode")
+        val map = buildMap {
+            for (k in keys) prefs.getString("appearance_$k")?.let { put(k, it) }
+        }
+        return ClientAppearanceSettings.fromWireMap(map)
+    }
+
+    fun updateAppearance(next: ClientAppearanceSettings) {
+        _appearance.value = next
+        next.toWireMap().forEach { (k, v) -> prefs.setString("appearance_$k", v) }
+    }
+
+    fun resetAppearance() = updateAppearance(ClientAppearanceSettings())
+
+    fun refreshProviders() {
+        val busyKey = "refresh_all"
+        if (busyKey in _providerActionBusy.value) return
+        scope.launch {
+            _settingsNotice.value = null
+            _providerActionBusy.update { it + busyKey }
+            try {
+                client.refreshProviders(refreshModels = true, reloadSecrets = true)
+                _settingsNotice.value = l10n("Provider status refreshed.", "供应商状态已刷新。")
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                _settingsNotice.value = e.message ?: l10n("Could not refresh providers.", "刷新供应商状态失败。")
+            } finally {
+                _providerActionBusy.update { it - busyKey }
+            }
+        }
+    }
+
+    fun updateProvider(driver: String, instanceId: String?, targetVersion: String?) {
+        val busyKey = instanceId ?: driver
+        if (busyKey in _providerActionBusy.value) return
+        scope.launch {
+            _settingsNotice.value = null
+            _providerActionBusy.update { it + busyKey }
+            try {
+                mutationsInFlight.tracked { client.updateProvider(driver, instanceId, targetVersion) }
+                _settingsNotice.value = l10n("Provider update triggered.", "已触发供应商更新。")
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                _settingsNotice.value = e.message ?: l10n("Could not update provider.", "更新供应商失败。")
+            } finally {
+                _providerActionBusy.update { it - busyKey }
+            }
+        }
+    }
+
+    fun updateAllProviders() {
+        val updatable = state.value.providers.filter { it.updateAvailable }
+        if (updatable.isEmpty()) return
+        val busyKey = "update_all"
+        if (busyKey in _providerActionBusy.value) return
+        scope.launch {
+            _settingsNotice.value = null
+            _providerActionBusy.update { it + busyKey }
+            var failures = 0
+            try {
+                for (provider in updatable) {
+                    val key = provider.instanceId.ifBlank { provider.driver }
+                    _providerActionBusy.update { it + key }
+                    try {
+                        mutationsInFlight.tracked {
+                            client.updateProvider(provider.driver, provider.instanceId.takeIf { it.isNotBlank() }, provider.latestVersion)
+                        }
+                    } catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { failures++ }
+                    finally { _providerActionBusy.update { it - key } }
+                }
+                _settingsNotice.value = if (failures == 0) {
+                    l10n("Updated ${updatable.size} providers.", "已更新 ${updatable.size} 个供应商。")
+                } else {
+                    l10n("Updated with $failures failure(s).", "更新完成，其中 $failures 项失败。")
+                }
+            } finally {
+                _providerActionBusy.update { it - busyKey }
+            }
+        }
+    }
+
+    fun updateProviderInstance(instanceId: String, displayName: String?, accentColor: String?, enabled: Boolean?) {
+        scope.launch {
+            _settingsNotice.value = null
+            _providerActionBusy.update { it + instanceId }
+            try {
+                mutationsInFlight.tracked { client.updateProviderInstance(instanceId, displayName, accentColor, enabled) }
+                _settingsNotice.value = l10n("Provider settings saved.", "供应商配置已保存。")
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                _settingsNotice.value = e.message ?: l10n("Could not update provider.", "保存供应商配置失败。")
+            } finally {
+                _providerActionBusy.update { it - instanceId }
+            }
+        }
+    }
+
+    fun setModelHidden(key: ModelKey, hidden: Boolean) {
+        scope.launch {
+            _settingsNotice.value = null
+            try {
+                mutationsInFlight.tracked { client.setModelHidden(key, hidden) }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                _settingsNotice.value = e.message ?: l10n("Could not update model visibility.", "更新模型显隐失败。")
+            }
+        }
+    }
+
+    fun updateServerSettings(patch: Map<String, Any?>) {
+        scope.launch {
+            _settingsNotice.value = null
+            try {
+                mutationsInFlight.tracked { client.updateServerSettings(patch) }
+                _settingsNotice.value = l10n("Server settings updated.", "服务端设置已同步。")
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                _settingsNotice.value = e.message ?: l10n("Could not update server settings.", "更新服务端设置失败。")
+            }
+        }
+    }
+
+    fun setDefaultRuntimeMode(mode: RuntimeMode) = updateServerSettings(mapOf("defaultRuntimeMode" to mode.wire))
+
+    fun runStorageCleanup() {
+        val busyKey = "storage_cleanup"
+        if (busyKey in _providerActionBusy.value) return
+        scope.launch {
+            _settingsNotice.value = null
+            _providerActionBusy.update { it + busyKey }
+            try {
+                val summary = mutationsInFlight.tracked { client.runStorageCleanup() }
+                _settingsNotice.value = summary ?: l10n("Storage cleanup complete.", "服务端存储清理完成。")
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                _settingsNotice.value = e.message ?: l10n("Storage cleanup failed.", "存储清理失败。")
+            } finally {
+                _providerActionBusy.update { it - busyKey }
+            }
+        }
+    }
 
     val usageController = UsageController(scope, { client })
     val usage = usageController.state

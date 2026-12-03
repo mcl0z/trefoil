@@ -132,6 +132,10 @@ import com.tajchert.trefoil.ui.adaptive.handPointer
 import com.tajchert.trefoil.ui.adaptive.focusRing
 import com.tajchert.trefoil.ui.platform.PlatformBackHandler
 import com.tajchert.trefoil.ui.platform.rememberPlatformBackAction
+import com.tajchert.trefoil.ui.settings.ClientAppearanceSettings
+import com.tajchert.trefoil.ui.settings.SettingsActions
+import com.tajchert.trefoil.ui.settings.SettingsScreen
+import com.tajchert.trefoil.ui.settings.SideThreadOpenMode
 
 /** Detail-pane bottom insets: the composer rides above the navigation bar and the keyboard. */
 private val BottomBarsAndIme @Composable get() = WindowInsets.navigationBars.union(WindowInsets.ime).only(WindowInsetsSides.Bottom)
@@ -233,8 +237,10 @@ fun TrefoilApp(
     onOpenIssue: ((ThreadIssueLink) -> Unit)? = null,
     // The issue list and detail; the defaults leave the Issues destination without data (previews, tests).
     issues: IssuesUi = IssuesUi(),
+    appearance: ClientAppearanceSettings = ClientAppearanceSettings(),
+    settingsActions: SettingsActions = SettingsActions(),
 ) {
-    TrefoilTheme {
+    TrefoilTheme(appearance = appearance) {
         val conversationState = rememberSaveableStateHolder()
         // Folded timelines of recently shown threads, for this environment only (memory only; see TimelineFoldMemo).
         val timelineFolds = remember(state.environment?.id) { TimelineFoldMemo() }
@@ -450,6 +456,7 @@ fun TrefoilApp(
             // Offline the screen shows cached limits; only a connection that can read usage fetches (the effect above covers a later connect).
             onIssues = if (issuesAvailable) ({ issueDetailOpen = false; navigate(ShellDestination.Issues) }) else null,
             onUsage = if (connected) ({ usageTab = 0; navigate(ShellDestination.Usage); if (state.canReadUsage) onOpenUsage() }) else null,
+            onSettings = { navigate(ShellDestination.Settings) },
             onDisconnect = if (connected) ({ onDisconnect(); navigate(ShellDestination.Machines); showThread = false }) else null,
             keepConnected = keepConnected,
             onKeepConnectedChange = onKeepConnectedChange,
@@ -627,7 +634,8 @@ fun TrefoilApp(
                     val child = state.threads.firstOrNull { it.id == id }
                     val isSideThread = (child?.sideThreadKind() != null && child.parentThreadId == state.selectedThreadId) ||
                         state.subagents.any { it.childThreadId == id && (it.threadId == state.selectedThreadId || it.threadId.isBlank()) }
-                    if (canDock && connected && hasConversation && draft == null && isSideThread) {
+                    val preferPanel = appearance.sideThreadOpenMode != SideThreadOpenMode.Main
+                    if (preferPanel && canDock && connected && hasConversation && draft == null && isSideThread) {
                         showAgents = false
                         inspectorFrom = if (docked) panelTab?.takeIf { it != SidePanelTab.Thread }?.name ?: inspectorFrom else null
                         inspectorThreadId = id; inspectorParent = state.selectedThreadId
@@ -909,6 +917,7 @@ fun TrefoilApp(
                     showDevServers = browserHosted || (showPorts && portsAvailable),
                     showIssues = showIssues,
                     showScreens = showScreens,
+                    showSettings = destination == ShellDestination.Settings,
                 )
                 val shellRoute = resolveShellRoute(
                     issuesTwoPane = issuesTwoPane,
@@ -959,6 +968,14 @@ fun TrefoilApp(
                             if (!screenFullscreen) ConnectionBanner(state, onReconnect)
                             screensSurface(Modifier.weight(1f))
                         }
+                        SecondaryRoute.Settings -> SettingsScreen(
+                            state = state,
+                            appearance = appearance,
+                            actions = settingsActions,
+                            onBack = { navigate(if (connected) ShellDestination.Threads else ShellDestination.Machines) },
+                            showBack = !besideRail,
+                            modifier = m.windowInsetsPadding(WindowInsets.systemBars),
+                        )
                     }
                 }
                 // A destination beside the rail is the detail pane of the TalkBack order, named after the destination.

@@ -135,6 +135,8 @@ internal fun ShellNavigationRail(model: ShellNavModel, modifier: Modifier = Modi
                 if (entries.usage) NavigationRailItem(model.selected(ShellDestination.Usage), { model.actions.onUsage?.invoke() }, colors = colors,
                     icon = { UsageIcon(model.limitPercent, model.selected(ShellDestination.Usage)) }, label = { RailLabel(tr("Usage", "用量")) },
                     modifier = Modifier.semantics { stateDescription = limitChipDescription(model.limitPercent) })
+                if (model.actions.onSettings != null) NavigationRailItem(model.selected(ShellDestination.Settings), { model.actions.onSettings.invoke() }, colors = colors,
+                    icon = { Icon(TfIcons.Settings, null, Modifier.size(22.dp)) }, label = { RailLabel(tr("Settings", "设置")) })
             }
             HorizontalDivider(Modifier.width(32.dp).padding(bottom = 4.dp), color = c.line)
             MachineSwitcher(model)
@@ -315,6 +317,7 @@ internal fun ShellDrawerSheet(model: ShellNavModel, drawerState: DrawerState, cl
             if (entries.issues) DrawerItem(tr("Issues", "议题"), TfIcons.Issues, model.selected(ShellDestination.Issues), entries.issuesEnabled, colors, go(model.actions.onIssues))
             if (entries.usage) DrawerItem(tr("Usage", "用量"), TfIcons.Gauge, model.selected(ShellDestination.Usage), true, colors, go(model.actions.onUsage),
                 badge = model.limitPercent?.let { p -> { Text("$p%", style = TrefoilType.meta, color = limitSeverity(p).color(c)) } }, state = limitChipDescription(model.limitPercent))
+            if (model.actions.onSettings != null) DrawerItem(tr("Settings", "设置"), TfIcons.Settings, model.selected(ShellDestination.Settings), true, colors, go(model.actions.onSettings))
             HorizontalDivider(Modifier.padding(vertical = 8.dp), color = c.line)
             Text(tr("Machines", "设备"), style = TrefoilType.meta, color = c.muted, modifier = Modifier.padding(start = 16.dp, top = 4.dp, bottom = 4.dp).semantics { heading() })
             MachineMenuItems(model, close)
