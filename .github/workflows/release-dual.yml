@@ -58,8 +58,9 @@ jobs:
         with:
           gradle-home-cache-cleanup: true
       - name: Build Windows Portable & MSI
+        shell: bash
         working-directory: android
-        run: ./gradlew :desktop:createDistributable :desktop:packageMsi --no-daemon -Dkotlin.daemon.jvm.options=-Xmx4g
+        run: ./gradlew :desktop:createDistributable :desktop:packageMsi --no-daemon "-Dkotlin.daemon.jvm.options=-Xmx4g"
       - name: Package Windows Portable ZIP
         shell: pwsh
         run: |
