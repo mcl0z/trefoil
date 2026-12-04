@@ -318,6 +318,12 @@ class TrefoilViewModel internal constructor(
 
     fun resetAppearance() = updateAppearance(ClientAppearanceSettings())
 
+    fun setTodoBarTucked(tucked: Boolean) {
+        if (_appearance.value.todoBarTucked != tucked) {
+            updateAppearance(_appearance.value.copy(todoBarTucked = tucked))
+        }
+    }
+
     fun refreshProviders() {
         val busyKey = "refresh_all"
         if (busyKey in _providerActionBusy.value) return

@@ -968,7 +968,14 @@ internal fun Conversation(
                         }
                     }
                     val dockedTodoList = dockedTodo?.todoList
-                    var todoTucked by rememberSaveable(state.environment?.id, state.selectedThreadId, dockedTodoList?.planId) { mutableStateOf(false) }
+                    val appearance = com.tajchert.trefoil.ui.settings.LocalClientAppearance.current
+                    val onSetTodoTucked = LocalConversationExtras.current.onSetTodoBarTucked
+                    var localTodoTucked by rememberSaveable { mutableStateOf(appearance.todoBarTucked) }
+                    val todoTucked = if (onSetTodoTucked != null) appearance.todoBarTucked else localTodoTucked
+                    fun setTodoTucked(tucked: Boolean) {
+                        localTodoTucked = tucked
+                        onSetTodoTucked?.invoke(tucked)
+                    }
                     AnimatedVisibility(
                         visible = !composerCollapsed,
                         enter = if (reducedMotion) EnterTransition.None else expandVertically(tween(260, easing = ComposerEmphasizedDecelerate), expandFrom = Alignment.Top) +
@@ -1000,7 +1007,7 @@ internal fun Conversation(
                                     ReadingDock(phoneHorizontal = 12.dp, top = 4.dp) {
                                         DockedTodoProgressBar(
                                             todoList = dockedTodoList,
-                                            onTuck = if (!providerSubagent) ({ todoTucked = true }) else null,
+                                            onTuck = if (!providerSubagent) ({ setTodoTucked(true) }) else null,
                                             hasBorderPills = showTodoWorkTimer || showTodoAgents,
                                             borderPills = if (showTodoWorkTimer || showTodoAgents) {
                                                 {
@@ -1037,7 +1044,7 @@ internal fun Conversation(
                                         agentsRunning = composerAgentsRunning,
                                         onOpenAgents = onOpenAgents,
                                         tuckedTodo = if (draft == null && todoTucked) dockedTodoList else null,
-                                        onUntuckTodo = { todoTucked = false })
+                                        onUntuckTodo = { setTodoTucked(false) })
                                 }
                             }
                         }

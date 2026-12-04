@@ -117,7 +117,7 @@ private fun DesktopAppContent(model: DesktopAppModel) {
             onRunStorageCleanup = model::runStorageCleanup,
             providerActionBusy = providerActionBusy,
             settingsNotice = settingsNotice,
-            appVersionLabel = "v0.28.0-custom.30",
+            appVersionLabel = "v0.28.0-custom.31",
         )
     }
 
@@ -187,6 +187,7 @@ private fun DesktopAppContent(model: DesktopAppModel) {
             onRespondChildApproval = model::respondChildApproval,
             observeCommandOutput = model::observeCommandOutput,
             onForceStopThread = model::forceStopThread,
+            onSetTodoBarTucked = model::setTodoBarTucked,
             resolveRollbackTarget = model::resolveRollbackTarget,
             onRollbackCheckpoint = model::rollbackCheckpoint,
             onEditQueuedMessage = model::editQueued,

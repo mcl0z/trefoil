@@ -43,6 +43,7 @@ data class ConversationExtrasUi(
     val onRespondChildApproval: (suspend (childThreadId: String, requestId: String, decision: String, feedback: String?) -> Result<Unit>)? = null,
     val observeCommandOutput: ((threadId: String, itemId: String) -> Flow<LiveCommandOutput>)? = null,
     val onForceStopThread: (suspend (threadId: String, runId: String?) -> Result<String>)? = null,
+    val onSetTodoBarTucked: ((Boolean) -> Unit)? = null,
     val resolveRollbackTarget: ((ConversationMessage) -> RollbackTarget?)? = null,
     val onRollbackCheckpoint: (suspend (RollbackTarget, Boolean) -> Result<Unit>)? = null,
     val onEditQueuedMessage: ((runId: String, newText: String) -> Unit)? = null,

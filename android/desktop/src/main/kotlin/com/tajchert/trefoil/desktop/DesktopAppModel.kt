@@ -87,7 +87,7 @@ internal class DesktopAppModel(
     val settingsNotice: StateFlow<String?> = _settingsNotice.asStateFlow()
 
     private fun loadAppearanceSettings(): ClientAppearanceSettings {
-        val keys = listOf("themeMode", "language", "uiFont", "codeFont", "fontScale", "codeFontSizeSp", "chatWidth", "timestampFormat", "sideThreadOpenMode")
+        val keys = listOf("themeMode", "language", "uiFont", "codeFont", "fontScale", "codeFontSizeSp", "chatWidth", "timestampFormat", "sideThreadOpenMode", "todoBarTucked")
         val map = buildMap {
             for (k in keys) prefs.getString("appearance_$k")?.let { put(k, it) }
         }
@@ -100,6 +100,12 @@ internal class DesktopAppModel(
     }
 
     fun resetAppearance() = updateAppearance(ClientAppearanceSettings())
+
+    fun setTodoBarTucked(tucked: Boolean) {
+        if (_appearance.value.todoBarTucked != tucked) {
+            updateAppearance(_appearance.value.copy(todoBarTucked = tucked))
+        }
+    }
 
     fun refreshProviders() {
         val busyKey = "refresh_all"

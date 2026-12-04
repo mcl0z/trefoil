@@ -103,6 +103,7 @@ data class ClientAppearanceSettings(
     val chatWidth: ChatWidthMode = ChatWidthMode.Comfortable,
     val timestampFormat: TimestampFormatMode = TimestampFormatMode.System,
     val sideThreadOpenMode: SideThreadOpenMode = SideThreadOpenMode.Auto,
+    val todoBarTucked: Boolean = false,
 ) {
     fun toWireMap(): Map<String, String> = mapOf(
         KEY_THEME_MODE to themeMode.wire,
@@ -114,6 +115,7 @@ data class ClientAppearanceSettings(
         KEY_CHAT_WIDTH to chatWidth.wire,
         KEY_TIMESTAMP_FORMAT to timestampFormat.wire,
         KEY_SIDE_THREAD_OPEN_MODE to sideThreadOpenMode.wire,
+        KEY_TODO_BAR_TUCKED to todoBarTucked.toString(),
     )
 
     companion object {
@@ -126,6 +128,7 @@ data class ClientAppearanceSettings(
         private const val KEY_CHAT_WIDTH = "chatWidth"
         private const val KEY_TIMESTAMP_FORMAT = "timestampFormat"
         private const val KEY_SIDE_THREAD_OPEN_MODE = "sideThreadOpenMode"
+        private const val KEY_TODO_BAR_TUCKED = "todoBarTucked"
 
         fun fromWireMap(map: Map<String, String>): ClientAppearanceSettings {
             val defaults = ClientAppearanceSettings()
@@ -144,6 +147,7 @@ data class ClientAppearanceSettings(
                 chatWidth = ChatWidthMode.fromWire(map[KEY_CHAT_WIDTH]),
                 timestampFormat = TimestampFormatMode.fromWire(map[KEY_TIMESTAMP_FORMAT]),
                 sideThreadOpenMode = SideThreadOpenMode.fromWire(map[KEY_SIDE_THREAD_OPEN_MODE]),
+                todoBarTucked = map[KEY_TODO_BAR_TUCKED]?.toBooleanStrictOrNull() ?: defaults.todoBarTucked,
             )
         }
     }
