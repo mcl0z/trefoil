@@ -4,6 +4,7 @@
 package com.tajchert.trefoil.ui
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -22,6 +23,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -243,6 +245,8 @@ internal fun ComposerTodoPill(
 internal fun DockedTodoProgressBar(
     todoList: TodoListItem,
     onTuck: (() -> Unit)? = null,
+    hasBorderPills: Boolean = false,
+    borderPills: (@Composable RowScope.() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val c = Tf.colors
@@ -263,6 +267,16 @@ internal fun DockedTodoProgressBar(
         targetValue = if (expanded) 0f else 180f,
         animationSpec = tween(durationMillis = if (animationsOff) 0 else 180),
         label = "docked-todo-chevron",
+    )
+    val pillTopOverhang by animateDpAsState(
+        targetValue = if (hasBorderPills && borderPills != null) 10.dp else 0.dp,
+        animationSpec = tween(durationMillis = if (animationsOff) 0 else 180),
+        label = "docked-todo-overhang",
+    )
+    val headerTopPadding by animateDpAsState(
+        targetValue = if (hasBorderPills && borderPills != null) 13.dp else 7.dp,
+        animationSpec = tween(durationMillis = if (animationsOff) 0 else 180),
+        label = "docked-todo-header-top",
     )
     val summary = remember(steps, isChineseLocale()) { todoList.focusSummary() }
     val toggleLabel = if (expanded) tr("Collapse task progress", "收起任务进度") else tr("Expand task progress", "展开任务进度")
@@ -291,134 +305,146 @@ internal fun DockedTodoProgressBar(
         )
     }
 
-    Surface(
-        modifier = modifier.fillMaxWidth().testTag("docked-todo-bar:${todoList.planId}"),
-        shape = shape,
-        color = c.s1,
-        contentColor = c.text,
-        border = BorderStroke(1.dp, if (expanded) c.accent.copy(alpha = 0.35f) else c.line),
-        shadowElevation = if (expanded) 3.dp else 1.dp,
-    ) {
-        Column(Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 40.dp)
-                    .then(swipeModifier)
-                    .focusRing(shape)
-                    .handPointer()
-                    .clickable(role = Role.Button, onClickLabel = toggleLabel) { expanded = !expanded }
-                    .semantics { stateDescription = stateDesc }
-                    .padding(start = 13.dp, end = 8.dp, top = 7.dp, bottom = 7.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(7.dp),
-            ) {
-                Icon(
-                    imageVector = if (allDone) TfIcons.Check else TfIcons.Checklist,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp),
-                    tint = if (allDone) c.green else c.accent,
-                )
-                Text(
-                    text = "$completedCount/$totalCount",
-                    style = TrefoilType.mono.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
-                    color = if (allDone) c.green else c.text,
-                    maxLines = 1,
-                )
-                Text(
-                    text = "·",
-                    style = TrefoilType.meta,
-                    color = c.muted.copy(alpha = 0.7f),
-                )
-                Text(
-                    text = summary,
-                    style = TrefoilType.meta.copy(color = if (allDone) c.muted else c.text.copy(alpha = 0.92f)),
-                    modifier = Modifier.weight(1f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                // Mini horizontal progress pill
-                Box(
+    Box(modifier = modifier.fillMaxWidth()) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = pillTopOverhang)
+                .testTag("docked-todo-bar:${todoList.planId}"),
+            shape = shape,
+            color = c.s1,
+            contentColor = c.text,
+            border = BorderStroke(1.dp, if (expanded) c.accent.copy(alpha = 0.35f) else c.line),
+            shadowElevation = if (expanded) 3.dp else 1.dp,
+        ) {
+            Column(Modifier.fillMaxWidth()) {
+                Row(
                     modifier = Modifier
-                        .width(24.dp)
-                        .height(3.5.dp)
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(c.s3),
-                ) {
-                    if (animatedProgress > 0f) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxHeight()
-                                .fillMaxWidth(animatedProgress.coerceIn(0f, 1f))
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(if (allDone) c.green else c.accent),
-                        )
-                    }
-                }
-                Box(
-                    modifier = Modifier
-                        .size(26.dp)
-                        .clip(CircleShape)
+                        .fillMaxWidth()
+                        .heightIn(min = 40.dp)
+                        .then(swipeModifier)
+                        .focusRing(shape)
+                        .handPointer()
                         .clickable(role = Role.Button, onClickLabel = toggleLabel) { expanded = !expanded }
-                        .handPointer(),
-                    contentAlignment = Alignment.Center,
+                        .semantics { stateDescription = stateDesc }
+                        .padding(start = 13.dp, end = 8.dp, top = headerTopPadding, bottom = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
                 ) {
                     Icon(
-                        imageVector = TfIcons.ChevronDown,
-                        contentDescription = toggleLabel,
-                        modifier = Modifier.size(15.dp).rotate(chevronRotation),
-                        tint = c.muted,
+                        imageVector = if (allDone) TfIcons.Check else TfIcons.Checklist,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                        tint = if (allDone) c.green else c.accent,
                     )
-                }
-                if (onTuck != null && !expanded) {
+                    Text(
+                        text = "$completedCount/$totalCount",
+                        style = TrefoilType.mono.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
+                        color = if (allDone) c.green else c.text,
+                        maxLines = 1,
+                    )
+                    Text(
+                        text = "·",
+                        style = TrefoilType.meta,
+                        color = c.muted.copy(alpha = 0.7f),
+                    )
+                    Text(
+                        text = summary,
+                        style = TrefoilType.meta.copy(color = if (allDone) c.muted else c.text.copy(alpha = 0.92f)),
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    // Mini horizontal progress pill
+                    Box(
+                        modifier = Modifier
+                            .width(24.dp)
+                            .height(3.5.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(c.s3),
+                    ) {
+                        if (animatedProgress > 0f) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxHeight()
+                                    .fillMaxWidth(animatedProgress.coerceIn(0f, 1f))
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(if (allDone) c.green else c.accent),
+                            )
+                        }
+                    }
                     Box(
                         modifier = Modifier
                             .size(26.dp)
                             .clip(CircleShape)
-                            .clickable(role = Role.Button, onClickLabel = tuckLabel) { onTuck() }
-                            .handPointer()
-                            .testTag("docked-todo-tuck:${todoList.planId}"),
+                            .clickable(role = Role.Button, onClickLabel = toggleLabel) { expanded = !expanded }
+                            .handPointer(),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
                             imageVector = TfIcons.ChevronDown,
-                            contentDescription = tuckLabel,
-                            modifier = Modifier.size(15.dp),
-                            tint = c.muted.copy(alpha = 0.78f),
+                            contentDescription = toggleLabel,
+                            modifier = Modifier.size(15.dp).rotate(chevronRotation),
+                            tint = c.muted,
                         )
                     }
-                }
-            }
-
-            AnimatedVisibility(
-                visible = expanded,
-                enter = if (animationsOff) fadeIn(tween(0)) else expandVertically(tween(200), expandFrom = Alignment.Bottom) + fadeIn(tween(150)),
-                exit = if (animationsOff) fadeOut(tween(0)) else shrinkVertically(tween(160), shrinkTowards = Alignment.Bottom) + fadeOut(tween(110)),
-            ) {
-                val scrollState = rememberScrollState()
-                Column(Modifier.fillMaxWidth()) {
-                    HorizontalDivider(color = c.line.copy(alpha = 0.8f))
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 250.dp)
-                            .verticalScroll(scrollState)
-                            .padding(horizontal = 14.dp, vertical = 11.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        if (explanation != null) {
-                            Text(
-                                text = explanation,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = c.muted,
+                    if (onTuck != null && !expanded) {
+                        Box(
+                            modifier = Modifier
+                                .size(26.dp)
+                                .clip(CircleShape)
+                                .clickable(role = Role.Button, onClickLabel = tuckLabel) { onTuck() }
+                                .handPointer()
+                                .testTag("docked-todo-tuck:${todoList.planId}"),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = TfIcons.ChevronDown,
+                                contentDescription = tuckLabel,
+                                modifier = Modifier.size(15.dp),
+                                tint = c.muted.copy(alpha = 0.78f),
                             )
                         }
-                        steps.forEach { step ->
-                            TodoStepRow(step = step, animationsOff = animationsOff, emphasizedStyle = true)
+                    }
+                }
+
+                AnimatedVisibility(
+                    visible = expanded,
+                    enter = if (animationsOff) fadeIn(tween(0)) else expandVertically(tween(200), expandFrom = Alignment.Bottom) + fadeIn(tween(150)),
+                    exit = if (animationsOff) fadeOut(tween(0)) else shrinkVertically(tween(160), shrinkTowards = Alignment.Bottom) + fadeOut(tween(110)),
+                ) {
+                    val scrollState = rememberScrollState()
+                    Column(Modifier.fillMaxWidth()) {
+                        HorizontalDivider(color = c.line.copy(alpha = 0.8f))
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 250.dp)
+                                .verticalScroll(scrollState)
+                                .padding(horizontal = 14.dp, vertical = 11.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            if (explanation != null) {
+                                Text(
+                                    text = explanation,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = c.muted,
+                                )
+                            }
+                            steps.forEach { step ->
+                                TodoStepRow(step = step, animationsOff = animationsOff, emphasizedStyle = true)
+                            }
                         }
                     }
                 }
             }
+        }
+        if (borderPills != null) {
+            Row(
+                modifier = Modifier.align(Alignment.TopStart).padding(start = 18.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                content = borderPills,
+            )
         }
     }
 }

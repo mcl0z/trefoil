@@ -979,6 +979,13 @@ internal fun Conversation(
                             fadeOut(tween(120, easing = ComposerEmphasizedAccelerate)),
                     ) {
                         Column {
+                            val activeWorkStartedAt = if (state.activeRunId != null && !turnEnded && draft == null) turnStartedAt else null
+                            val composerRoster = remember(state.runs, state.subagents) { subagentRoster(state.runs, state.subagents) }
+                            val composerAgentsPill = remember(composerRoster) { subagentPill(composerRoster) }
+                            val composerAgentsRunning = (composerRoster?.liveCount ?: 0) > 0
+                            val todoBarShown = draft == null && dockedTodoList != null && (!todoTucked || providerSubagent)
+                            val showTodoWorkTimer = !providerSubagent && activeWorkStartedAt != null
+                            val showTodoAgents = !providerSubagent && composerAgentsPill != null && onOpenAgents != null
                             if (draft == null && dockedTodoList != null) {
                                 AnimatedVisibility(
                                     visible = !todoTucked || providerSubagent,
@@ -994,6 +1001,22 @@ internal fun Conversation(
                                         DockedTodoProgressBar(
                                             todoList = dockedTodoList,
                                             onTuck = if (!providerSubagent) ({ todoTucked = true }) else null,
+                                            hasBorderPills = showTodoWorkTimer || showTodoAgents,
+                                            borderPills = if (showTodoWorkTimer || showTodoAgents) {
+                                                {
+                                                    if (showTodoWorkTimer && activeWorkStartedAt != null) {
+                                                        ComposerWorkTimerPill(startedAt = activeWorkStartedAt)
+                                                    }
+                                                    if (showTodoAgents && composerAgentsPill != null && onOpenAgents != null) {
+                                                        ComposerAgentsPill(
+                                                            pill = composerAgentsPill,
+                                                            running = composerAgentsRunning,
+                                                            onClick = onOpenAgents,
+                                                            modifier = Modifier.padding(start = if (showTodoWorkTimer) 6.dp else 0.dp),
+                                                        )
+                                                    }
+                                                }
+                                            } else null,
                                         )
                                     }
                                 }
@@ -1001,8 +1024,6 @@ internal fun Conversation(
                             if (!providerSubagent && onOpenThread != null && sideChats.isNotEmpty()) ReadingDock(phoneHorizontal = 12.dp, top = 4.dp) { SideChatsRow(sideChats, onOpenThread, onDelete = deleteSideChat) }
                             if (providerSubagent) ReadOnlySubagentBar(thread!!, onOpenParent)
                             else {
-                                val composerRoster = remember(state.runs, state.subagents) { subagentRoster(state.runs, state.subagents) }
-                                val composerAgentsPill = remember(composerRoster) { subagentPill(composerRoster) }
                                 Box(Modifier.zIndex(1f)) {
                                     ConversationComposer(state, draft, text, ::editText, submitted != null || composerAttachments.uploading, stopPending, onSetRuntimeMode, onSetModel, onSetModelOption, onSetModelFavorite,
                                         stop = interrupt, onSend = { mode -> submit(text, mode) }, canWriteNow = rawState.canWrite, queueBusy = stopKey(state.environment?.id, state.selectedThreadId) in queueOperationKeys, onCancelQueued = onCancelQueued, onSteerQueued = onSteerQueued, onResumeQueue = onResumeQueue, promptSuggestions = promptSuggestions,
@@ -1011,9 +1032,9 @@ internal fun Conversation(
                                         onAddAttachmentUris = { uris -> composerAttachments.onAddUris(attachmentKey, uris) },
                                         onRemoveAttachment = { id -> composerAttachments.onRemove(attachmentKey, id) },
                                         requestFocusOnExpand = pendingComposerFocus, onFocusRequestConsumed = { pendingComposerFocus = false },
-                                        activeWorkStartedAt = if (state.activeRunId != null && !turnEnded && draft == null) turnStartedAt else null,
-                                        agentsPill = if (draft == null && onOpenAgents != null) composerAgentsPill else null,
-                                        agentsRunning = (composerRoster?.liveCount ?: 0) > 0,
+                                        activeWorkStartedAt = if (todoBarShown) null else activeWorkStartedAt,
+                                        agentsPill = if (todoBarShown || draft != null || onOpenAgents == null) null else composerAgentsPill,
+                                        agentsRunning = composerAgentsRunning,
                                         onOpenAgents = onOpenAgents,
                                         tuckedTodo = if (draft == null && todoTucked) dockedTodoList else null,
                                         onUntuckTodo = { todoTucked = false })
