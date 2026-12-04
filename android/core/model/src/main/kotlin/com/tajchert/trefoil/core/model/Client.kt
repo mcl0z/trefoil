@@ -122,6 +122,12 @@ data class ToolActivity(
     val handoffRequest: HandoffRequest? = null,
     /** `secret_request` items only. */
     val secretRequest: SecretRequest? = null,
+    /** `link_request` items only. */
+    val linkRequest: LinkRequest? = null,
+    /** `feedback_request` items only. */
+    val feedbackRequest: FeedbackRequest? = null,
+    /** Settled `user_input_request` items with recorded answers. */
+    val answeredUserInput: AnsweredUserInput? = null,
     /** `notification` items only: T3 `detailTruncated`, the full text is read with `orchestration.getTurnItem`. */
     val detailTruncated: Boolean = false,
     /** `system_notice` items only: T3 `mcpSignIn`, an MCP server of the agent waiting for an OAuth sign-in. */
@@ -191,8 +197,32 @@ data class ProviderInstance(
     val updateMessage: String? = null,
     val isDefault: Boolean = false,
 )
-data class Question(val id: String, val title: String, val options: List<String> = emptyList(), val multiple: Boolean = false, val required: Boolean = true)
-data class RuntimeRequest(val id: String, val title: String, val detail: String = "", val questions: List<Question> = emptyList(), val canApprove: Boolean = true)
+data class Question(
+    val id: String,
+    val title: String,
+    val options: List<String> = emptyList(),
+    val multiple: Boolean = false,
+    val required: Boolean = true,
+    val header: String? = null,
+    val allowCustomAnswer: Boolean = true,
+    val initialAnswer: String? = null,
+    val optionDetails: List<QuestionOption> = emptyList(),
+)
+data class RuntimeRequest(
+    val id: String,
+    val title: String,
+    val detail: String = "",
+    val questions: List<Question> = emptyList(),
+    val canApprove: Boolean = true,
+    val kind: String = "",
+    val appName: String? = null,
+    val options: List<ApprovalOption> = emptyList(),
+    val pushHooks: PushHooksApproval? = null,
+    val fullAccessOverride: String? = null,
+    val supportsFeedback: Boolean = false,
+    val dismissible: Boolean = false,
+    val responseMode: String? = null,
+)
 /**
  * [supportedRuntimeModes] empty means the provider reports none: every mode is allowed.
  * [descriptors] are the model's `capabilities.optionDescriptors` (unknown types skipped). Compare models
@@ -289,6 +319,8 @@ data class ClientState(
     val messages: List<ConversationMessage> = emptyList(),
     val activities: List<ToolActivity> = emptyList(),
     val requests: List<RuntimeRequest> = emptyList(),
+    /** Pending approvals surfaced from child/subagent threads of the selected thread. */
+    val childApprovals: List<ChildPendingApproval> = emptyList(),
     val models: List<ModelOption> = emptyList(),
     val activeRunId: String? = null,
     val error: String? = null,
@@ -567,6 +599,14 @@ interface TrefoilClient {
      */
     suspend fun stopSubagent(subagentId: String) { error("Stopping subagents is unavailable") }
     suspend fun respond(requestId: String, decision: String, answers: Map<String, List<String>> = emptyMap())
+    /** Responds to a runtime request with optional approval refusal feedback (`runtime-request.respond`). */
+    suspend fun respond(requestId: String, decision: String, answers: Map<String, List<String>> = emptyMap(), feedback: String? = null) {
+        respond(requestId, decision, answers)
+    }
+    /** Dismisses a message-mode `user_input_request` without answering (`thread.user-input.dismiss`). */
+    suspend fun dismissUserInput(requestId: String) { error("Dismissing user input is unavailable") }
+    /** Responds directly to a pending approval on a child/subagent thread from the parent conversation. */
+    suspend fun respondChildApproval(childThreadId: String, requestId: String, decision: String, feedback: String? = null) { error("Child approvals are unavailable") }
     /**
      * Creates a thread together with its first message (`orchestration.launchThread` with
      * `initialMessage`, `generateTitle`), like T3 web. Returns the new thread ID. Never replayed:
@@ -583,6 +623,10 @@ interface TrefoilClient {
     suspend fun approveProposedPlan(planId: String?, planMarkdown: String) { error("Plan approval is unavailable") }
     /** Answers a pending `secret_request` card (`secrets.answerRequest`); never replayed and never logs typed secrets. */
     suspend fun answerSecretRequest(threadId: String, turnItemId: String, answer: SecretRequestAnswer) { error("Secret requests are unavailable") }
+    /** Answers a pending `link_request` card (`peerLinks.answerRequest`); pairing codes are never logged. */
+    suspend fun answerLinkRequest(threadId: String, turnItemId: String, answer: LinkRequestAnswer) { error("Link requests are unavailable") }
+    /** Answers a pending `feedback_request` card (`agentFeedback.answerRequest`). */
+    suspend fun answerFeedbackRequest(threadId: String, turnItemId: String, send: Boolean, includeConversation: Boolean = false) { error("Feedback requests are unavailable") }
     /** Dispatches `thread.model-selection.set` for the selected thread. */
     suspend fun setModel(model: ModelOption) { error("Model changes are unavailable") }
     /**

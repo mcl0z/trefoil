@@ -987,6 +987,41 @@ internal class DesktopAppModel(
         } catch (_: Exception) {
             Result.failure(SecretRequestRefused(l10n("Could not answer the request. Try again.", "无法提交该请求，请重试。")))
         }
+    suspend fun answerLinkRequest(threadId: String, turnItemId: String, answer: LinkRequestAnswer): Result<Unit> =
+        try {
+            mutationsInFlight.tracked { client.answerLinkRequest(threadId, turnItemId, answer) }
+            Result.success(Unit)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: LinkRequestRefused) {
+            Result.failure(error)
+        } catch (_: Exception) {
+            Result.failure(LinkRequestRefused(l10n("Could not answer the link request. Try again.", "无法提交关联请求，请重试。")))
+        }
+    suspend fun answerFeedbackRequest(threadId: String, turnItemId: String, send: Boolean, includeConversation: Boolean): Result<Unit> =
+        try {
+            mutationsInFlight.tracked { client.answerFeedbackRequest(threadId, turnItemId, send, includeConversation) }
+            Result.success(Unit)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: FeedbackRequestRefused) {
+            Result.failure(error)
+        } catch (_: Exception) {
+            Result.failure(FeedbackRequestRefused(l10n("Could not answer the feedback request. Try again.", "无法提交反馈请求，请重试。")))
+        }
+    fun respondWithFeedback(id: String, decision: String, answers: Map<String, List<String>> = emptyMap(), feedback: String? = null) =
+        mutation(l10n("Could not submit response.", "提交回复失败。")) { client.respond(id, decision, answers, feedback) }
+    fun dismissUserInput(id: String) =
+        mutation(l10n("Could not dismiss question.", "无法忽略该问题。")) { client.dismissUserInput(id) }
+    suspend fun respondChildApproval(childThreadId: String, requestId: String, decision: String, feedback: String? = null): Result<Unit> =
+        try {
+            mutationsInFlight.tracked { client.respondChildApproval(childThreadId, requestId, decision, feedback) }
+            Result.success(Unit)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            Result.failure(error)
+        }
     fun resolveRollbackTarget(message: ConversationMessage): RollbackTarget? = client.resolveRollbackTargetFor(message)
     suspend fun rollbackCheckpoint(target: RollbackTarget, restoreFiles: Boolean): Result<Unit> = runCatching {
         mutationsInFlight.tracked { client.rollbackCheckpoint(target, restoreFiles) }

@@ -561,29 +561,19 @@ internal fun RequestCard(request: RuntimeRequest, enabled: Boolean, respond: (St
         AskQuestionCard(request = request, enabled = enabled, respond = respond)
         return
     }
-    val c = Tf.colors
-    // Wide pane: a request waiting on the user's decision gets an amber border so it stands apart from the passive cards around it.
-    val border = if (LocalConversationLayout.current.wide && request.canApprove) BorderStroke(1.5.dp, c.amber.copy(alpha = .45f)) else BorderStroke(1.dp, c.line)
-    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), color = c.s1, contentColor = c.text, border = border) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            SectionLabel(tr("Needs you", "需要处理"), dot = c.amber)
-            if (request.questions.isEmpty()) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Icon(TfIcons.Terminal, null, Modifier.size(18.dp), tint = c.amber)
-                    Text(request.title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-                }
-                if (request.detail.isNotBlank()) ApprovalDetailText(request.detail, TrefoilType.mono, c.text, Modifier.fillMaxWidth().background(c.s2, RoundedCornerShape(10.dp)).padding(horizontal = 10.dp, vertical = 8.dp))
+    val extras = LocalConversationExtras.current
+    EnhancedApprovalCard(
+        request = request,
+        enabled = enabled,
+        onRespond = { decision, feedback ->
+            val withFeedback = extras.onRespondWithFeedback
+            if (feedback != null && withFeedback != null) {
+                withFeedback(request.id, decision, emptyMap(), feedback)
             } else {
-                Text(request.title, style = MaterialTheme.typography.titleSmall)
-                if (request.detail.isNotBlank()) ApprovalDetailText(request.detail, MaterialTheme.typography.bodyMedium, c.muted)
+                respond(request.id, decision, emptyMap())
             }
-            if (!request.canApprove) Text(tr("This request is not supported here. Open another T3 client to respond.", "此处暂不支持此请求，请打开其他 T3 客户端进行响应。"), style = MaterialTheme.typography.bodySmall, color = c.muted)
-            else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TfButton(tr("Allow", "允许"), { respond(request.id, "accept", emptyMap()) }, enabled, primary = true)
-                TfButton(tr("Deny", "拒绝"), { respond(request.id, "decline", emptyMap()) }, enabled, primary = false)
-            }
-        }
-    }
+        },
+    )
 }
 
 /** Quick replies for the first pending single-choice question, shown above the composer. */

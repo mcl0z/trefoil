@@ -121,6 +121,11 @@ class T3Client(
     private var renewJob: Job? = null
     private val mutable = MutableStateFlow(ClientState())
     override val state: StateFlow<ClientState> = mutable.asStateFlow()
+    private val childApprovalWatcher: Job = scope.launch {
+        mutable.map(::childApprovalTargetSignature).distinctUntilChanged().collectLatest { targets ->
+            refreshChildApprovals(targets)
+        }
+    }
     private val ownsPool = http == null
     private val http = (http ?: OkHttpClient()).newBuilder().followRedirects(false).followSslRedirects(false).build()
     private val fileDownloads = mutableSetOf<Call>()
@@ -2753,6 +2758,52 @@ class T3Client(
             throw SecretRequestRefused("Could not answer the request. Try again.")
         }
     }
+    /** Answers a pending `link_request` card (`peerLinks.answerRequest`); pairing codes are never logged or surfaced. */
+    override suspend fun answerLinkRequest(threadId: String, turnItemId: String, answer: LinkRequestAnswer): Unit = mutating {
+        if (answer is LinkRequestAnswer.Link) {
+            if (answer.urls.none { it.isNotBlank() }) throw LinkRequestRefused("Enter a machine address first.")
+            if (answer.pairingCode.isBlank()) throw LinkRequestRefused("Enter a pairing code first.")
+        }
+        val epoch = synchronized(lifecycleLock) {
+            if (!threadWritable() || !state.value.canWriteThreads) throw LinkRequestRefused("Reconnect to answer this link request.")
+            generation
+        }
+        val payload = linkRequestAnswerPayload(threadId, turnItemId, answer)
+        try {
+            rpc("peerLinks.answerRequest", payload, epoch, guard = ::threadWritable, timeoutMillis = requestTimeoutMillis)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: ServerRejected) {
+            val tag = error.error?.string("_tag")
+            val safeMessage = if (tag == "PeerLinkRequestError" || tag == "EnvironmentAuthorizationError") {
+                error.error?.string("message")?.trim()?.takeIf { it.isNotEmpty() }?.take(300)
+            } else null
+            throw LinkRequestRefused(safeMessage ?: "Could not answer the link request. Try again.")
+        } catch (_: Exception) {
+            throw LinkRequestRefused("Could not answer the link request. Try again.")
+        }
+    }
+    /** Answers a pending `feedback_request` card (`agentFeedback.answerRequest`). */
+    override suspend fun answerFeedbackRequest(threadId: String, turnItemId: String, send: Boolean, includeConversation: Boolean): Unit = mutating {
+        val epoch = synchronized(lifecycleLock) {
+            if (!threadWritable() || !state.value.canWriteThreads) throw FeedbackRequestRefused("Reconnect to answer this feedback request.")
+            generation
+        }
+        val payload = feedbackRequestAnswerPayload(threadId, turnItemId, send, includeConversation)
+        try {
+            rpc("agentFeedback.answerRequest", payload, epoch, guard = ::threadWritable, timeoutMillis = requestTimeoutMillis)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: ServerRejected) {
+            val tag = error.error?.string("_tag")
+            val safeMessage = if (tag == "AgentFeedbackRequestError" || tag == "EnvironmentAuthorizationError") {
+                error.error?.string("message")?.trim()?.takeIf { it.isNotEmpty() }?.take(300)
+            } else null
+            throw FeedbackRequestRefused(safeMessage ?: "Could not answer the feedback request. Try again.")
+        } catch (_: Exception) {
+            throw FeedbackRequestRefused("Could not answer the feedback request. Try again.")
+        }
+    }
     override suspend fun adoptHandoff(environmentId: String, threadId: String) {
         refusableMutation(environmentId, "take-over", "threadHandoff.adopt", threadHandoffAdoptPayload(threadId), HANDOFF_ADOPT_ERROR_TAGS,
             "T3 did not let this thread be taken over.", ::ThreadHandoffRefused)
@@ -3668,7 +3719,9 @@ class T3Client(
         }
         failure?.let { throw it }
     }
-    override suspend fun respond(requestId: String, decision: String, answers: Map<String, List<String>>): Unit = mutating {
+    override suspend fun respond(requestId: String, decision: String, answers: Map<String, List<String>>) =
+        respond(requestId, decision, answers, feedback = null)
+    override suspend fun respond(requestId: String, decision: String, answers: Map<String, List<String>>, feedback: String?): Unit = mutating {
         awaitFreshThread()
         requireWrite()
         val request = state.value.requests.firstOrNull { it.id == requestId } ?: error("Request is no longer pending")
@@ -3684,8 +3737,88 @@ class T3Client(
                     val values = labels.map { label -> q.objects("options").firstOrNull { it.string("label") == label }?.let { it.string("value").ifBlank { label } } ?: label }
                     put(q.string("id"), if (q["multiSelect"]?.jsonPrimitive?.booleanOrNull == true) JsonArray(values.map(::JsonPrimitive)) else JsonPrimitive(values.firstOrNull().orEmpty()))
                 } })
-            } else { val offered = item.objects("options").map { it.string("decision") }; require(offered.isEmpty() || decision in offered) { "This response is not offered by the provider" }; require(decision in setOf("accept", "acceptForSession", "acceptAlways", "decline", "cancel")) { "Invalid approval decision" }; put("decision", decision) }
+            } else {
+                val offered = item.objects("options").map { it.string("decision") }
+                require(offered.isEmpty() || decision in offered) { "This response is not offered by the provider" }
+                require(decision in setOf("accept", "acceptForSession", "acceptAlways", "decline", "cancel")) { "Invalid approval decision" }
+                put("decision", decision)
+                feedback?.trim()?.takeIf { it.isNotEmpty() }?.let { put("feedback", it) }
+            }
         } }
+    }
+    override suspend fun dismissUserInput(requestId: String): Unit = mutating {
+        awaitFreshThread()
+        requireWrite()
+        val request = state.value.requests.firstOrNull { it.id == requestId } ?: error("Request is no longer pending")
+        check(request.dismissible) { "This question cannot be dismissed" }
+        dispatch("thread.user-input.dismiss", "dismiss") { buildJsonObject { put("requestId", requestId) } }
+    }
+    override suspend fun respondChildApproval(childThreadId: String, requestId: String, decision: String, feedback: String?): Unit = mutating {
+        require(decision in setOf("accept", "acceptForSession", "acceptAlways", "decline", "cancel")) { "Invalid approval decision" }
+        val (epoch, payload) = synchronized(lifecycleLock) {
+            if (!threadWritable() || !state.value.canWriteThreads) throw CommandNotSent()
+            generation to threadCommand("runtime-request.respond", childThreadId, buildJsonObject {
+                put("requestId", requestId)
+                put("decision", decision)
+                feedback?.trim()?.takeIf { it.isNotEmpty() }?.let { put("feedback", it) }
+            })
+        }
+        mutation(epoch, "child approval") { requireReceipt(rpc("orchestration.dispatchCommand", payload, epoch, guard = ::threadWritable)) }
+        mutable.update { current ->
+            current.copy(childApprovals = current.childApprovals.filterNot { it.threadId == childThreadId && it.request.id == requestId })
+        }
+    }
+    private data class ChildApprovalTarget(val threadId: String, val title: String, val pendingKind: String)
+    private data class ChildApprovalSignature(val environmentId: String?, val parentThreadId: String, val targets: List<ChildApprovalTarget>)
+    private fun childApprovalTargetSignature(current: ClientState): ChildApprovalSignature? {
+        if (current.connection != ConnectionStatus.Connected) return null
+        val parent = current.selectedThreadId ?: return null
+        val subagentIds = current.subagents.mapNotNull { it.childThreadId }.toSet()
+        val targets = current.threads
+            .filter { row ->
+                row.id != parent &&
+                    (row.parentThreadId == parent || row.id in subagentIds) &&
+                    row.pendingRequestKind != null &&
+                    row.pendingRequestKind != "auth_refresh" &&
+                    row.pendingRequestKind != "user_input"
+            }
+            .map { ChildApprovalTarget(it.id, it.title.ifBlank { it.id }, it.pendingRequestKind!!) }
+            .sortedBy { it.threadId }
+        if (targets.isEmpty()) return null
+        return ChildApprovalSignature(current.environment?.id, parent, targets)
+    }
+    private suspend fun refreshChildApprovals(sig: ChildApprovalSignature?) {
+        if (sig == null) {
+            if (mutable.value.childApprovals.isNotEmpty()) {
+                mutable.update { it.copy(childApprovals = emptyList()) }
+            }
+            return
+        }
+        val epoch = synchronized(lifecycleLock) {
+            if (!shellReady || state.value.connection != ConnectionStatus.Connected) return
+            generation
+        }
+        val fetched = buildList {
+            for (target in sig.targets) {
+                val reply = try {
+                    rpc("orchestration.getThreadProjection", buildJsonObject { put("threadId", target.threadId) }, epoch, timeoutMillis = requestTimeoutMillis)
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: Exception) {
+                    continue
+                }
+                val proj = reply as? JsonObject ?: continue
+                val pending = pendingRuntimeRequests(proj).filter { it.questions.isEmpty() }
+                for (req in pending) {
+                    add(ChildPendingApproval(threadId = target.threadId, threadTitle = target.title, request = req))
+                }
+            }
+        }
+        mutable.update { current ->
+            if (current.selectedThreadId == sig.parentThreadId && current.environment?.id == sig.environmentId) {
+                current.copy(childApprovals = fetched)
+            } else current
+        }
     }
     override suspend fun reconnect() {
         val environment = state.value.environment ?: error("Pair an environment first")

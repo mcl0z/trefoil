@@ -756,6 +756,12 @@ internal fun Conversation(
                                             ProseBlock { HandoffRequestCard(entry.activities[0].handoffRequest!!, if (readOnly) HandoffUi(machineNames = handoff.machineNames) else handoff) }
                                         entry.activities.size == 1 && entry.activities[0].secretRequest != null ->
                                             ProseBlock { SecretRequestCard(entry.activities[0].secretRequest!!, readOnly = readOnly || !rawState.canWriteThreads) }
+                                        entry.activities.size == 1 && entry.activities[0].linkRequest != null ->
+                                            ProseBlock { LinkRequestCard(entry.activities[0].linkRequest!!, readOnly = readOnly || !rawState.canWriteThreads) }
+                                        entry.activities.size == 1 && entry.activities[0].feedbackRequest != null ->
+                                            ProseBlock { FeedbackRequestCard(entry.activities[0].feedbackRequest!!, readOnly = readOnly || !rawState.canWriteThreads) }
+                                        entry.activities.size == 1 && entry.activities[0].answeredUserInput != null ->
+                                            ProseBlock { AnsweredUserInputRow(entry.activities[0].answeredUserInput!!) }
                                         else -> ProseBlock {
                                             if (entry.isSubagentGroup) SubagentActivityRows(entry.activities, state.subagents, onOpenThread, onOpenAgents)
                                             else WorkGroup(entry.activities, live = state.activeRunId != null && entry.activities.first().runId == state.activeRunId, canLoadActivity = canLoadActivity, onLoadActivity = onLoadActivity)
@@ -847,13 +853,19 @@ internal fun Conversation(
                     val pillExit = if (reducedMotion) ExitTransition.None else fadeOut(tween(120, easing = ComposerEmphasizedAccelerate)) +
                         scaleOut(tween(130, easing = ComposerEmphasizedAccelerate), targetScale = 0.9f) +
                         slideOutVertically(tween(140, easing = ComposerEmphasizedAccelerate)) { it / 2 }
-                    val pendingSecretCount = remember(state.activities) { state.activities.count { it.secretRequest?.actionable == true } }
+                    val pendingCardCount = remember(state.activities) {
+                        state.activities.count {
+                            it.secretRequest?.actionable == true ||
+                                it.linkRequest?.actionable == true ||
+                                it.feedbackRequest?.actionable == true
+                        }
+                    }
                     Row(
                         Modifier.align(Alignment.BottomCenter).padding(12.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        AnimatedVisibility(visible = !nearBottom && pendingSecretCount > 0, enter = pillEnter, exit = pillExit) {
+                        AnimatedVisibility(visible = !nearBottom && pendingCardCount > 0, enter = pillEnter, exit = pillExit) {
                             Surface(
                                 onClick = { following = true; pendingComposerFocus = false; autoHide = ComposerAutoHideState(); scope.launch { list.animateScrollToItem(list.layoutInfo.totalItemsCount - 1) } },
                                 modifier = Modifier.focusRing(RoundedCornerShape(16.dp)).handPointer(),
@@ -861,11 +873,11 @@ internal fun Conversation(
                             ) {
                                 Row(Modifier.height(32.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Icon(TfIcons.Lock, null, Modifier.size(14.dp), tint = c.amber)
-                                    Text(tr("Secret needed", "需要填写凭证"), style = TrefoilType.meta.copy(color = c.amber))
+                                    Text(tr("Action needed", "需要你处理"), style = TrefoilType.meta.copy(color = c.amber))
                                 }
                             }
                         }
-                        AnimatedVisibility(visible = !nearBottom && pendingSecretCount == 0, enter = pillEnter, exit = pillExit) {
+                        AnimatedVisibility(visible = !nearBottom && pendingCardCount == 0, enter = pillEnter, exit = pillExit) {
                             Surface(
                                 onClick = { following = true; pendingComposerFocus = false; autoHide = ComposerAutoHideState(); scope.launch { list.animateScrollToItem(list.layoutInfo.totalItemsCount - 1) } },
                                 modifier = Modifier.focusRing(RoundedCornerShape(16.dp)).handPointer(),
@@ -900,6 +912,15 @@ internal fun Conversation(
                     if (!readOnly && draft == null) {
                         workspace.sheet?.takeIf { it.environmentId == state.environment?.id && it.threadId == state.selectedThreadId }?.let { ThreadWorkspaceSheet(state, it, workspace) }
                         workspace.missing?.takeIf { it.environmentId == state.environment?.id && it.threadId == state.selectedThreadId }?.let { ReadingDock(phoneHorizontal = 12.dp, top = 4.dp) { MissingWorkspaceCard(it, workspace) } }
+                    }
+                    if (!readOnly && draft == null && state.childApprovals.isNotEmpty()) {
+                        ReadingDock(phoneHorizontal = 12.dp, top = 6.dp) {
+                            ChildThreadApprovalsDock(
+                                approvals = state.childApprovals,
+                                enabled = rawState.canWriteThreads && !state.busy,
+                                onOpenThread = onOpenThread,
+                            )
+                        }
                     }
                     AnimatedVisibility(
                         visible = !composerCollapsed,
@@ -1685,7 +1706,13 @@ internal val ClientState.canLaunchThreads: Boolean get() = canWrite || (canWrite
 private fun ConversationEntry.isCompactToolActivities(): Boolean =
     this is ConversationEntry.Activities &&
         !isSubagentGroup &&
-        !(activities.size == 1 && (activities[0].handoffRequest != null || activities[0].secretRequest != null))
+        !(activities.size == 1 && (
+            activities[0].handoffRequest != null ||
+                activities[0].secretRequest != null ||
+                activities[0].linkRequest != null ||
+                activities[0].feedbackRequest != null ||
+                activities[0].answeredUserInput != null
+        ))
 
 private fun ConversationEntry.isInvisibleEmptyWorkGroup(): Boolean =
     isCompactToolActivities() && (this as ConversationEntry.Activities).activities.none { it.visibleInGroup() }

@@ -86,7 +86,9 @@ internal fun AskQuestionCard(
         mutableStateOf<Map<String, List<String>>>(emptyMap())
     }
     var customAnswersByQuestion by rememberSaveable(request.id) {
-        mutableStateOf<Map<String, String>>(emptyMap())
+        mutableStateOf(
+            questions.mapNotNull { q -> q.initialAnswer?.takeIf { it.isNotBlank() }?.let { q.id to it } }.toMap(),
+        )
     }
     var customExpandedByQuestion by rememberSaveable(request.id) {
         mutableStateOf<Map<String, Boolean>>(emptyMap())
@@ -309,6 +311,25 @@ internal fun AskQuestionCard(
                         customAnswersByQuestion[activeQuestion.id].orEmpty().isNotBlank() ||
                         !activeQuestion.required
 
+                    val extras = LocalConversationExtras.current
+                    val dismissHandler = extras.onDismissUserInput.takeIf { request.dismissible }
+                    if (dismissHandler != null) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End,
+                        ) {
+                            Text(
+                                text = tr("Dismiss without answering", "忽略不答"),
+                                style = TrefoilType.meta.copy(fontSize = 12.sp, color = c.muted),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable(enabled = enabled) { dismissHandler(request.id) }
+                                    .handPointer(enabled)
+                                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
+
                     AnimatedVisibility(
                         visible = showFooterActions,
                         enter = expandVertically(tween(160)) + fadeIn(tween(140)),
@@ -506,6 +527,14 @@ private fun AskQuestionStepBody(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+        question.header?.takeIf { it.isNotBlank() }?.let { headerText ->
+            Text(
+                text = headerText,
+                style = TrefoilType.section.copy(color = c.muted),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.Top,
@@ -554,8 +583,12 @@ private fun AskQuestionStepBody(
             ) {
                 question.options.forEachIndexed { index, option ->
                     val isSelected = option in selectedOptions && (!customSelected || question.multiple)
+                    val detail = question.optionDetails.getOrNull(index)?.takeIf { it.label == option }
+                        ?: question.optionDetails.firstOrNull { it.label == option }
                     AskQuestionOptionRow(
                         label = option,
+                        description = detail?.description,
+                        preview = detail?.preview,
                         shortcutIndex = if (index < 9) index + 1 else null,
                         multiple = question.multiple,
                         selected = isSelected,
@@ -564,18 +597,20 @@ private fun AskQuestionStepBody(
                     )
                 }
 
-                AskQuestionCustomOptionRow(
-                    multiple = question.multiple,
-                    expanded = customExpanded || customText.isNotEmpty(),
-                    selected = customSelected,
-                    enabled = enabled,
-                    customText = customText,
-                    onToggle = onToggleCustom,
-                    onCustomTextChange = onCustomTextChange,
-                    onClearCustom = onClearCustom,
-                    onFocusChange = onCustomFocusChange,
-                    onSubmit = onSubmitFromKeyboard,
-                )
+                if (question.allowCustomAnswer) {
+                    AskQuestionCustomOptionRow(
+                        multiple = question.multiple,
+                        expanded = customExpanded || customText.isNotEmpty(),
+                        selected = customSelected,
+                        enabled = enabled,
+                        customText = customText,
+                        onToggle = onToggleCustom,
+                        onCustomTextChange = onCustomTextChange,
+                        onClearCustom = onClearCustom,
+                        onFocusChange = onCustomFocusChange,
+                        onSubmit = onSubmitFromKeyboard,
+                    )
+                }
             }
         }
     }
@@ -584,6 +619,8 @@ private fun AskQuestionStepBody(
 @Composable
 private fun AskQuestionOptionRow(
     label: String,
+    description: String?,
+    preview: String?,
     shortcutIndex: Int?,
     multiple: Boolean,
     selected: Boolean,
@@ -634,14 +671,36 @@ private fun AskQuestionOptionRow(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             SelectionIndicator(multiple = multiple, checked = selected)
-            Text(
-                text = label,
-                style = TrefoilType.preview.copy(
-                    fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
-                    color = if (selected) c.text else c.text.copy(alpha = 0.9f),
-                ),
-                modifier = Modifier.weight(1f),
-            )
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(
+                    text = label,
+                    style = TrefoilType.preview.copy(
+                        fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+                        color = if (selected) c.text else c.text.copy(alpha = 0.9f),
+                    ),
+                )
+                if (!description.isNullOrBlank()) {
+                    Text(
+                        text = description,
+                        style = TrefoilType.meta.copy(fontSize = 12.sp),
+                        color = c.muted,
+                    )
+                }
+                if (!preview.isNullOrBlank()) {
+                    Text(
+                        text = preview,
+                        style = TrefoilType.mono,
+                        color = c.muted,
+                        maxLines = 4,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 2.dp)
+                            .background(c.s1.copy(alpha = 0.7f), RoundedCornerShape(8.dp))
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                    )
+                }
+            }
             if (shortcutIndex != null) {
                 OptionShortcutBadge(index = shortcutIndex, selected = selected)
             }

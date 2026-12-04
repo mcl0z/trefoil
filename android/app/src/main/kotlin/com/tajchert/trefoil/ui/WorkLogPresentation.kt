@@ -283,7 +283,7 @@ private val completedStatuses = setOf("completed", "succeeded", "success", "done
 private val stoppedStatuses = setOf("stopped", "interrupted", "cancelled", "canceled")
 /** Kinds T3 does not treat as tool calls, so their text is never scanned for failure phrases. */
 private val nonToolKinds = setOf("notification", "system_notice", "proposed_plan", "todo_list", "compaction", "checkpoint",
-    "handoff", "fork", "thread_created", "run_interrupt_request", "run_interrupt_result", "secret_request")
+    "handoff", "fork", "thread_created", "run_interrupt_request", "run_interrupt_result", "secret_request", "link_request", "feedback_request")
 
 private val ToolActivity.lifecycle: Lifecycle get() = when {
     status == "declined" -> Lifecycle.Declined
@@ -331,6 +331,30 @@ private val t3Tools: Map<String, T3Tool> = buildMap {
     tool("device_screenshot", WorkAction.Device, "Take a screenshot of|Taking a screenshot of|Took a screenshot of|the device|截取设备屏幕")
     tool("device_close", WorkAction.Device, "Close|Closing|Closed|a device|关闭设备")
     tool("request_secret", WorkAction.Other, "Ask for|Asking for|Asked for|a secret|请求凭证")
+    tool("t3_environment_link", WorkAction.Other, "Ask to link|Asking to link|Asked to link|an environment|请求关联环境")
+    tool("t3_environment_links", WorkAction.Other, "List|Listing|Listed|linked environments|查看已关联环境")
+    tool("t3_environment_read", WorkAction.Other, "Read|Reading|Read|environment details|读取环境信息")
+    tool("send_to_user", WorkAction.Other, "Send|Sending|Sent|a message|发送消息")
+    tool("orchestrator_capabilities", WorkAction.Other, "Check|Checking|Checked|available models and providers|查询可用模型与供应商")
+    tool("delegate_task", WorkAction.Other, "Delegate|Delegating|Delegated|a task|委派子任务")
+    tool("task_status", WorkAction.Other, "Check|Checking|Checked|task status|查询子任务状态")
+    tool("task_cancel", WorkAction.Other, "Cancel|Cancelling|Cancelled|a task|取消子任务")
+    tool("t3_thread_list", WorkAction.Other, "List|Listing|Listed|threads|列出对话")
+    tool("t3_thread_read", WorkAction.Other, "Read|Reading|Read|a thread|读取对话")
+    tool("t3_thread_launch", WorkAction.Other, "Launch|Launching|Launched|a thread|新建对话")
+    tool("t3_thread_send", WorkAction.Other, "Send|Sending|Sent|a thread message|向对话发送消息")
+    tool("t3_thread_wait", WorkAction.Other, "Wait for|Waiting for|Waited for|a thread|等待对话完成")
+    tool("t3_thread_interrupt", WorkAction.Other, "Interrupt|Interrupting|Interrupted|a thread|中断对话")
+    tool("t3_thread_search", WorkAction.CodeSearch, "Search|Searching|Searched|threads|搜索对话")
+    tool("t3_thread_organize", WorkAction.Other, "Organize|Organizing|Organized|a thread|整理对话")
+    tool("t3_thread_handoff", WorkAction.Other, "Hand off|Handing off|Handed off|a thread|迁移对话")
+    tool("schedule_task", WorkAction.Other, "Schedule|Scheduling|Scheduled|a task|创建定时任务")
+    tool("list_scheduled_tasks", WorkAction.Other, "List|Listing|Listed|scheduled tasks|列出定时任务")
+    tool("link_pull_request", WorkAction.Other, "Link|Linking|Linked|a pull request|关联 PR")
+    tool("watch_pull_request", WorkAction.Other, "Watch|Watching|Watched|a pull request|关注 PR")
+    tool("link_issue", WorkAction.Other, "Link|Linking|Linked|an issue|关联 Issue")
+    tool("ci_logs", WorkAction.Command, "Read|Reading|Read|CI logs|查看 CI 日志")
+    tool("ci_rerun", WorkAction.Command, "Rerun|Rerunning|Reran|CI checks|重跑 CI 检查")
 }
 
 private val t3ServerAliases = setOf("t3-code", "t3_code", "t3code", "t3-code-direct", "t3_code_direct")

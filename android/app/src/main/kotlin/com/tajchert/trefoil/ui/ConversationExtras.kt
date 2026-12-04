@@ -13,6 +13,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.text.style.TextOverflow
 import com.tajchert.trefoil.core.model.ConversationMessage
+import com.tajchert.trefoil.core.model.LinkRequestAnswer
 import com.tajchert.trefoil.core.model.RuntimeMode
 import com.tajchert.trefoil.core.model.SecretRequestAnswer
 import com.tajchert.trefoil.core.model.ThreadSummary
@@ -33,6 +34,11 @@ data class ConversationExtrasUi(
     val onSetInteractionMode: ((String) -> Unit)? = null,
     val onApproveProposedPlan: ((planId: String?, planMarkdown: String) -> Unit)? = null,
     val onAnswerSecretRequest: (suspend (threadId: String, turnItemId: String, answer: SecretRequestAnswer) -> Result<Unit>)? = null,
+    val onAnswerLinkRequest: (suspend (threadId: String, turnItemId: String, answer: LinkRequestAnswer) -> Result<Unit>)? = null,
+    val onAnswerFeedbackRequest: (suspend (threadId: String, turnItemId: String, send: Boolean, includeConversation: Boolean) -> Result<Unit>)? = null,
+    val onRespondWithFeedback: ((requestId: String, decision: String, answers: Map<String, List<String>>, feedback: String?) -> Unit)? = null,
+    val onDismissUserInput: ((requestId: String) -> Unit)? = null,
+    val onRespondChildApproval: (suspend (childThreadId: String, requestId: String, decision: String, feedback: String?) -> Result<Unit>)? = null,
     val resolveRollbackTarget: ((ConversationMessage) -> RollbackTarget?)? = null,
     val onRollbackCheckpoint: (suspend (RollbackTarget, Boolean) -> Result<Unit>)? = null,
     val onEditQueuedMessage: ((runId: String, newText: String) -> Unit)? = null,

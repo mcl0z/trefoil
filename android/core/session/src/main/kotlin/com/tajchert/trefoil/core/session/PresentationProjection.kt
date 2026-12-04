@@ -492,7 +492,14 @@ private fun toolImageRevision(item: JsonObject): String {
 internal fun toolActivities(projection: JsonObject, items: List<JsonObject> = presentationItems(projection)): List<ToolActivity> {
     val resolveAttempt = attemptResolver(projection)
     return items
-    .filter { it.string("type") !in setOf("message", "user_message", "assistant_message", "user_input_request", "approval_request") }
+    .filter { item ->
+        val type = item.string("type")
+        when (type) {
+            "message", "user_message", "assistant_message", "approval_request" -> false
+            "user_input_request" -> item["questionAnswer"] is JsonObject
+            else -> true
+        }
+    }
     .map { item ->
         val kind = item.string("type")
         // A rendered page is shown by its own card; its input (the HTML) and output envelope never become text.
@@ -520,7 +527,10 @@ internal fun toolActivities(projection: JsonObject, items: List<JsonObject> = pr
         ToolActivity(
             id = item.string("id"), title = item.optionalText("title") ?: item.optionalText("toolName")
                 ?: (if (kind == "notification") item.optionalText("summary") else null)
-                ?: (if (kind == "secret_request") item.optionalText("label") else null) ?: kind.replace('_', ' '),
+                ?: (if (kind == "secret_request") item.optionalText("label") else null)
+                ?: (if (kind == "link_request") item.optionalText("label") ?: item.optionalText("url") else null)
+                ?: (if (kind == "feedback_request") (item["preview"] as? JsonObject)?.optionalText("subject") else null)
+                ?: kind.replace('_', ' '),
             detail = listOfNotNull(primary.takeIf { it.isNotBlank() }, output, diff, item.detailText("changes"),
                 item.detailText("results"), failure).distinct().joinToString("\n\n"),
             kind = kind, status = item.string("status"), startedAt = item.optionalText("startedAt"),
@@ -544,6 +554,9 @@ internal fun toolActivities(projection: JsonObject, items: List<JsonObject> = pr
             mcpSignIn = mcpSignInTarget(kind, item, projection.obj("thread").optionalText("id")),
             handoffRequest = if (kind == "handoff_request") handoffRequest(item, projection.obj("thread").string("id"), item.optionalText("_trefoilVisibility")) else null,
             secretRequest = if (kind == "secret_request") secretRequest(item, projection.obj("thread").string("id"), item.optionalText("_trefoilVisibility")) else null,
+            linkRequest = if (kind == "link_request") linkRequest(item, projection.obj("thread").string("id"), item.optionalText("_trefoilVisibility")) else null,
+            feedbackRequest = if (kind == "feedback_request") feedbackRequest(item, projection.obj("thread").string("id"), item.optionalText("_trefoilVisibility")) else null,
+            answeredUserInput = if (kind == "user_input_request") answeredUserInput(item) else null,
         )
     }
 }

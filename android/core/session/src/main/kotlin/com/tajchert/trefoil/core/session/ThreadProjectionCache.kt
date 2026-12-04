@@ -34,19 +34,75 @@ internal data class ThreadPresentation(
 
 internal class CachedThread(val projection: JsonObject, val presentation: ThreadPresentation)
 
+private val IGNORED_RUNTIME_REQUEST_KINDS = setOf("auth_refresh", "dynamic_tool_call")
+private val VALID_APPROVAL_DECISIONS = setOf("accept", "acceptForSession", "acceptAlways", "decline", "cancel")
+
+internal fun pendingRuntimeRequests(value: JsonObject, items: List<JsonObject> = presentationItems(value)): List<RuntimeRequest> =
+    value.objects("runtimeRequests")
+        .filter { it.string("status") == "pending" && it.string("kind") !in IGNORED_RUNTIME_REQUEST_KINDS }
+        .map { request ->
+            val requestId = request.string("id")
+            val item = items.firstOrNull { it.string("requestId") == requestId } ?: JsonObject(emptyMap())
+            val itemType = item.string("type")
+            val kind = request.string("kind")
+            val capability = request.obj("responseCapability")
+            val capabilityType = capability.string("type")
+            val responseMode = (item["responseMode"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() }
+            val questions = item.objects("questions").map { q ->
+                val optionObjs = q.objects("options")
+                val details = optionObjs.map { opt ->
+                    QuestionOption(
+                        label = opt.string("label"),
+                        description = (opt["description"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() },
+                        value = (opt["value"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() },
+                        preview = (opt["preview"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() },
+                    )
+                }
+                Question(
+                    id = q.string("id"),
+                    title = q.string("question"),
+                    options = details.map { it.label },
+                    multiple = q["multiSelect"]?.jsonPrimitive?.booleanOrNull == true,
+                    required = q["required"]?.jsonPrimitive?.booleanOrNull != false,
+                    header = (q["header"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() },
+                    allowCustomAnswer = q["allowCustomAnswer"]?.jsonPrimitive?.booleanOrNull != false,
+                    initialAnswer = (q["initialAnswer"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() },
+                    optionDetails = details,
+                )
+            }
+            val approvalOptions = parseApprovalOptions(item).filter { it.decision in VALID_APPROVAL_DECISIONS }
+            val isApproval = itemType == "approval_request" || (itemType.isBlank() && kind != "user_input")
+            val isUserInput = itemType == "user_input_request" || kind == "user_input"
+            val supported = when {
+                isUserInput -> capabilityType != "not_resumable" && questions.isNotEmpty()
+                isApproval -> capabilityType == "live" && (item.objects("options").isEmpty() || approvalOptions.isNotEmpty())
+                else -> false
+            }
+            val appName = (item["appName"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() }
+            val title = item.string("prompt").ifBlank { appName ?: kind }
+            val detail = if (supported) item.string("reason") else "Respond using another T3 client: unsupported or non-resumable request"
+            RuntimeRequest(
+                id = requestId,
+                title = title,
+                detail = detail,
+                questions = questions,
+                canApprove = supported,
+                kind = item.string("requestKind").ifBlank { kind },
+                appName = appName,
+                options = approvalOptions,
+                pushHooks = parsePushHooks(item["pushHooks"]),
+                fullAccessOverride = (item["fullAccessOverride"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() },
+                supportsFeedback = capability["supportsFeedback"]?.jsonPrimitive?.booleanOrNull == true,
+                dismissible = isUserInput && (responseMode == "message" || capabilityType == "message"),
+                responseMode = responseMode ?: capabilityType.takeIf { it.isNotBlank() },
+            )
+        }
+
 /** Derives the [ClientState] slice of one projection. Pure (reads only [value]); parses each row once. Shared by the selected thread and the inspector. */
 internal fun threadPresentation(value: JsonObject): ThreadPresentation {
     val items = presentationItems(value)
     val promotion = steerPromotion(value)
-    val requests = value.objects("runtimeRequests").filter { it.string("status") == "pending" }.map { request ->
-        val item = items.firstOrNull { it.string("requestId") == request.string("id") } ?: JsonObject(emptyMap())
-        val questions = item.objects("questions").map { q -> Question(q.string("id"), q.string("question"), q.objects("options").map { it.string("label") }, q["multiSelect"]?.jsonPrimitive?.booleanOrNull == true, q["required"]?.jsonPrimitive?.booleanOrNull != false) }
-        val kind = request.string("kind")
-        val offered = item.objects("options").map { it.string("decision") }
-        val basicApproval = item.string("type") == "approval_request" && (offered.isEmpty() || ("accept" in offered && "decline" in offered))
-        val supported = request.obj("responseCapability").string("type") == "live" && (basicApproval || item.string("type") == "user_input_request")
-        RuntimeRequest(request.string("id"), item.string("prompt").ifBlank { kind }, if (supported) item.string("reason") else "Respond using another T3 client: unsupported or non-resumable request", questions, supported)
-    }
+    val requests = pendingRuntimeRequests(value, items)
     // Highest ordinal; the stable sort keeps wire order for runs without one.
     val active = value.objects("runs").filter { it.string("status") in ACTIVE_RUN_STATUSES }
         .sortedBy { (it["ordinal"] as? JsonPrimitive)?.intOrNull ?: Int.MIN_VALUE }.lastOrNull()?.string("id")
