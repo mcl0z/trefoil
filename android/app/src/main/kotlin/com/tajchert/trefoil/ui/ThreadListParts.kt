@@ -81,7 +81,7 @@ internal fun ThreadListHeader(
         val limitNumber = listWidth >= LimitNumberMinWidth
         val roomyText = LocalDensity.current.fontScale < 1.3f
         when {
-            chrome.railPresent -> Row(Modifier.fillMaxWidth().heightIn(min = minHeight).padding(start = 20.dp, end = 8.dp),
+            chrome.railPresent -> Row(Modifier.fillMaxWidth().heightIn(min = minHeight).padding(start = 12.dp, end = 6.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(state.environment?.name ?: tr("Threads", "对话"), Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.headlineSmall,
                     color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -189,8 +189,8 @@ internal fun ThreadFilterChips(filter: ThreadFilter, counts: Map<ThreadFilter, I
     Row(Modifier.fillMaxWidth()
         .then(if (tabletChrome) Modifier.scrollEdgeFades(scroll, c.bg, ChipFadeWidth) else Modifier)
         .horizontalScroll(scroll)
-        .padding(start = if (tabletChrome) 12.dp else 16.dp, end = 16.dp, top = if (tabletChrome) 6.dp else 4.dp, bottom = if (tabletChrome) 6.dp else 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(if (tabletChrome) 6.dp else 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        .padding(start = if (tabletChrome) 8.dp else 16.dp, end = if (tabletChrome) 8.dp else 16.dp, top = if (tabletChrome) 6.dp else 4.dp, bottom = if (tabletChrome) 6.dp else 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (tabletChrome) 5.dp else 8.dp), verticalAlignment = Alignment.CenterVertically) {
         TfChip(tr("All", "全部"), { onFilter(ThreadFilter.All) }, selected = filter == ThreadFilter.All, count = counts[ThreadFilter.All], dense = tabletChrome)
         TfChip(tr("Needs you", "需要处理"), { onFilter(if (filter == ThreadFilter.NeedsYou) ThreadFilter.All else ThreadFilter.NeedsYou) }, selected = filter == ThreadFilter.NeedsYou,
             count = counts[ThreadFilter.NeedsYou], leading = { StatusDot(c.amber) }, dense = tabletChrome)
@@ -235,7 +235,7 @@ internal fun ShelfLabel(title: String, count: Int, open: Boolean, dot: Color?, t
     val shelfDescription = tr("$title shelf", "${displayTitle}分组")
     val expandedState = if (open) tr("Expanded", "已展开") else tr("Collapsed", "已折叠")
     Row(Modifier.fillMaxWidth().focusRing().handPointer().clickable(onClick = toggle).semantics { contentDescription = shelfDescription; stateDescription = expandedState; heading() }
-        .padding(start = 20.dp, end = 16.dp, top = 18.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        .padding(start = 12.dp, end = 12.dp, top = 14.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         SectionLabel(displayTitle, Modifier.weight(1f), dot = dot)
         if (!open) {
             Text(count.toString(), style = TrefoilType.section, color = c.muted)
@@ -253,7 +253,7 @@ internal fun FoldedShelfRow(title: String, count: Int, open: Boolean, toggle: ()
     val expandedState = if (open) tr("Expanded", "已展开") else tr("Collapsed", "已折叠")
     val angle by animateFloatAsState(if (open) 90f else 0f, label = "fold")
     Row(Modifier.fillMaxWidth().focusRing().handPointer().clickable(onClick = toggle).semantics { contentDescription = shelfDescription; stateDescription = expandedState }
-        .padding(horizontal = 20.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        .padding(horizontal = 12.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Icon(TfIcons.Settled, null, Modifier.size(18.dp), tint = c.muted)
         Text(displayTitle, fontFamily = TrefoilType.uiFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = c.muted)
         Text(count.toString(), fontFamily = TrefoilType.uiFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, color = c.muted.copy(alpha = .72f))
@@ -325,10 +325,10 @@ internal fun ThreadRow(state: ClientState, thread: ThreadSummary, project: Proje
             .then(if (hasMenu) Modifier.pointerInput(density) { openMenuOnSecondaryPress(density) { offset -> openMenu(offset) } } else Modifier)
             .focusRing().handPointer().combinedClickable(interactionSource = hover, indication = LocalIndication.current, onClickLabel = openLabel, onLongClickLabel = if (hasMenu) actionsLabel else null,
                 onLongClick = if (hasMenu) ({ openMenu() }) else null, onClick = select)) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp)
+            Row(Modifier.fillMaxWidth().padding(horizontal = if (tabletChrome) 4.dp else 8.dp)
                 .background(when { selected -> c.s2; hovered -> c.s2.copy(alpha = .55f); else -> Color.Transparent }, RoundedCornerShape(12.dp))
-                .padding(horizontal = 12.dp, vertical = if (compact) 8.dp else 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.Top) {
+                .padding(horizontal = if (tabletChrome) 8.dp else 12.dp, vertical = if (compact) 8.dp else if (tabletChrome) 10.dp else 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(if (tabletChrome) 10.dp else 14.dp), verticalAlignment = Alignment.Top) {
                 ThreadAvatarTile(
                     environmentId = state.environment?.id,
                     threadId = thread.id,
@@ -386,7 +386,7 @@ internal fun ThreadRow(state: ClientState, thread: ThreadSummary, project: Proje
             // Round-3a item 15: the bar sits beside the project tile (row padding 12dp + tile 40dp or 32dp), not at the row's vertical centre.
             if (selected) {
                 val bar = tileBarTop(compact)
-                Box(Modifier.align(Alignment.TopStart).padding(start = 8.dp, top = bar.top).size(width = 3.dp, height = bar.height)
+                Box(Modifier.align(Alignment.TopStart).padding(start = if (tabletChrome) 4.dp else 8.dp, top = bar.top).size(width = 3.dp, height = bar.height)
                     .background(c.accent, RoundedCornerShape(topEnd = 2.dp, bottomEnd = 2.dp)))
             }
         }

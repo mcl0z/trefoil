@@ -55,6 +55,8 @@ import java.io.File
 import kotlinx.coroutines.launch
 
 fun main() {
+    System.setProperty("awt.useSystemAAFontSettings", "on")
+    System.setProperty("swing.aatext", "true")
     val model = DesktopAppModel()
     application {
         val windowState = rememberWindowState(size = DpSize(1280.dp, 840.dp))
@@ -224,7 +226,7 @@ private fun DesktopAppContent(model: DesktopAppModel) {
             onRunStorageCleanup = model::runStorageCleanup,
             providerActionBusy = providerActionBusy,
             settingsNotice = settingsNotice,
-            appVersionLabel = "v0.28.0-custom.32",
+            appVersionLabel = "v0.28.0-custom.33",
         )
     }
 

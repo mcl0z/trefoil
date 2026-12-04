@@ -20,7 +20,7 @@ internal object AdaptiveSpec {
 
     /** Rail needs a non-compact height and width >= [RailMinWidth]. */
     const val RailMinWidth = 780f
-    const val RailWidth = 80f
+    const val RailWidth = 68f
 
     /** List width without a rail: this fraction of the window, clamped to [ListNoRailMin]..[ListNoRailMax]. */
     const val ListNoRailFraction = .5f
@@ -28,14 +28,14 @@ internal object AdaptiveSpec {
     const val ListNoRailMax = 420f
 
     /** List width with a rail: below Expanded, Expanded..Large, ExtraLarge. */
-    const val ListRailMedium = 300f
-    const val ListRailExpanded = 340f
-    const val ListRailExtraLarge = 380f
+    const val ListRailMedium = 280f
+    const val ListRailExpanded = 320f
+    const val ListRailExtraLarge = 360f
 
     /** User drag range of the list; a release below [ListCollapseBelow] collapses it. */
-    const val ListDragMin = 280f
-    const val ListDragMax = 480f
-    const val ListCollapseBelow = 200f
+    const val ListDragMin = 240f
+    const val ListDragMax = 640f
+    const val ListCollapseBelow = 180f
 
     /** Divider keyboard step, and the width of its drag target. */
     const val DividerKeyStep = 16f

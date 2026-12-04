@@ -47,11 +47,11 @@ private const val BubbleColumnFraction = .86f
 
 internal fun conversationLayoutFor(containerWidthDp: Float): ConversationLayout {
     if (containerWidthDp < AdaptiveSpec.MediumMinWidth) return ConversationLayout.Phone
-    val side = 24f
-    val column = minOf(AdaptiveSpec.ConversationColumnMax, containerWidthDp - 2 * side)
+    val side = 20f
+    val column = (containerWidthDp - 2 * side).coerceAtLeast(0f)
     return ConversationLayout(
         wide = true, containerWidth = containerWidthDp, columnWidth = column, sidePadding = side,
-        proseMax = minOf(AdaptiveSpec.ProseMax, column), bubbleMax = minOf(AdaptiveSpec.UserBubbleMax, column * BubbleColumnFraction),
+        proseMax = column, bubbleMax = column * BubbleColumnFraction,
     )
 }
 

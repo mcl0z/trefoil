@@ -21,6 +21,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.intl.LocaleList
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
@@ -30,6 +31,7 @@ import com.tajchert.trefoil.ui.platform.platformComicFontFamily
 import com.tajchert.trefoil.ui.platform.platformHuninnFontFamily
 import com.tajchert.trefoil.ui.platform.platformInterFontFamily
 import com.tajchert.trefoil.ui.platform.platformMonoFontFamily
+import com.tajchert.trefoil.ui.platform.platformSystemSansFontFamily
 import com.tajchert.trefoil.ui.settings.AppCodeFont
 import com.tajchert.trefoil.ui.settings.AppThemeMode
 import com.tajchert.trefoil.ui.settings.AppUiFont
@@ -82,6 +84,7 @@ val TrefoilLight = TrefoilColors(
 val LocalTrefoilColors = staticCompositionLocalOf { TrefoilDark }
 
 /** Inter for UI copy, JetBrains Mono for branches, paths, commands and code, Comic Neue for playful Comic Sans. All bundled (OFL). */
+val SystemSansFamily: FontFamily = platformSystemSansFontFamily()
 val InterFamily: FontFamily = platformInterFontFamily()
 val MonoFamily: FontFamily = platformMonoFontFamily()
 val ComicFamily: FontFamily = platformComicFontFamily()
@@ -94,6 +97,7 @@ val LocalCodeFontSizeSp = staticCompositionLocalOf { 13 }
 private var activeUiFontFamily by mutableStateOf(InterFamily)
 private var activeCodeFontFamily by mutableStateOf(MonoFamily)
 private var activeCodeFontSizeSp by mutableIntStateOf(13)
+private var activeTextLocaleList by mutableStateOf<LocaleList?>(null)
 
 /** Extra text roles from the design that Material's scale doesn't name. Dynamically follow user typography preferences. */
 object TrefoilType {
@@ -111,40 +115,40 @@ object TrefoilType {
     /** Active code/mono font family following user appearance preference. */
     val codeFontFamily: FontFamily get() = activeCodeFontFamily
     /** Uppercase section label, e.g. NEEDS YOU / WORKING / SAVED. Uppercase the string yourself. */
-    val section: TextStyle get() = baseSection.copy(fontFamily = activeUiFontFamily)
+    val section: TextStyle get() = baseSection.copy(fontFamily = activeUiFontFamily, localeList = activeTextLocaleList)
     /** Branch names, paths, commands: 12sp monospace medium. */
-    val mono: TextStyle get() = baseMono.copy(fontFamily = activeCodeFontFamily)
+    val mono: TextStyle get() = baseMono.copy(fontFamily = activeCodeFontFamily, localeList = activeTextLocaleList)
     /** Code blocks and inline code inside messages. */
-    val code: TextStyle get() = baseCode.copy(fontFamily = activeCodeFontFamily, fontSize = activeCodeFontSizeSp.sp, lineHeight = (activeCodeFontSizeSp + 6).sp)
+    val code: TextStyle get() = baseCode.copy(fontFamily = activeCodeFontFamily, fontSize = activeCodeFontSizeSp.sp, lineHeight = (activeCodeFontSizeSp + 6).sp, localeList = activeTextLocaleList)
     /** Row title: 16/22 semibold. */
-    val rowTitle: TextStyle get() = baseRowTitle.copy(fontFamily = activeUiFontFamily)
+    val rowTitle: TextStyle get() = baseRowTitle.copy(fontFamily = activeUiFontFamily, localeList = activeTextLocaleList)
     /** Row preview: 14/20 regular, muted. */
-    val preview: TextStyle get() = basePreview.copy(fontFamily = activeUiFontFamily)
+    val preview: TextStyle get() = basePreview.copy(fontFamily = activeUiFontFamily, localeList = activeTextLocaleList)
     /** Row meta line and timestamps: 13/18 medium, muted. */
-    val meta: TextStyle get() = baseMeta.copy(fontFamily = activeUiFontFamily)
+    val meta: TextStyle get() = baseMeta.copy(fontFamily = activeUiFontFamily, localeList = activeTextLocaleList)
     /** Assistant message body: 15/23. */
-    val message: TextStyle get() = baseMessage.copy(fontFamily = activeUiFontFamily)
+    val message: TextStyle get() = baseMessage.copy(fontFamily = activeUiFontFamily, localeList = activeTextLocaleList)
     /** Big screen title such as "Machines": 32/38 bold, tight tracking. */
-    val display: TextStyle get() = baseDisplay.copy(fontFamily = activeUiFontFamily)
+    val display: TextStyle get() = baseDisplay.copy(fontFamily = activeUiFontFamily, localeList = activeTextLocaleList)
 }
 
-private fun trefoilTypography(uiFontFamily: FontFamily): Typography {
+private fun trefoilTypography(uiFontFamily: FontFamily, localeList: LocaleList?): Typography {
     val base = Typography()
-    fun TextStyle.withUiFont(weight: FontWeight? = null) = copy(fontFamily = uiFontFamily, fontWeight = weight ?: fontWeight)
+    fun TextStyle.withUiFont(weight: FontWeight? = null) = copy(fontFamily = uiFontFamily, fontWeight = weight ?: fontWeight, localeList = localeList)
     return Typography(
         displayLarge = base.displayLarge.withUiFont(FontWeight.Bold), displayMedium = base.displayMedium.withUiFont(FontWeight.Bold), displaySmall = base.displaySmall.withUiFont(FontWeight.Bold),
-        headlineLarge = TrefoilType.display.copy(fontFamily = uiFontFamily),
+        headlineLarge = TrefoilType.display.copy(fontFamily = uiFontFamily, localeList = localeList),
         headlineMedium = base.headlineMedium.withUiFont(FontWeight.Bold).copy(letterSpacing = (-0.02).em),
-        headlineSmall = TextStyle(fontFamily = uiFontFamily, fontWeight = FontWeight.Bold, fontSize = 22.sp, lineHeight = 28.sp, letterSpacing = (-0.01).em),
-        titleLarge = TextStyle(fontFamily = uiFontFamily, fontWeight = FontWeight.Bold, fontSize = 22.sp, lineHeight = 28.sp, letterSpacing = (-0.01).em),
-        titleMedium = TextStyle(fontFamily = uiFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, lineHeight = 22.sp),
-        titleSmall = TextStyle(fontFamily = uiFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, lineHeight = 20.sp),
-        bodyLarge = TextStyle(fontFamily = uiFontFamily, fontWeight = FontWeight.Normal, fontSize = 16.sp, lineHeight = 22.sp),
-        bodyMedium = TextStyle(fontFamily = uiFontFamily, fontWeight = FontWeight.Normal, fontSize = 15.sp, lineHeight = 22.sp),
-        bodySmall = TextStyle(fontFamily = uiFontFamily, fontWeight = FontWeight.Normal, fontSize = 13.sp, lineHeight = 18.sp),
-        labelLarge = TextStyle(fontFamily = uiFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, lineHeight = 20.sp),
-        labelMedium = TextStyle(fontFamily = uiFontFamily, fontWeight = FontWeight.Medium, fontSize = 13.sp, lineHeight = 18.sp),
-        labelSmall = TextStyle(fontFamily = uiFontFamily, fontWeight = FontWeight.Medium, fontSize = 12.sp, lineHeight = 16.sp),
+        headlineSmall = TextStyle(fontFamily = uiFontFamily, fontWeight = FontWeight.Bold, fontSize = 22.sp, lineHeight = 28.sp, letterSpacing = (-0.01).em, localeList = localeList),
+        titleLarge = TextStyle(fontFamily = uiFontFamily, fontWeight = FontWeight.Bold, fontSize = 22.sp, lineHeight = 28.sp, letterSpacing = (-0.01).em, localeList = localeList),
+        titleMedium = TextStyle(fontFamily = uiFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, lineHeight = 22.sp, localeList = localeList),
+        titleSmall = TextStyle(fontFamily = uiFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, lineHeight = 20.sp, localeList = localeList),
+        bodyLarge = TextStyle(fontFamily = uiFontFamily, fontWeight = FontWeight.Normal, fontSize = 16.sp, lineHeight = 22.sp, localeList = localeList),
+        bodyMedium = TextStyle(fontFamily = uiFontFamily, fontWeight = FontWeight.Normal, fontSize = 15.sp, lineHeight = 22.sp, localeList = localeList),
+        bodySmall = TextStyle(fontFamily = uiFontFamily, fontWeight = FontWeight.Normal, fontSize = 13.sp, lineHeight = 18.sp, localeList = localeList),
+        labelLarge = TextStyle(fontFamily = uiFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, lineHeight = 20.sp, localeList = localeList),
+        labelMedium = TextStyle(fontFamily = uiFontFamily, fontWeight = FontWeight.Medium, fontSize = 13.sp, lineHeight = 18.sp, localeList = localeList),
+        labelSmall = TextStyle(fontFamily = uiFontFamily, fontWeight = FontWeight.Medium, fontSize = 12.sp, lineHeight = 16.sp, localeList = localeList),
     )
 }
 
@@ -170,7 +174,7 @@ private fun TrefoilColors.toMaterial(): ColorScheme {
 
 internal fun resolveUiFontFamily(uiFont: AppUiFont): FontFamily = when (uiFont) {
     AppUiFont.Inter -> InterFamily
-    AppUiFont.SystemSans -> FontFamily.SansSerif
+    AppUiFont.SystemSans -> SystemSansFamily
     AppUiFont.Serif -> FontFamily.Serif
     AppUiFont.Monospace -> MonoFamily
     AppUiFont.ComicSans -> ComicFamily
@@ -204,9 +208,11 @@ fun TrefoilTheme(
     val uiFontFamily = resolveUiFontFamily(appearance.uiFont)
     val codeFontFamily = resolveCodeFontFamily(appearance.codeFont)
     val codeFontSize = appearance.codeFontSizeSp.coerceIn(MIN_CODE_FONT_SIZE_SP, MAX_CODE_FONT_SIZE_SP)
+    val textLocaleList = if (isChineseLocale()) LocaleList("zh-CN") else null
     if (activeUiFontFamily != uiFontFamily) activeUiFontFamily = uiFontFamily
     if (activeCodeFontFamily != codeFontFamily) activeCodeFontFamily = codeFontFamily
     if (activeCodeFontSizeSp != codeFontSize) activeCodeFontSizeSp = codeFontSize
+    if (activeTextLocaleList != textLocaleList) activeTextLocaleList = textLocaleList
     val uiScale = appearance.fontScale.coerceIn(MIN_UI_FONT_SCALE, MAX_UI_FONT_SCALE)
     val baseDensity = LocalDensity.current
     val scaledDensity = Density(density = baseDensity.density, fontScale = baseDensity.fontScale * uiScale)
@@ -220,7 +226,7 @@ fun TrefoilTheme(
     ) {
         MaterialTheme(
             colorScheme = tokens.toMaterial(),
-            typography = trefoilTypography(uiFontFamily),
+            typography = trefoilTypography(uiFontFamily, textLocaleList),
             shapes = Shapes(
                 extraSmall = RoundedCornerShape(6.dp), small = RoundedCornerShape(10.dp),
                 medium = RoundedCornerShape(14.dp), large = RoundedCornerShape(20.dp),

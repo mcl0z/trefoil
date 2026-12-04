@@ -14,6 +14,8 @@ import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.loadXmlImageVector
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.platform.Font
 import androidx.compose.ui.unit.Density
@@ -285,28 +287,57 @@ internal fun PlatformSnoozeDateTimeDialog(
     )
 }
 
-private val desktopInterFamily by lazy {
-    runCatching {
+private fun loadWindowsSystemChineseSansFamily(): FontFamily? {
+    val os = System.getProperty("os.name").orEmpty()
+    if (!os.contains("win", ignoreCase = true)) return null
+    val winDir = System.getenv("WINDIR")?.takeIf { it.isNotBlank() } ?: "C:\\Windows"
+    val fontsDir = File(winDir, "Fonts")
+    val regular = File(fontsDir, "msyh.ttc").takeIf { it.isFile && it.canRead() }
+        ?: File(fontsDir, "msyh.ttf").takeIf { it.isFile && it.canRead() }
+        ?: return null
+    val bold = File(fontsDir, "msyhbd.ttc").takeIf { it.isFile && it.canRead() }
+        ?: File(fontsDir, "msyhbd.ttf").takeIf { it.isFile && it.canRead() }
+        ?: regular
+    return runCatching {
         FontFamily(
-            Font("font/inter.ttf", FontWeight.Normal),
-            Font("font/inter.ttf", FontWeight.Medium),
-            Font("font/inter.ttf", FontWeight.SemiBold),
-            Font("font/inter.ttf", FontWeight.Bold),
+            Font(regular, FontWeight.Normal, FontStyle.Normal),
+            Font(regular, FontWeight.Medium, FontStyle.Normal),
+            Font(bold, FontWeight.SemiBold, FontStyle.Normal),
+            Font(bold, FontWeight.Bold, FontStyle.Normal),
+        )
+    }.getOrNull()
+}
+
+private val desktopSystemSansFamily: FontFamily by lazy {
+    loadWindowsSystemChineseSansFamily() ?: FontFamily.SansSerif
+}
+
+private val desktopInterFamily: FontFamily by lazy {
+    // On Windows, bundling Latin-only Inter causes Skia to fall back to mismatched/Japanese CJK glyphs (e.g. 眞)
+    // with poor hinting at 100-125% DPI. Prefer native Microsoft YaHei Regular+Bold when present so Chinese + Latin
+    // render crisply with proper weights, matching mobile sharpness.
+    val winYaHei = if (Locale.getDefault().language.equals("zh", ignoreCase = true)) loadWindowsSystemChineseSansFamily() else null
+    winYaHei ?: runCatching {
+        FontFamily(
+            Font("font/inter.ttf", FontWeight.Normal, variationSettings = FontVariation.Settings(FontVariation.weight(400))),
+            Font("font/inter.ttf", FontWeight.Medium, variationSettings = FontVariation.Settings(FontVariation.weight(500))),
+            Font("font/inter.ttf", FontWeight.SemiBold, variationSettings = FontVariation.Settings(FontVariation.weight(600))),
+            Font("font/inter.ttf", FontWeight.Bold, variationSettings = FontVariation.Settings(FontVariation.weight(700))),
         )
     }.getOrDefault(FontFamily.SansSerif)
 }
 
-private val desktopMonoFamily by lazy {
+private val desktopMonoFamily: FontFamily by lazy {
     runCatching {
         FontFamily(
-            Font("font/jetbrains_mono.ttf", FontWeight.Normal),
-            Font("font/jetbrains_mono.ttf", FontWeight.Medium),
-            Font("font/jetbrains_mono.ttf", FontWeight.SemiBold),
+            Font("font/jetbrains_mono.ttf", FontWeight.Normal, variationSettings = FontVariation.Settings(FontVariation.weight(400))),
+            Font("font/jetbrains_mono.ttf", FontWeight.Medium, variationSettings = FontVariation.Settings(FontVariation.weight(500))),
+            Font("font/jetbrains_mono.ttf", FontWeight.SemiBold, variationSettings = FontVariation.Settings(FontVariation.weight(600))),
         )
     }.getOrDefault(FontFamily.Monospace)
 }
 
-private val desktopComicFamily by lazy {
+private val desktopComicFamily: FontFamily by lazy {
     runCatching {
         FontFamily(
             Font("font/comic_neue.ttf", FontWeight.Normal),
@@ -317,7 +348,7 @@ private val desktopComicFamily by lazy {
     }.getOrDefault(FontFamily.Cursive)
 }
 
-private val desktopComicBoldFamily by lazy {
+private val desktopComicBoldFamily: FontFamily by lazy {
     runCatching {
         FontFamily(
             Font("font/comic_neue_bold.ttf", FontWeight.Normal),
@@ -328,14 +359,18 @@ private val desktopComicBoldFamily by lazy {
     }.getOrDefault(FontFamily.Cursive)
 }
 
-private val desktopHuninnFamily by lazy {
+private val desktopHuninnFamily: FontFamily by lazy {
     runCatching {
         FontFamily(
             Font("font/jf_openhuninn.ttf", FontWeight.Normal),
+            Font("font/jf_openhuninn.ttf", FontWeight.Medium),
+            Font("font/jf_openhuninn.ttf", FontWeight.SemiBold),
+            Font("font/jf_openhuninn.ttf", FontWeight.Bold),
         )
     }.getOrDefault(FontFamily.SansSerif)
 }
 
+internal fun platformSystemSansFontFamily(): FontFamily = desktopSystemSansFamily
 internal fun platformInterFontFamily(): FontFamily = desktopInterFamily
 internal fun platformMonoFontFamily(): FontFamily = desktopMonoFamily
 internal fun platformComicFontFamily(): FontFamily = desktopComicFamily
@@ -348,6 +383,7 @@ private val desktopProviderVectorCache = ConcurrentHashMap<String, ImageVector>(
 private fun openDesktopResource(path: String) =
     Thread.currentThread().contextClassLoader?.getResourceAsStream(path)
         ?: object {}.javaClass.classLoader?.getResourceAsStream(path)
+        ?: ClassLoader.getSystemResourceAsStream(path)
 
 private fun loadDesktopProviderBitmap(path: String): ImageBitmap? {
     desktopProviderBitmapCache[path]?.let { return it }
@@ -355,6 +391,8 @@ private fun loadDesktopProviderBitmap(path: String): ImageBitmap? {
         openDesktopResource(path)?.use { stream ->
             SkiaImage.makeFromEncoded(stream.readBytes()).toComposeImageBitmap()
         }
+    }.onFailure { err ->
+        System.err.println("[Trefoil] Failed to load bitmap resource '$path': ${err.message}")
     }.getOrNull() ?: return null
     desktopProviderBitmapCache.putIfAbsent(path, loaded)
     return loaded
@@ -368,6 +406,8 @@ private fun loadDesktopProviderVector(path: String, density: Density): ImageVect
         openDesktopResource(path)?.use { stream ->
             loadXmlImageVector(InputSource(stream), density)
         }
+    }.onFailure { err ->
+        System.err.println("[Trefoil] Failed to load vector resource '$path': ${err.message}")
     }.getOrNull() ?: return null
     desktopProviderVectorCache.putIfAbsent(cacheKey, loaded)
     return loaded
@@ -386,7 +426,7 @@ private fun rememberDesktopProviderPainter(resourcePath: String?): Painter? {
 
 @Composable
 internal fun platformProviderColorPainter(driver: String): Painter? {
-    val path = when (driver) {
+    val path = when (driver.trim()) {
         "antigravity" -> "drawable-nodpi/ic_provider_antigravity.png"
         "kiro" -> "drawable/ic_provider_kiro_color.xml"
         "muse" -> "drawable/ic_provider_muse_color.xml"
@@ -397,9 +437,9 @@ internal fun platformProviderColorPainter(driver: String): Painter? {
 
 @Composable
 internal fun platformProviderMonoPainter(driver: String): Painter? {
-    val path = when (driver) {
+    val path = when (driver.trim()) {
         "codex" -> "drawable/ic_provider_codex.xml"
-        "claudeAgent" -> "drawable/ic_provider_claude.xml"
+        "claudeAgent", "claude" -> "drawable/ic_provider_claude.xml"
         "cursor" -> "drawable/ic_provider_cursor.xml"
         "grok", "xai" -> "drawable/ic_provider_grok.xml"
         "opencode" -> "drawable/ic_provider_opencode.xml"

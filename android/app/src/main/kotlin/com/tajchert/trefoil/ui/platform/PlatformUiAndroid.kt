@@ -269,6 +269,8 @@ internal fun PlatformSnoozeDateTimeDialog(
     }
 }
 
+internal fun platformSystemSansFontFamily(): FontFamily = FontFamily.SansSerif
+
 internal fun platformInterFontFamily(): FontFamily = FontFamily(
     Font(R.font.inter, FontWeight.Normal, variationSettings = FontVariation.Settings(FontVariation.weight(400))),
     Font(R.font.inter, FontWeight.Medium, variationSettings = FontVariation.Settings(FontVariation.weight(500))),
