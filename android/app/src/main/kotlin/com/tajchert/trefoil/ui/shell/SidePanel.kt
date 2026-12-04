@@ -42,6 +42,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.tajchert.trefoil.core.model.ModelOption
 import com.tajchert.trefoil.core.model.ProviderInstance
+import com.tajchert.trefoil.core.model.ThreadSummary
+import com.tajchert.trefoil.ui.threadIsWorking
 import com.tajchert.trefoil.core.model.SideThreadKind
 import com.tajchert.trefoil.ui.LocalFixedClock
 import com.tajchert.trefoil.ui.SubagentRoster
@@ -227,16 +229,23 @@ internal fun SidePanelToggle(open: Boolean, onClick: () -> Unit, focus: FocusReq
 internal fun SidePanelAgents(
     roster: SubagentRoster, providers: List<ProviderInstance>, models: List<ModelOption>, canWrite: Boolean,
     onOpen: (String) -> Unit, onStop: (String) -> Unit, modifier: Modifier = Modifier,
+    threads: List<ThreadSummary> = emptyList(),
 ) {
     val fixedClock = LocalFixedClock.current
+    val anyActive = remember(roster, threads) {
+        roster.liveCount > 0 || (threads.isNotEmpty() && roster.subagents.any { s ->
+            val cid = s.childThreadId ?: return@any false
+            threads.firstOrNull { it.id == cid }?.let(::threadIsWorking) == true
+        })
+    }
     var now by remember { mutableLongStateOf(fixedClock ?: System.currentTimeMillis()) }
-    LaunchedEffect(roster.liveCount > 0) {
+    LaunchedEffect(anyActive) {
         now = fixedClock ?: System.currentTimeMillis()
-        while (roster.liveCount > 0) { delay(1000); now = fixedClock ?: System.currentTimeMillis() }
+        while (anyActive) { delay(1000); now = fixedClock ?: System.currentTimeMillis() }
     }
     var requested by remember { mutableStateOf(emptySet<String>()) }
-    val rows = remember(roster, providers, models, now, canWrite, requested) {
-        agentRows(roster, providers, models, now, canWrite).map { if (it.id in requested) it.copy(canStop = false) else it }
+    val rows = remember(roster, providers, models, now, canWrite, requested, threads) {
+        agentRows(roster, providers, models, now, canWrite, threads).map { if (it.id in requested) it.copy(canStop = false) else it }
     }
     // The tab names the list already: no second "Agents" heading, and the first row starts 8dp under the tab bar.
     ThreadAgentsSheetContent(rows, onOpen, { id -> requested = requested + id; onStop(id) }, modifier.padding(top = 8.dp), showHeading = false)

@@ -1027,7 +1027,7 @@ internal class DesktopAppModel(
         }
     }
 
-    fun submitMessage(submission: ComposerSubmission, mode: FollowUpMode?) {
+    fun submitMessage(submission: ComposerSubmission, mode: FollowUpMode?, freshContext: Boolean = false) {
         val attachments = submission.attachments
         if (attachments.isNotEmpty() && _attachmentUploading.value) return
         _sendsInFlight.update { it + submission.id }
@@ -1039,9 +1039,10 @@ internal class DesktopAppModel(
                 val uploaded = if (attachments.isNotEmpty() && envId != null) {
                     uploadPendingAttachments(envId, submission.threadId ?: current.selectedThreadId, attachments)
                 } else emptyList()
+                val isFreshContext = freshContext || submission.freshContext
                 mutationsInFlight.tracked {
-                    if (mode == null) client.sendMessage(submission.text, uploaded)
-                    else client.sendMessage(submission.text, mode, uploaded)
+                    if (mode == null) client.sendMessage(submission.text, uploaded, isFreshContext)
+                    else client.sendMessage(submission.text, mode, uploaded, isFreshContext)
                 }
                 submission.attachmentKey?.let { key -> _composerAttachments.update { it - key } }
                 composerDraftStore.clear(ComposerDraftKey.Reply(envId.orEmpty(), submission.threadId.orEmpty()))

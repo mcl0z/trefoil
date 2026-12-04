@@ -1012,6 +1012,9 @@ internal fun ContextDividerRow(
     compaction: CompactionInfo,
     modifier: Modifier = Modifier,
 ) {
+    val c = Tf.colors
+    val status = compaction.status.trim().lowercase()
+    val customTitle = compaction.title?.trim()?.takeIf { it.isNotEmpty() }
     val before = compaction.beforeTokenCount
     val after = compaction.afterTokenCount
     val summary = compaction.summary?.trim()?.takeIf { it.isNotEmpty() }
@@ -1021,12 +1024,83 @@ internal fun ContextDividerRow(
         before != null -> " · ${formatCompactTokens(before)} tokens"
         else -> ""
     }
+    when (status) {
+        "running" -> {
+            ContextDividerPill(
+                icon = TfIcons.Sparkle,
+                label = customTitle ?: tr("Compacting context…", "正在压缩上下文…"),
+                summary = summary,
+                tag = "context-compaction-divider:running",
+                modifier = modifier,
+                borderColor = c.accent.copy(alpha = 0.35f),
+                iconTint = c.accent,
+                labelColor = c.accent,
+                shimmer = true,
+            )
+        }
+        "failed", "error" -> {
+            ContextDividerPill(
+                icon = TfIcons.Alert,
+                label = customTitle ?: tr("Context compaction failed", "上下文压缩失败"),
+                summary = summary,
+                tag = "context-compaction-divider:failed",
+                modifier = modifier,
+                borderColor = c.red.copy(alpha = 0.45f),
+                iconTint = c.red,
+                labelColor = c.red,
+                summaryBorderColor = c.red.copy(alpha = 0.3f),
+                initiallyExpanded = summary != null,
+            )
+        }
+        "interrupted", "cancelled", "canceled" -> {
+            ContextDividerPill(
+                icon = TfIcons.Stop,
+                label = customTitle ?: tr("Context compaction stopped", "已停止压缩上下文"),
+                summary = summary,
+                tag = "context-compaction-divider:stopped",
+                modifier = modifier,
+                borderColor = c.line,
+                iconTint = c.muted,
+                labelColor = c.muted,
+            )
+        }
+        else -> {
+            ContextDividerPill(
+                icon = TfIcons.Bolt,
+                label = (customTitle ?: tr("Context compacted", "上下文已压缩")) + tokenSuffix,
+                summary = summary,
+                tag = "context-compaction-divider",
+                modifier = modifier,
+                borderColor = c.green.copy(alpha = 0.35f),
+                iconTint = c.green,
+                labelColor = c.muted,
+            )
+        }
+    }
+}
+
+@Composable
+internal fun ContextCompactionDividerRow(
+    compaction: CompactionInfo,
+    modifier: Modifier = Modifier,
+) {
+    ContextDividerRow(compaction = compaction, modifier = modifier)
+}
+
+@Composable
+internal fun FreshSessionDividerRow(
+    modifier: Modifier = Modifier,
+) {
+    val c = Tf.colors
     ContextDividerPill(
-        icon = TfIcons.Bolt,
-        label = tr("Context compacted", "上下文已压缩") + tokenSuffix,
-        summary = summary,
-        tag = "context-compaction-divider",
+        icon = TfIcons.Refresh,
+        label = tr("New session", "新会话"),
+        summary = null,
+        tag = "fresh-session-divider",
         modifier = modifier,
+        borderColor = c.accent.copy(alpha = 0.35f),
+        iconTint = c.accent,
+        labelColor = c.muted,
     )
 }
 
@@ -1058,9 +1132,15 @@ private fun ContextDividerPill(
     summary: String?,
     tag: String,
     modifier: Modifier = Modifier,
+    borderColor: Color = Tf.colors.line,
+    iconTint: Color = Tf.colors.muted,
+    labelColor: Color = Tf.colors.muted,
+    summaryBorderColor: Color = Tf.colors.line,
+    shimmer: Boolean = false,
+    initiallyExpanded: Boolean = false,
 ) {
     val c = Tf.colors
-    var expanded by rememberSaveable(tag, label, summary) { mutableStateOf(false) }
+    var expanded by rememberSaveable(tag, label, summary) { mutableStateOf(initiallyExpanded) }
     val hasSummary = summary != null
     val pillShape = RoundedCornerShape(999.dp)
     val toggleLabel = if (expanded) tr("Hide summary", "收起摘要") else tr("Show summary", "查看摘要")
@@ -1078,8 +1158,8 @@ private fun ContextDividerPill(
             Surface(
                 shape = pillShape,
                 color = c.s1,
-                contentColor = c.muted,
-                border = BorderStroke(1.dp, c.line),
+                contentColor = labelColor,
+                border = BorderStroke(1.dp, borderColor),
                 modifier = Modifier
                     .widthIn(max = 300.dp)
                     .then(
@@ -1096,21 +1176,33 @@ private fun ContextDividerPill(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Icon(icon, null, Modifier.size(13.dp), tint = c.muted)
-                    Text(
-                        text = label,
-                        modifier = Modifier.weight(1f, fill = false),
-                        style = TrefoilType.meta.copy(fontSize = 12.sp),
-                        color = c.muted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    if (shimmer) {
+                        LiveStatusShimmerRow(
+                            snapshot = LiveStatusSnapshot(label = label, icon = icon),
+                            modifier = Modifier.weight(1f, fill = false),
+                            style = TrefoilType.meta.copy(fontSize = 12.sp),
+                            baseColor = labelColor,
+                            iconTint = iconTint,
+                            iconSize = 13.dp,
+                            iconSpacing = 6.dp,
+                        )
+                    } else {
+                        Icon(icon, null, Modifier.size(13.dp), tint = iconTint)
+                        Text(
+                            text = label,
+                            modifier = Modifier.weight(1f, fill = false),
+                            style = TrefoilType.meta.copy(fontSize = 12.sp),
+                            color = labelColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                     if (hasSummary) {
                         Icon(
                             imageVector = if (expanded) TfIcons.ChevronDown else TfIcons.ChevronRight,
                             contentDescription = toggleLabel,
                             modifier = Modifier.size(12.dp),
-                            tint = c.muted,
+                            tint = iconTint,
                         )
                     }
                 }
@@ -1123,7 +1215,7 @@ private fun ContextDividerPill(
                     shape = RoundedCornerShape(12.dp),
                     color = c.s1,
                     contentColor = c.text,
-                    border = BorderStroke(1.dp, c.line),
+                    border = BorderStroke(1.dp, summaryBorderColor),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     SelectionContainer {

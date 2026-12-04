@@ -2646,14 +2646,15 @@ class T3Client(
         val records = threadContextRecords(text, state.value.threads, environmentId) ?: return
         put("context", buildJsonObject { put("version", 1); put("records", records) })
     }
-    override suspend fun sendMessage(text: String) = sendMessage(text, emptyList())
-    override suspend fun sendMessage(text: String, attachments: List<UploadedAttachment>) {
+    override suspend fun sendMessage(text: String) = sendMessage(text, emptyList(), false)
+    override suspend fun sendMessage(text: String, attachments: List<UploadedAttachment>, freshContext: Boolean) {
         require(text.isNotBlank() || attachments.isNotEmpty()) { "Message is empty" }
         validateOutgoingAttachments(attachments.map(UploadedAttachment::toUploadSpec))?.let { throw IllegalArgumentException(it) }
         dispatch("message.dispatch", "message") { requireNotMoved(); buildJsonObject {
             provenance()
             put("messageId", UUID.randomUUID().toString()); put("text", text); put("attachments", JsonArray(attachments.map(::uploadedAttachmentJson)))
             threadContext(text)
+            if (freshContext) put("freshContext", JsonPrimitive(true))
             put("dispatchMode", buildJsonObject { put("type", messageDispatchMode(state.value)) })
         } }
     }
@@ -2977,20 +2978,21 @@ class T3Client(
      * [FollowUpMode.Steer] is `start_immediately` with `deliveryIntent: "steer"`, refused locally unless
      * [ClientState.canSteer]. An idle thread starts immediately either way.
      */
-    override suspend fun sendMessage(text: String, mode: FollowUpMode) = sendMessage(text, mode, emptyList())
-    override suspend fun sendMessage(text: String, mode: FollowUpMode, attachments: List<UploadedAttachment>) {
+    override suspend fun sendMessage(text: String, mode: FollowUpMode) = sendMessage(text, mode, emptyList(), false)
+    override suspend fun sendMessage(text: String, mode: FollowUpMode, attachments: List<UploadedAttachment>, freshContext: Boolean) {
         require(text.isNotBlank() || attachments.isNotEmpty()) { "Message is empty" }
         validateOutgoingAttachments(attachments.map(UploadedAttachment::toUploadSpec))?.let { throw IllegalArgumentException(it) }
         dispatchSelected("message") {
             requireNotMoved()
             val current = state.value
             val busy = messageDispatchMode(current) == "queue_after_active"
-            val steer = busy && mode == FollowUpMode.Steer
+            val steer = busy && mode == FollowUpMode.Steer && !freshContext
             if (steer) check(current.canSteer) { "This turn cannot be steered right now; queue the message instead" }
             command("message.dispatch", buildJsonObject {
                 provenance()
                 put("messageId", UUID.randomUUID().toString()); put("text", text); put("attachments", JsonArray(attachments.map(::uploadedAttachmentJson)))
                 threadContext(text)
+                if (freshContext) put("freshContext", JsonPrimitive(true))
                 if (steer) put("deliveryIntent", "steer")
                 put("dispatchMode", buildJsonObject { put("type", if (busy && !steer) "queue_after_active" else "start_immediately") })
             })

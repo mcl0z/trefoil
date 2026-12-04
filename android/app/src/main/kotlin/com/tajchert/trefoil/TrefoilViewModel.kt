@@ -1359,7 +1359,7 @@ class TrefoilViewModel internal constructor(
      * and answered in [sendOutcomes] under the submission's id. A submission made for another thread than the selected one
      * (the user moved on before the tap landed) is refused rather than sent to the wrong conversation.
      */
-    internal fun submitMessage(submission: ComposerSubmission, mode: FollowUpMode?) {
+    internal fun submitMessage(submission: ComposerSubmission, mode: FollowUpMode?, freshContext: Boolean = false) {
         _sendsInFlight.update { it + submission.id }
         viewModelScope.launch {
             _notice.value = null
@@ -1373,8 +1373,9 @@ class TrefoilViewModel internal constructor(
                 if (submission.attachments.isNotEmpty() && envId != null) {
                     uploaded = uploadPendingAttachments(envId, submission.threadId, submission.attachments)
                 }
-                if (mode == null) composerClient.sendMessage(submission.text, uploaded)
-                else composerClient.sendMessage(submission.text, mode, uploaded)
+                val isFreshContext = freshContext || submission.freshContext
+                if (mode == null) composerClient.sendMessage(submission.text, uploaded, isFreshContext)
+                else composerClient.sendMessage(submission.text, mode, uploaded, isFreshContext)
                 clearComposerAttachments(submission.attachmentKey)
                 null
             }
@@ -2354,9 +2355,9 @@ internal fun List<SavedEnvironment>.withReconnected(configured: SavedEnvironment
  */
 internal class ComposerDraftSettlingClient(private val inner: TrefoilClient, private val store: ComposerDraftStore) : TrefoilClient by inner {
     override suspend fun sendMessage(text: String) = settling(text) { inner.sendMessage(text) }
-    override suspend fun sendMessage(text: String, attachments: List<UploadedAttachment>) = settling(text) { inner.sendMessage(text, attachments) }
+    override suspend fun sendMessage(text: String, attachments: List<UploadedAttachment>, freshContext: Boolean) = settling(text) { inner.sendMessage(text, attachments, freshContext) }
     override suspend fun sendMessage(text: String, mode: FollowUpMode) = settling(text) { inner.sendMessage(text, mode) }
-    override suspend fun sendMessage(text: String, mode: FollowUpMode, attachments: List<UploadedAttachment>) = settling(text) { inner.sendMessage(text, mode, attachments) }
+    override suspend fun sendMessage(text: String, mode: FollowUpMode, attachments: List<UploadedAttachment>, freshContext: Boolean) = settling(text) { inner.sendMessage(text, mode, attachments, freshContext) }
 
     private suspend fun settling(text: String, send: suspend () -> Unit) {
         val state = inner.state.value
@@ -2409,9 +2410,9 @@ internal class ComposerDraftSettlingClient(private val inner: TrefoilClient, pri
 /** Counts the mutations [ThreadDraftController] sends, so a route switch can wait for them to settle. */
 internal class MutationTrackingClient(private val inner: TrefoilClient, private val inFlight: AtomicInteger) : TrefoilClient by inner {
     override suspend fun sendMessage(text: String) = inFlight.tracked { inner.sendMessage(text) }
-    override suspend fun sendMessage(text: String, attachments: List<UploadedAttachment>) = inFlight.tracked { inner.sendMessage(text, attachments) }
+    override suspend fun sendMessage(text: String, attachments: List<UploadedAttachment>, freshContext: Boolean) = inFlight.tracked { inner.sendMessage(text, attachments, freshContext) }
     override suspend fun sendMessage(text: String, mode: FollowUpMode) = inFlight.tracked { inner.sendMessage(text, mode) }
-    override suspend fun sendMessage(text: String, mode: FollowUpMode, attachments: List<UploadedAttachment>) = inFlight.tracked { inner.sendMessage(text, mode, attachments) }
+    override suspend fun sendMessage(text: String, mode: FollowUpMode, attachments: List<UploadedAttachment>, freshContext: Boolean) = inFlight.tracked { inner.sendMessage(text, mode, attachments, freshContext) }
     override suspend fun launchThread(draft: ThreadDraft, firstMessage: String) = inFlight.tracked { inner.launchThread(draft, firstMessage) }
     override suspend fun launchThread(draft: ThreadDraft, firstMessage: String, attachments: List<UploadedAttachment>) = inFlight.tracked { inner.launchThread(draft, firstMessage, attachments) }
     override suspend fun setRuntimeMode(mode: RuntimeMode) = inFlight.tracked { inner.setRuntimeMode(mode) }

@@ -31,6 +31,15 @@ internal sealed interface ConversationEntry {
     }
 }
 
+/**
+ * Bare `/compact` user messages trigger context compaction and are hidden from normal user message bubbles
+ * (matching T3 Code `MessagesTimeline.logic.ts`), while remaining in `state.messages` for live compaction detection.
+ */
+internal fun isCompactionCommandMessage(message: ConversationMessage): Boolean =
+    message.role == "user" &&
+        message.attachments.isEmpty() &&
+        message.text.trim().equals("/compact", ignoreCase = true)
+
 /** Authoritative turn-item ordinals win; timestamps are only used when that order is unavailable. */
 internal fun conversationTimeline(messages: List<ConversationMessage>, activities: List<ToolActivity>): List<ConversationEntry> {
     data class Item(val message: ConversationMessage? = null, val activity: ToolActivity? = null) {
@@ -41,6 +50,7 @@ internal fun conversationTimeline(messages: List<ConversationMessage>, activitie
     // T3 `deriveTimelineEntriesFromVisibleTurnItems` never shows checkpoint items in the timeline.
     // Also hide redundant wrapper tool rows (e.g. `delegate_task` / `invoke_subagent`) when the same run already
     // emits structured `subagent` items, so parallel subagents stay contiguous and collapse into one avatar-stack group.
+    val visibleMessages = messages.filterNot(::isCompactionCommandMessage)
     val runsWithSubagents = activities.asSequence()
         .filter { it.kind == "subagent" && it.runId != null }
         .mapNotNull { it.runId }
@@ -50,15 +60,15 @@ internal fun conversationTimeline(messages: List<ConversationMessage>, activitie
         if (activity.runId in runsWithSubagents && isSubagentDelegationTool(activity)) return@filter false
         true
     }
-    val all = messages.map { Item(message = it) } + filteredActivities.map { Item(activity = it) }
+    val all = visibleMessages.map { Item(message = it) } + filteredActivities.map { Item(activity = it) }
     val ordered = if (all.any { it.ordinal != null }) {
         val known = all.filter { it.ordinal != null }.sortedBy { it.ordinal }.toMutableList()
         // A legacy/unmatched row must not discard the authoritative order of other rows.
         all.filter { it.ordinal == null }.forEach { item ->
             val nextByTime = item.time?.let { time -> known.indexOfFirst { it.time != null && it.time!! > time }.takeIf { it >= 0 } }
-            val messageIndex = item.message?.let { messages.indexOf(it) }
-            val nextMessage = messageIndex?.let { index -> messages.drop(index + 1).firstNotNullOfOrNull { message -> known.indexOfFirst { it.message?.id == message.id }.takeIf { it >= 0 } } }
-            val previousMessage = messageIndex?.let { index -> messages.take(index).asReversed().firstNotNullOfOrNull { message -> known.indexOfFirst { it.message?.id == message.id }.takeIf { it >= 0 } } }
+            val messageIndex = item.message?.let { visibleMessages.indexOf(it) }
+            val nextMessage = messageIndex?.let { index -> visibleMessages.drop(index + 1).firstNotNullOfOrNull { message -> known.indexOfFirst { it.message?.id == message.id }.takeIf { it >= 0 } } }
+            val previousMessage = messageIndex?.let { index -> visibleMessages.take(index).asReversed().firstNotNullOfOrNull { message -> known.indexOfFirst { it.message?.id == message.id }.takeIf { it >= 0 } } }
             val index = nextByTime ?: nextMessage ?: previousMessage?.plus(1) ?: known.size
             known.add(index, item)
         }

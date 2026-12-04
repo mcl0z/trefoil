@@ -400,6 +400,9 @@ private fun attemptResolver(projection: JsonObject): (JsonObject) -> String? {
 internal fun conversationMessages(projection: JsonObject, items: List<JsonObject> = presentationItems(projection)): List<ConversationMessage> {
     val resolveAttempt = attemptResolver(projection)
     val messageItems = items.filter { it.optionalText("messageId") != null }.associateBy { it.string("messageId") }
+    val runs = projection.objects("runs")
+    val runsById = runs.associateBy { it.string("id") }
+    val runsByUserMessageId = runs.filter { it.optionalText("userMessageId") != null }.associateBy { it.string("userMessageId") }
     val messages = projection.objects("messages")
     val orderedMessages = if (projection["visibleTurnItems"] is JsonArray) {
         val byId = messages.associateBy { it.string("id") }
@@ -414,22 +417,34 @@ internal fun conversationMessages(projection: JsonObject, items: List<JsonObject
                 item["runId"]?.let { put("runId", it) }
                 item["attachments"]?.let { put("attachments", it) }
                 item["linkedSender"]?.let { put("linkedSender", it) }
+                item["freshContext"]?.let { put("freshContext", it) }
             }
         }
     } else messages
     return orderedMessages.map { message ->
-        val item = messageItems[message.string("id")]
+        val messageId = message.string("id")
+        val role = message.string("role")
+        val item = messageItems[messageId]
+        val runId = message.optionalText("runId") ?: item?.optionalText("runId")
+        val matchedRun = runsByUserMessageId[messageId]
+            ?: runId?.let { runsById[it] }?.takeIf { it.optionalText("userMessageId").let { uid -> uid == null || uid == messageId } }
+        val freshContext = role == "user" && (
+            (message["freshContext"] as? JsonPrimitive)?.booleanOrNull == true ||
+                (item?.get("freshContext") as? JsonPrimitive)?.booleanOrNull == true ||
+                (matchedRun?.get("freshContext") as? JsonPrimitive)?.booleanOrNull == true
+            )
         ConversationMessage(
-            id = message.string("id"), role = message.string("role"), text = message.string("text"),
+            id = messageId, role = role, text = message.string("text"),
             streaming = (message["streaming"] as? JsonPrimitive)?.booleanOrNull == true,
             createdAt = message.optionalText("createdAt"), updatedAt = message.optionalText("updatedAt"),
-            runId = message.optionalText("runId") ?: item?.optionalText("runId"), ordinal = item?.ordinal(),
+            runId = runId, ordinal = item?.ordinal(),
             nodeId = item?.optionalText("nodeId"), providerTurnId = item?.optionalText("providerTurnId"),
             runAttemptId = item?.let(resolveAttempt),
             inputIntent = message.optionalText("inputIntent") ?: item?.optionalText("inputIntent"),
             status = item?.optionalText("status") ?: message.optionalText("status"),
             linkedSender = message["linkedSender"] is JsonObject || item?.get("linkedSender") is JsonObject,
             linkedSenderEnvironmentId = ((message["linkedSender"] ?: item?.get("linkedSender")) as? JsonObject)?.optionalText("environmentId"),
+            freshContext = freshContext,
             attachments = ((message["attachments"] as? JsonArray) ?: (item?.get("attachments") as? JsonArray)).orEmpty().mapNotNull { element ->
                 val attachment = element as? JsonObject ?: return@mapNotNull null
                 val id = attachment.optionalText("id") ?: return@mapNotNull null
@@ -524,6 +539,7 @@ internal fun toolActivities(projection: JsonObject, items: List<JsonObject> = pr
         val failure = (item["failure"] as? JsonObject)?.optionalText("message") ?: item.detailText("failure")
         val diff = item.detailText("diffStr") ?: listOfNotNull(item.detailText("oldStr"), item.detailText("newStr"))
             .joinToString("\n\n").takeIf { it.isNotBlank() }
+        val compactionInfo = if (kind == "compaction") parseCompactionInfo(item) else null
         ToolActivity(
             id = item.string("id"), title = item.optionalText("title") ?: item.optionalText("toolName")
                 ?: (if (kind == "notification") item.optionalText("summary") else null)
@@ -533,7 +549,7 @@ internal fun toolActivities(projection: JsonObject, items: List<JsonObject> = pr
                 ?: kind.replace('_', ' '),
             detail = listOfNotNull(primary.takeIf { it.isNotBlank() }, output, diff, item.detailText("changes"),
                 item.detailText("results"), failure).distinct().joinToString("\n\n"),
-            kind = kind, status = item.string("status"), startedAt = item.optionalText("startedAt"),
+            kind = kind, status = compactionInfo?.status ?: item.string("status"), startedAt = item.optionalText("startedAt"),
             completedAt = item.optionalText("completedAt"), runId = item.optionalText("runId"), ordinal = item.ordinal(),
             runAttemptId = resolveAttempt(item), nodeId = item.optionalText("nodeId"), providerTurnId = item.optionalText("providerTurnId"),
             parentItemId = item.optionalText("parentItemId"),
@@ -559,7 +575,7 @@ internal fun toolActivities(projection: JsonObject, items: List<JsonObject> = pr
             answeredUserInput = if (kind == "user_input_request") answeredUserInput(item) else null,
             todoList = if (kind == "todo_list") parseTodoListItem(item) else null,
             structuredFailure = if (kind == "error") parseStructuredFailure(item) else null,
-            compactionInfo = if (kind == "compaction") parseCompactionInfo(item) else null,
+            compactionInfo = compactionInfo,
             contextHandoff = if (kind == "handoff") parseContextHandoffInfo(item) else null,
             threadJump = if (kind == "thread_created" || kind == "fork") parseThreadJumpInfo(kind, item) else null,
             unresponsiveAt = if (kind == "run_interrupt_request") item.optionalText("unresponsiveAt") else null,
@@ -600,12 +616,33 @@ private fun parseStructuredFailure(item: JsonObject): StructuredFailure? {
     )
 }
 
-private fun parseCompactionInfo(item: JsonObject): CompactionInfo = CompactionInfo(
-    driver = item.optionalText("driver"),
-    summary = item.optionalText("summary"),
-    beforeTokenCount = (item["beforeTokenCount"] as? JsonPrimitive)?.intOrNull,
-    afterTokenCount = (item["afterTokenCount"] as? JsonPrimitive)?.intOrNull,
-)
+private fun parseCompactionStatus(item: JsonObject): String {
+    val raw = item.optionalText("status")?.trim()?.lowercase()
+    return when {
+        raw == "running" || raw == "in_progress" || raw == "in-progress" -> "running"
+        !raw.isNullOrEmpty() -> raw
+        item.optionalBoolean("isRunning") == true -> "running"
+        else -> "completed"
+    }
+}
+
+private fun parseCompactionInfo(item: JsonObject): CompactionInfo {
+    val summary = item.optionalText("summary")
+        ?: item.optionalText("detail")
+        ?: (item["error"] as? JsonObject)?.optionalText("message")
+        ?: item.detailText("error")
+        ?: item.optionalText("message")
+        ?: (item["failure"] as? JsonObject)?.optionalText("message")
+        ?: item.detailText("failure")
+    return CompactionInfo(
+        driver = item.optionalText("driver"),
+        summary = summary,
+        beforeTokenCount = (item["beforeTokenCount"] as? JsonPrimitive)?.intOrNull,
+        afterTokenCount = (item["afterTokenCount"] as? JsonPrimitive)?.intOrNull,
+        status = parseCompactionStatus(item),
+        title = item.optionalText("title"),
+    )
+}
 
 private fun parseContextHandoffInfo(item: JsonObject): ContextHandoffInfo = ContextHandoffInfo(
     toModel = item.optionalText("toModel"),

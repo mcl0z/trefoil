@@ -163,8 +163,14 @@ internal fun ComposerMentionHost(
     threads: List<ThreadSummary>,
     selectedThreadId: String?,
     onSelect: (MentionMenuItem) -> Unit,
+    selectedIndex: Int = 0,
+    onHoverIndex: ((Int) -> Unit)? = null,
+    onItemsChanged: ((List<MentionMenuItem>) -> Unit)? = null,
 ) {
-    if (trigger == null) return
+    if (trigger == null) {
+        LaunchedEffect(Unit) { onItemsChanged?.invoke(emptyList()) }
+        return
+    }
     val extras = LocalConversationExtras.current
     var files by remember { mutableStateOf<List<ProjectEntryMatch>>(emptyList()) }
     var loading by remember { mutableStateOf(false) }
@@ -185,8 +191,15 @@ internal fun ComposerMentionHost(
     val items = remember(trigger.query, files, threads, selectedThreadId) {
         buildMentionItems(trigger.query, files, threads, selectedThreadId)
     }
+    LaunchedEffect(items) { onItemsChanged?.invoke(items) }
     if (items.isNotEmpty() || loading) {
-        MentionCompletionMenu(items = items, loading = loading, onSelect = onSelect)
+        MentionCompletionMenu(
+            items = items,
+            loading = loading,
+            onSelect = onSelect,
+            selectedIndex = selectedIndex,
+            onHoverIndex = onHoverIndex,
+        )
     }
 }
 

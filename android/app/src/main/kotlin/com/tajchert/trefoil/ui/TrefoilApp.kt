@@ -1004,7 +1004,7 @@ fun TrefoilApp(
                                         SidePanelTab.Preview -> devServersSurface(Modifier.fillMaxSize())
                                         SidePanelTab.Screens -> screensSurface(Modifier.fillMaxSize())
                                         // Opening a child keeps the roster beside it; the tab follows the new thread's roster.
-                                        SidePanelTab.Agents -> roster?.let { SidePanelAgents(it, state.providers, state.models, steadyWrite, openSideThread, onStopSubagent, Modifier.fillMaxSize()) }
+                                        SidePanelTab.Agents -> roster?.let { SidePanelAgents(it, state.providers, state.models, steadyWrite, openSideThread, onStopSubagent, Modifier.fillMaxSize(), threads = state.threads) }
                                         // The read-only inspector of a subagent or side chat; its header actions are offered to the tab bar while it shows.
                                         SidePanelTab.Thread -> inspectorThreadId?.let { id ->
                                             val addToChat = addToChatReference(state, id)
@@ -1078,7 +1078,7 @@ fun TrefoilApp(
                 // The pull request panel where no panel can dock: an adaptive sheet over the conversation.
                 if (presentation.prSheet && panelTab == SidePanelTab.PullRequest && hasPullRequests && connected) PullRequestSheet(state, pullRequests, closePanel)
                 if ((showAgents || presentation.agentsSheet) && roster != null) ThreadAgentsSheet(roster, state.providers, state.models, steadyWrite,
-                    { showAgents = false; if (presentation.agentsSheet) closePanel() }, { id -> showAgents = false; if (presentation.agentsSheet) closePanel(); openSideThread(id) }, onStopSubagent)
+                    { showAgents = false; if (presentation.agentsSheet) closePanel() }, { id -> showAgents = false; if (presentation.agentsSheet) closePanel(); openSideThread(id) }, onStopSubagent, threads = state.threads)
                 if (showIssueLinks && issueLinks.isNotEmpty()) ThreadIssueLinksSheet(issueLinks, onOpen = { showIssueLinks = false; openIssueDetail(it, canDock) }, onDismiss = { showIssueLinks = false },
                     onUnlink = if (state.connection == ConnectionStatus.Connected && state.canWriteThreads && state.issuesSupported) ({ link -> issues.onUnlinkIssue(link.key) }) else null,
                     unlinkEnabled = issues.linkPending == null)

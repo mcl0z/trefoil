@@ -39,6 +39,8 @@ data class CompactionInfo(
     val summary: String? = null,
     val beforeTokenCount: Int? = null,
     val afterTokenCount: Int? = null,
+    val status: String = "completed",
+    val title: String? = null,
 )
 
 /** Structured cross-provider/model `handoff` turn item. */

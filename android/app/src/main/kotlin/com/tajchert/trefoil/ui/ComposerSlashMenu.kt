@@ -7,17 +7,22 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextRange
@@ -39,6 +44,7 @@ internal data class SlashTrigger(
 
 internal sealed interface SlashMenuAction {
     data object OpenModelPicker : SlashMenuAction
+    data object ArmFreshSession : SlashMenuAction
     data class InsertText(val replacement: String) : SlashMenuAction
 }
 
@@ -108,6 +114,8 @@ internal fun buildSlashMenuItems(
         ?: state.models.firstOrNull()?.instanceId
     val catalog = activeInstanceId?.let { state.providerCommands[it] } ?: ProviderCommandCatalog()
 
+    val canClear = !isDraft && state.messages.isNotEmpty()
+    val hasCompactableConversation = !isDraft && state.messages.isNotEmpty()
     val items = mutableListOf<SlashMenuItem>()
     items += SlashMenuItem(
         id = "slash:model",
@@ -117,6 +125,16 @@ internal fun buildSlashMenuItems(
         description = l10n("Switch response model for this thread", "切换当前对话的回复模型"),
         action = SlashMenuAction.OpenModelPicker,
     )
+    if (atStart && canClear) {
+        items += SlashMenuItem(
+            id = "slash:clear",
+            category = SlashMenuCategory.BuiltIn,
+            matchName = "clear",
+            label = "/clear",
+            description = l10n("Start a fresh session on your next message", "下一条消息将开启全新上下文会话"),
+            action = SlashMenuAction.ArmFreshSession,
+        )
+    }
     if (atStart && !hasAttachments && sideChatsAvailable(state, isDraft)) {
         items += SlashMenuItem(
             id = "slash:side",
@@ -136,11 +154,17 @@ internal fun buildSlashMenuItems(
         )
     }
     if (atStart) {
-        val reserved = setOf("model", "side", "btw")
+        val reserved = buildSet {
+            add("model")
+            add("side")
+            add("btw")
+            if (canClear) add("clear")
+        }
         val seen = mutableSetOf<String>()
         catalog.slashCommands.forEach { cmd ->
             val key = cmd.name.lowercase()
             if (key in reserved || !seen.add(key)) return@forEach
+            if (key == "compact" && !hasCompactableConversation) return@forEach
             items += SlashMenuItem(
                 id = "provider-slash-command:${activeInstanceId.orEmpty()}:${cmd.name}",
                 category = SlashMenuCategory.Provider,
@@ -201,9 +225,25 @@ private val SLASH_MENU_MAX_HEIGHT = 220.dp
 internal fun SlashCommandMenu(
     items: List<SlashMenuItem>,
     onSelect: (SlashMenuItem) -> Unit,
+    selectedIndex: Int = 0,
+    onHoverIndex: ((Int) -> Unit)? = null,
 ) {
     val c = Tf.colors
     val shape = RoundedCornerShape(16.dp)
+    val listState = rememberLazyListState()
+    val safeSelected = if (items.isEmpty()) -1 else selectedIndex.coerceIn(0, items.lastIndex)
+    LaunchedEffect(safeSelected, items.size) {
+        if (safeSelected < 0) return@LaunchedEffect
+        val info = listState.layoutInfo
+        val isFullyVisible = info.visibleItemsInfo.any {
+            it.index == safeSelected &&
+                it.offset >= info.viewportStartOffset &&
+                it.offset + it.size <= info.viewportEndOffset
+        }
+        if (!isFullyVisible) {
+            listState.animateScrollToItem(safeSelected)
+        }
+    }
     Surface(
         Modifier
             .fillMaxWidth()
@@ -223,31 +263,66 @@ internal fun SlashCommandMenu(
                 color = c.muted,
             )
         } else {
-            Column(
-                Modifier
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = SLASH_MENU_MAX_HEIGHT)
-                    .verticalScroll(rememberScrollState())
-                    .padding(vertical = 4.dp),
+                    .heightIn(max = SLASH_MENU_MAX_HEIGHT),
+                contentPadding = PaddingValues(vertical = 4.dp),
             ) {
-                items.forEach { item ->
+                itemsIndexed(items, key = { _, item -> item.id }) { index, item ->
+                    val selected = index == safeSelected
+                    val rowShape = RoundedCornerShape(10.dp)
                     Row(
                         Modifier
                             .fillMaxWidth()
+                            .padding(horizontal = 4.dp)
+                            .clip(rowShape)
+                            .background(if (selected) c.s2 else Color.Transparent)
                             .heightIn(min = 44.dp)
-                            .focusRing()
+                            .then(
+                                if (onHoverIndex != null) {
+                                    Modifier.pointerInput(index, onHoverIndex) {
+                                        awaitPointerEventScope {
+                                            while (true) {
+                                                val event = awaitPointerEvent()
+                                                if (event.type == PointerEventType.Enter) {
+                                                    onHoverIndex(index)
+                                                }
+                                            }
+                                        }
+                                    }
+                                } else Modifier,
+                            )
+                            .focusRing(rowShape)
                             .handPointer()
                             .clickable(role = Role.Button, onClick = { onSelect(item) })
-                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                            .padding(start = 6.dp, end = 10.dp, top = 8.dp, bottom = 8.dp)
                             .testTag("slash-command-item:${item.id}"),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Icon(slashItemIcon(item), null, Modifier.size(16.dp), tint = if (item.category == SlashMenuCategory.Skill) c.accent else c.muted)
+                        Box(
+                            Modifier
+                                .width(2.5.dp)
+                                .height(20.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(if (selected) c.accent else Color.Transparent),
+                        )
+                        Icon(
+                            slashItemIcon(item),
+                            null,
+                            Modifier.size(16.dp),
+                            tint = when {
+                                selected -> c.accent
+                                item.category == SlashMenuCategory.Skill -> c.accent
+                                else -> c.muted
+                            },
+                        )
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
                                 item.label,
-                                style = TrefoilType.mono.copy(fontSize = 13.sp, fontWeight = FontWeight.Medium),
+                                style = TrefoilType.mono.copy(fontSize = 13.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium),
                                 color = c.text,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -266,7 +341,7 @@ internal fun SlashCommandMenu(
                             item.category.badge,
                             Modifier
                                 .clip(RoundedCornerShape(8.dp))
-                                .background(c.s2)
+                                .background(if (selected) c.s3 else c.s2)
                                 .padding(horizontal = 6.dp, vertical = 2.dp),
                             style = TrefoilType.meta.copy(fontSize = 11.sp),
                             color = c.muted,
@@ -281,6 +356,7 @@ internal fun SlashCommandMenu(
 
 private fun slashItemIcon(item: SlashMenuItem): ImageVector = when {
     item.id == "slash:model" -> TfIcons.Sparkle
+    item.id == "slash:clear" -> TfIcons.Refresh
     item.id == "slash:side" || item.id == "slash:btw" -> TfIcons.Agents
     item.category == SlashMenuCategory.Skill -> TfIcons.Bolt
     else -> TfIcons.Terminal

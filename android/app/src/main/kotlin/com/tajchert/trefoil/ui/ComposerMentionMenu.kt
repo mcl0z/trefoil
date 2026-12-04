@@ -7,15 +7,20 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material3.CircularProgressIndicator
@@ -24,9 +29,13 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextRange
@@ -200,9 +209,25 @@ internal fun MentionCompletionMenu(
     loading: Boolean,
     onSelect: (MentionMenuItem) -> Unit,
     modifier: Modifier = Modifier,
+    selectedIndex: Int = 0,
+    onHoverIndex: ((Int) -> Unit)? = null,
 ) {
     val c = Tf.colors
     val shape = RoundedCornerShape(16.dp)
+    val listState = rememberLazyListState()
+    val safeSelected = if (items.isEmpty()) -1 else selectedIndex.coerceIn(0, items.lastIndex)
+    LaunchedEffect(safeSelected, items.size) {
+        if (safeSelected < 0) return@LaunchedEffect
+        val info = listState.layoutInfo
+        val isFullyVisible = info.visibleItemsInfo.any {
+            it.index == safeSelected &&
+                it.offset >= info.viewportStartOffset &&
+                it.offset + it.size <= info.viewportEndOffset
+        }
+        if (!isFullyVisible) {
+            listState.animateScrollToItem(safeSelected)
+        }
+    }
     Surface(
         modifier
             .fillMaxWidth()
@@ -247,13 +272,7 @@ internal fun MentionCompletionMenu(
                 )
             }
             else -> {
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = MENTION_MENU_MAX_HEIGHT)
-                        .verticalScroll(rememberScrollState())
-                        .padding(vertical = 4.dp),
-                ) {
+                Column(Modifier.fillMaxWidth()) {
                     if (loading) {
                         LinearProgressIndicator(
                             modifier = Modifier
@@ -263,8 +282,21 @@ internal fun MentionCompletionMenu(
                             trackColor = c.s2,
                         )
                     }
-                    items.forEach { item ->
-                        MentionMenuRow(item = item, onClick = { onSelect(item) })
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = MENTION_MENU_MAX_HEIGHT),
+                        contentPadding = PaddingValues(vertical = 4.dp),
+                    ) {
+                        itemsIndexed(items, key = { _, item -> item.id }) { index, item ->
+                            MentionMenuRow(
+                                item = item,
+                                selected = index == safeSelected,
+                                onHover = if (onHoverIndex != null) ({ onHoverIndex(index) }) else null,
+                                onClick = { onSelect(item) },
+                            )
+                        }
                     }
                 }
             }
@@ -275,6 +307,8 @@ internal fun MentionCompletionMenu(
 @Composable
 private fun MentionMenuRow(
     item: MentionMenuItem,
+    selected: Boolean = false,
+    onHover: (() -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     val c = Tf.colors
@@ -282,31 +316,58 @@ private fun MentionMenuRow(
         is MentionMenuItem.FileItem -> if (item.entry.isDirectory) Icons.Outlined.Folder else TfIcons.File
         is MentionMenuItem.ThreadItem -> TfIcons.Threads
     }
-    val tint = when (item) {
-        is MentionMenuItem.ThreadItem -> c.accent
-        is MentionMenuItem.FileItem -> if (item.entry.isDirectory) c.amber else c.muted
+    val tint = when {
+        selected -> c.accent
+        item is MentionMenuItem.ThreadItem -> c.accent
+        item is MentionMenuItem.FileItem -> if (item.entry.isDirectory) c.amber else c.muted
+        else -> c.muted
     }
     val badge = when (item) {
         is MentionMenuItem.FileItem -> if (item.entry.isDirectory) tr("Dir", "目录") else tr("File", "文件")
         is MentionMenuItem.ThreadItem -> tr("Thread", "对话")
     }
     val titleStyle = when (item) {
-        is MentionMenuItem.FileItem -> TrefoilType.mono.copy(fontSize = 13.sp, fontWeight = FontWeight.Medium)
-        is MentionMenuItem.ThreadItem -> TrefoilType.preview.copy(fontSize = 13.sp, fontWeight = FontWeight.Medium)
+        is MentionMenuItem.FileItem -> TrefoilType.mono.copy(fontSize = 13.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium)
+        is MentionMenuItem.ThreadItem -> TrefoilType.preview.copy(fontSize = 13.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium)
     }
+    val rowShape = RoundedCornerShape(10.dp)
 
     Row(
         Modifier
             .fillMaxWidth()
+            .padding(horizontal = 4.dp)
+            .clip(rowShape)
+            .background(if (selected) c.s2 else Color.Transparent)
             .heightIn(min = 44.dp)
-            .focusRing()
+            .then(
+                if (onHover != null) {
+                    Modifier.pointerInput(item.id, onHover) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                if (event.type == PointerEventType.Enter) {
+                                    onHover()
+                                }
+                            }
+                        }
+                    }
+                } else Modifier,
+            )
+            .focusRing(rowShape)
             .handPointer()
             .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 8.dp)
+            .padding(start = 6.dp, end = 10.dp, top = 8.dp, bottom = 8.dp)
             .testTag("composer-mention-item:${item.id}"),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        Box(
+            Modifier
+                .width(2.5.dp)
+                .height(20.dp)
+                .clip(RoundedCornerShape(999.dp))
+                .background(if (selected) c.accent else Color.Transparent),
+        )
         Icon(icon, null, Modifier.size(16.dp), tint = tint)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
@@ -330,7 +391,7 @@ private fun MentionMenuRow(
             badge,
             Modifier
                 .clip(RoundedCornerShape(8.dp))
-                .background(c.s2)
+                .background(if (selected) c.s3 else c.s2)
                 .padding(horizontal = 6.dp, vertical = 2.dp),
             style = TrefoilType.meta.copy(fontSize = 11.sp),
             color = c.muted,

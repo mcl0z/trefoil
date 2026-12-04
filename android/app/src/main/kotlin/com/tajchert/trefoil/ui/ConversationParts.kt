@@ -179,6 +179,9 @@ internal fun MessageRow(
     val cardWidth = if (!layout.wide) Modifier.fillMaxWidth(if (user) .86f else 1f) else Modifier.widthIn(max = (if (user) layout.bubbleMax else layout.proseMax).dp).fillMaxWidth()
     val inlineImagePaths = remember(message.text, user) { if (user) emptySet() else inlineMarkdownImagePaths(message.text) }
     Column(Modifier.fillMaxWidth(), horizontalAlignment = if (user) Alignment.End else Alignment.Start) {
+        if (user && message.freshContext) {
+            FreshSessionDividerRow(Modifier.padding(bottom = 10.dp))
+        }
         if (user) {
             if (message.text.isNotBlank()) Surface(shape = RoundedCornerShape(20.dp, 20.dp, 6.dp, 20.dp), color = c.s2, contentColor = c.text,
                 modifier = (if (layout.wide) Modifier.widthIn(max = layout.bubbleMax.dp) else Modifier.maxWidthFraction(.86f)).testTag("user-message-bubble")) {

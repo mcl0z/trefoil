@@ -94,6 +94,8 @@ data class ConversationMessage(
     val linkedSender: Boolean = false,
     /** T3 `linkedSender.environmentId`: the linked environment that sent it. */
     val linkedSenderEnvironmentId: String? = null,
+    /** User messages only: T3 `freshContext` (`/clear`), starting a fresh provider context window on this message. */
+    val freshContext: Boolean = false,
 )
 data class ToolActivity(
     val id: String, val title: String, val detail: String = "",
@@ -579,8 +581,10 @@ interface TrefoilClient {
     /** Best-effort cleanup of an uploaded, unsent attachment (`attachments.delete`). */
     suspend fun discardAttachment(attachmentId: String, environmentId: String) {}
     suspend fun sendMessage(text: String)
-    suspend fun sendMessage(text: String, attachments: List<UploadedAttachment>) {
-        if (attachments.isEmpty()) sendMessage(text) else error("Attachments are unavailable")
+    suspend fun sendMessage(text: String, attachments: List<UploadedAttachment>, freshContext: Boolean = false) {
+        if (attachments.isEmpty() && !freshContext) sendMessage(text)
+        else if (freshContext) error("Fresh context delivery is unavailable")
+        else error("Attachments are unavailable")
     }
     /**
      * Sends [text] to the selected thread. While it works, [FollowUpMode.Queue] sends `queue_after_active` and
@@ -588,8 +592,10 @@ interface TrefoilClient {
      * [ClientState.canSteer]); an idle thread starts immediately either way. Never replayed.
      */
     suspend fun sendMessage(text: String, mode: FollowUpMode) { error("Follow-up delivery is unavailable") }
-    suspend fun sendMessage(text: String, mode: FollowUpMode, attachments: List<UploadedAttachment>) {
-        if (attachments.isEmpty()) sendMessage(text, mode) else error("Attachments are unavailable")
+    suspend fun sendMessage(text: String, mode: FollowUpMode, attachments: List<UploadedAttachment>, freshContext: Boolean = false) {
+        if (attachments.isEmpty() && !freshContext) sendMessage(text, mode)
+        else if (freshContext) error("Fresh context delivery is unavailable")
+        else error("Attachments are unavailable")
     }
     /**
      * Stops everything on the selected thread, like T3's thread Stop: `thread.stop` when [ClientState.threadStopSupported],

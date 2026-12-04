@@ -41,12 +41,18 @@ internal sealed interface SendRoute {
  * [requested] is the delivery the user chose, or null for the Send label. A chosen Steer or Queue is never downgraded to
  * an immediate send, and a Steer is refused when the turn no longer accepts it; a plain Send into a busy thread queues.
  */
-internal fun routeSend(state: ClientState, isDraft: Boolean, requested: FollowUpMode?): SendRoute {
+internal fun routeSend(
+    state: ClientState,
+    isDraft: Boolean,
+    requested: FollowUpMode?,
+    compacting: Boolean = false,
+): SendRoute {
     val running = state.runningFollowUp(isDraft)
+    val canSteerNow = state.canSteer && !compacting
     return when {
         requested == null -> if (running) SendRoute.FollowUp(FollowUpMode.Queue) else SendRoute.Plain
         !running -> SendRoute.Refused
-        requested == FollowUpMode.Steer && !state.canSteer -> SendRoute.Refused
+        requested == FollowUpMode.Steer && !canSteerNow -> SendRoute.Refused
         else -> SendRoute.FollowUp(requested)
     }
 }
@@ -62,6 +68,7 @@ data class ComposerSubmission(
     val text: String,
     val attachments: List<PendingComposerAttachment> = emptyList(),
     val attachmentKey: String? = null,
+    val freshContext: Boolean = false,
 )
 
 internal fun newSubmission(
@@ -70,8 +77,17 @@ internal fun newSubmission(
     nonce: String = java.util.UUID.randomUUID().toString(),
     attachments: List<PendingComposerAttachment> = emptyList(),
     attachmentKey: String? = null,
+    freshContext: Boolean = false,
 ): ComposerSubmission =
-    ComposerSubmission("${state.environment?.id}:${state.selectedThreadId}:$nonce", state.environment?.id, state.selectedThreadId, text, attachments, attachmentKey)
+    ComposerSubmission(
+        id = "${state.environment?.id}:${state.selectedThreadId}:$nonce",
+        environmentId = state.environment?.id,
+        threadId = state.selectedThreadId,
+        text = text,
+        attachments = attachments,
+        attachmentKey = attachmentKey,
+        freshContext = freshContext,
+    )
 
 /** Key of a thread's per-environment state, such as its Stop in flight. */
 internal fun stopKey(environmentId: String?, threadId: String?): String = "$environmentId:$threadId"
@@ -87,22 +103,24 @@ internal fun resolveComposerButton(
     waiting: Boolean,
     stopPending: Boolean,
     hasAttachments: Boolean = false,
+    compacting: Boolean = false,
 ): ComposerButton {
     val canSend = state.canWrite && !state.busy
     val hasContent = text.isNotBlank() || hasAttachments
     val running = state.runningFollowUp(isDraft)
+    val canSteerNow = state.canSteer && !compacting
     if (!hasContent && !isDraft && state.canStop) return ComposerButton(ComposerPrimary.Stop, state.canWrite && !stopPending)
     val action = when {
         !running -> ComposerPrimary.Send
-        state.canSteer -> ComposerPrimary.Steer
+        canSteerNow -> ComposerPrimary.Steer
         else -> ComposerPrimary.Queue
     }
     return ComposerButton(action, canSend && hasContent && !waiting)
 }
 
-internal fun composerPlaceholder(state: ClientState, isDraft: Boolean): String = when {
+internal fun composerPlaceholder(state: ClientState, isDraft: Boolean, compacting: Boolean = false): String = when {
     isDraft -> l10n("What should the agent do?", "需要代理做什么？")
-    state.runningFollowUp(isDraft) -> if (state.canSteer) {
+    state.runningFollowUp(isDraft) -> if (state.canSteer && !compacting) {
         l10n("Steer or queue a message…", "转向引导或排队发送消息…")
     } else {
         l10n("Queue a message…", "排队发送消息…")

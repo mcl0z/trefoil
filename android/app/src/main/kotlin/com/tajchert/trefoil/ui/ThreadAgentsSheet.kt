@@ -20,6 +20,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.tajchert.trefoil.core.model.ModelOption
 import com.tajchert.trefoil.core.model.ProviderInstance
+import com.tajchert.trefoil.core.model.ThreadSummary
+import com.tajchert.trefoil.core.model.isSubagentActiveStatus
 import com.tajchert.trefoil.ui.adaptive.LocalCompactHeight
 import com.tajchert.trefoil.ui.adaptive.TfAdaptiveSheet
 import com.tajchert.trefoil.ui.adaptive.TfIconButton
@@ -39,39 +41,65 @@ internal data class AgentRowUi(
 )
 
 /** Maps the roster onto row models. [canWrite] gates Stop on top of the subagent's own rule. */
-internal fun agentRows(roster: SubagentRoster, providers: List<ProviderInstance>, models: List<ModelOption>, now: Long, canWrite: Boolean): List<AgentRowUi> =
-    roster.subagents.map { s ->
+internal fun agentRows(
+    roster: SubagentRoster,
+    providers: List<ProviderInstance>,
+    models: List<ModelOption>,
+    now: Long,
+    canWrite: Boolean,
+    threads: List<ThreadSummary> = emptyList(),
+): List<AgentRowUi> {
+    val threadById = if (threads.isEmpty()) emptyMap() else threads.associateBy { it.id }
+    return roster.subagents.map { s ->
         val provider = listOfNotNull(s.providerInstanceId, s.selectionInstanceId)
             .firstNotNullOfOrNull { id -> providers.firstOrNull { it.instanceId == id } }
+        val childThread = s.childThreadId?.let(threadById::get)
+        val childWorking = childThread != null && threadIsWorking(childThread)
+        val effectiveStatus = if (childWorking && !isSubagentActiveStatus(s.status)) "running" else s.status
+        val effectiveSubagent = if (effectiveStatus == s.status) s else s.copy(status = effectiveStatus)
+        val elapsedMs = subagentElapsedMs(effectiveSubagent, now)
+            ?: childThread?.takeIf { childWorking }?.let(::threadWorkStartedAt)?.let(::validThreadInstant)?.let { (now - it).coerceAtLeast(0L).takeIf { ms -> ms > 0L } }
         AgentRowUi(
-            id = s.id, title = subagentRowTitle(s), statusLabel = subagentStatusLabel(s.status), tone = subagentTone(s.status),
-            elapsed = subagentElapsedMs(s, now)?.let(::formatSubagentDuration),
+            id = s.id,
+            title = subagentRowTitle(s),
+            statusLabel = subagentStatusLabel(effectiveStatus),
+            tone = subagentTone(effectiveStatus),
+            elapsed = elapsedMs?.let(::formatSubagentDuration),
             modelLine = subagentModelLine(s, providers, models),
-            detail = subagentWorkflowSummary(s) ?: subagentDetail(s),
+            detail = subagentWorkflowSummary(s) ?: subagentDetail(effectiveSubagent),
             runsOn = s.remoteChild?.let { it.label.ifBlank { it.environmentId } },
-            openThreadId = subagentOpenThreadId(s), canStop = s.canStop && canWrite,
+            openThreadId = subagentOpenThreadId(s),
+            canStop = effectiveSubagent.canStop && canWrite,
             driver = provider?.driver?.takeIf { it.isNotBlank() } ?: s.driver,
             provider = provider,
         )
     }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ThreadAgentsSheet(
     roster: SubagentRoster, providers: List<ProviderInstance>, models: List<ModelOption>, canWrite: Boolean,
     dismiss: () -> Unit, onOpen: (String) -> Unit, onStop: (String) -> Unit,
+    threads: List<ThreadSummary> = emptyList(),
 ) {
     val c = Tf.colors
     val fixedClock = LocalFixedClock.current
+    val anyActive = remember(roster, threads) {
+        roster.liveCount > 0 || (threads.isNotEmpty() && roster.subagents.any { s ->
+            val cid = s.childThreadId ?: return@any false
+            threads.firstOrNull { it.id == cid }?.let(::threadIsWorking) == true
+        })
+    }
     var now by remember { mutableLongStateOf(fixedClock ?: System.currentTimeMillis()) }
-    LaunchedEffect(roster.liveCount > 0) {
+    LaunchedEffect(anyActive) {
         now = fixedClock ?: System.currentTimeMillis()
-        while (roster.liveCount > 0) { delay(1000); now = fixedClock ?: System.currentTimeMillis() }
+        while (anyActive) { delay(1000); now = fixedClock ?: System.currentTimeMillis() }
     }
     // One stop per agent while the sheet is open: the row keeps its button until the projection settles it.
     var requested by remember { mutableStateOf(emptySet<String>()) }
-    val rows = remember(roster, providers, models, now, canWrite, requested) {
-        agentRows(roster, providers, models, now, canWrite).map { if (it.id in requested) it.copy(canStop = false) else it }
+    val rows = remember(roster, providers, models, now, canWrite, requested, threads) {
+        agentRows(roster, providers, models, now, canWrite, threads).map { if (it.id in requested) it.copy(canStop = false) else it }
     }
     val onStopRow = { id: String -> requested = requested + id; onStop(id) }
     if (usesDialog(windowSizeDp().width.value)) {
@@ -117,7 +145,7 @@ internal fun ThreadAgentsSheetContent(
         }
     }
     if (onClose == null) {
-        Column(modifier.fillMaxWidth().verticalScroll(scroll).padding(start = 16.dp, end = 16.dp, bottom = 20.dp)) {
+        Column(modifier.fillMaxWidth().verticalScroll(scroll).padding(start = 12.dp, end = 12.dp, bottom = 20.dp)) {
             if (showHeading) Text(tr("Agents", "代理"), Modifier.padding(start = 4.dp, bottom = 8.dp), style = MaterialTheme.typography.headlineSmall, color = c.text)
             Rows()
         }
@@ -159,16 +187,16 @@ private fun AgentRow(row: AgentRowUi, onOpen: (String) -> Unit, onStop: () -> Un
             provider = row.provider,
         )
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(row.title, Modifier.fillMaxWidth(), style = TrefoilType.rowTitle, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(row.title, Modifier.weight(1f, fill = false), style = TrefoilType.rowTitle, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text("· ${row.statusLabel}", style = TrefoilType.meta, color = toneColor, maxLines = 1)
-                if (row.elapsed != null) Text(row.elapsed, style = TrefoilType.meta, color = c.muted, maxLines = 1)
+                Text(row.statusLabel, style = TrefoilType.meta, color = toneColor, maxLines = 1, softWrap = false)
+                if (row.elapsed != null) Text("· ${row.elapsed}", style = TrefoilType.meta, color = c.muted, maxLines = 1, softWrap = false)
+                if (row.modelLine != null) Text("· ${row.modelLine}", Modifier.weight(1f, fill = false), style = TrefoilType.meta, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            if (row.modelLine != null) Text(row.modelLine, style = TrefoilType.meta, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (row.detail != null) Text(row.detail, style = TrefoilType.preview, color = if (row.tone == SubagentTone.Failed) c.red else c.text, maxLines = 3, overflow = TextOverflow.Ellipsis)
             if (row.runsOn != null) Text(tr("on ${row.runsOn}", "运行于 ${row.runsOn}"), style = TrefoilType.meta, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        if (row.canStop) TfIconButton(TfIcons.Stop, tr("Stop ${row.title}", "停止 ${row.title}"), onStop, Modifier.size(40.dp), iconSize = 20.dp, tint = c.text)
-        if (openId != null) Icon(TfIcons.ChevronRight, null, Modifier.padding(top = 2.dp).size(20.dp), tint = c.muted)
+        if (row.canStop) TfIconButton(TfIcons.Stop, tr("Stop ${row.title}", "停止 ${row.title}"), onStop, Modifier.size(36.dp), iconSize = 18.dp, tint = c.text)
+        if (openId != null) Icon(TfIcons.ChevronRight, null, Modifier.padding(top = 2.dp).size(18.dp), tint = c.muted)
     }
 }
