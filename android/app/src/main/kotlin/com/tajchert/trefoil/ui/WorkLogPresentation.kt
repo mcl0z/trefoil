@@ -294,7 +294,7 @@ private val ToolActivity.lifecycle: Lifecycle get() = when {
     else -> Lifecycle.Unknown
 }
 
-/** T3 MCP tools (subset of shared/t3McpToolPresentation): labels are action, running, completed, object, zhAction. */
+/** T3 MCP tools (aligned with shared/t3McpToolPresentation): labels are action, running, completed, object, zhAction. */
 private class T3Tool(val action: WorkAction, val verb: String, val running: String, val completed: String, val detail: String, val zhAction: String)
 
 private val t3Tools: Map<String, T3Tool> = buildMap {
@@ -332,27 +332,91 @@ private val t3Tools: Map<String, T3Tool> = buildMap {
     tool("device_close", WorkAction.Device, "Close|Closing|Closed|a device|关闭设备")
     tool("request_secret", WorkAction.Other, "Ask for|Asking for|Asked for|a secret|请求凭证")
     tool("t3_environment_link", WorkAction.Other, "Ask to link|Asking to link|Asked to link|an environment|请求关联环境")
+    tool("t3_environment_unlink", WorkAction.Other, "Forget|Forgetting|Forgot|a linked environment|移除已关联环境")
     tool("t3_environment_links", WorkAction.Other, "List|Listing|Listed|linked environments|查看已关联环境")
     tool("t3_environment_read", WorkAction.Other, "Read|Reading|Read|environment details|读取环境信息")
+    tool("t3_environment_preferences_update", WorkAction.Other, "Update|Updating|Updated|environment preferences|更新环境偏好设置")
+    tool("t3_theme_read", WorkAction.Other, "Read|Reading|Read|themes|读取主题列表")
+    tool("t3_theme_set", WorkAction.Other, "Set|Setting|Set|the theme|设置主题")
+    tool("t3_project_list", WorkAction.Other, "List|Listing|Listed|projects|列出项目")
+    tool("t3_project_read", WorkAction.Other, "Read|Reading|Read|a project|读取项目信息")
+    tool("t3_project_create", WorkAction.Other, "Register|Registering|Registered|a project|注册项目")
+    tool("t3_project_update", WorkAction.Other, "Update|Updating|Updated|a project|更新项目")
+    tool("t3_project_delete", WorkAction.Other, "Delete|Deleting|Deleted|a project|删除项目")
+    tool("t3_project_clone", WorkAction.Other, "Clone|Cloning|Cloned|a repository|克隆仓库")
+    tool("t3_attachment_prepare_upload", WorkAction.Other, "Prepare|Preparing|Prepared|an attachment upload|准备上传附件")
+    tool("t3_attachment_discard", WorkAction.Other, "Discard|Discarding|Discarded|a pending attachment|丢弃待传附件")
+    tool("t3_thread_send_attachments", WorkAction.Other, "Send|Sending|Sent|attachments|发送附件")
     tool("send_to_user", WorkAction.Other, "Send|Sending|Sent|a message|发送消息")
     tool("orchestrator_capabilities", WorkAction.Other, "Check|Checking|Checked|available models and providers|查询可用模型与供应商")
     tool("delegate_task", WorkAction.Other, "Delegate|Delegating|Delegated|a task|委派子任务")
     tool("task_status", WorkAction.Other, "Check|Checking|Checked|task status|查询子任务状态")
     tool("task_cancel", WorkAction.Other, "Cancel|Cancelling|Cancelled|a task|取消子任务")
+    tool("create_threads", WorkAction.Other, "Create|Creating|Created|T3 threads|创建对话")
+    tool("t3_thread_start", WorkAction.Other, "Start|Starting|Started|a T3 thread|启动对话")
     tool("t3_thread_list", WorkAction.Other, "List|Listing|Listed|threads|列出对话")
     tool("t3_thread_read", WorkAction.Other, "Read|Reading|Read|a thread|读取对话")
     tool("t3_thread_launch", WorkAction.Other, "Launch|Launching|Launched|a thread|新建对话")
     tool("t3_thread_send", WorkAction.Other, "Send|Sending|Sent|a thread message|向对话发送消息")
     tool("t3_thread_wait", WorkAction.Other, "Wait for|Waiting for|Waited for|a thread|等待对话完成")
     tool("t3_thread_interrupt", WorkAction.Other, "Interrupt|Interrupting|Interrupted|a thread|中断对话")
+    tool("t3_thread_configuration", WorkAction.Other, "Read|Reading|Read|thread configuration|读取对话配置")
+    tool("t3_thread_configure", WorkAction.Other, "Use|Using|Used|thread model settings|配置对话模型")
+    tool("t3_thread_transfer", WorkAction.Other, "Use|Using|Used|thread transfers|处理对话迁移")
+    tool("t3_thread_fork", WorkAction.Other, "Fork|Forking|Forked|this thread|分叉当前对话")
+    tool("t3_thread_merge_back", WorkAction.Other, "Merge|Merging|Merged|thread context|合并对话上下文")
+    tool("t3_thread_transfers", WorkAction.Other, "Read|Reading|Read|thread transfers|查看对话迁移状态")
     tool("t3_thread_search", WorkAction.CodeSearch, "Search|Searching|Searched|threads|搜索对话")
     tool("t3_thread_organize", WorkAction.Other, "Organize|Organizing|Organized|a thread|整理对话")
+    tool("t3_thread_update", WorkAction.Other, "Update|Updating|Updated|thread metadata|更新对话元数据")
     tool("t3_thread_handoff", WorkAction.Other, "Hand off|Handing off|Handed off|a thread|迁移对话")
+    tool("t3_worktree_handoff", WorkAction.Other, "Hand off|Handing off|Handed off|thread to a git worktree|迁移对话到工作树")
+    tool("t3_worktree_status", WorkAction.Other, "Get|Getting|Got|thread worktree status|获取工作树状态")
+    tool("t3_worktree_list", WorkAction.Other, "List|Listing|Listed|workspace branches|列出工作区分支")
+    tool("t3_workflow", WorkAction.Other, "Use|Using|Used|workflow runs|执行工作流")
+    tool("t3_workflow_stop", WorkAction.Other, "Stop|Stopping|Stopped|a workflow|停止工作流")
+    tool("t3_background_wait", WorkAction.Other, "Update|Updating|Updated|background waits|更新后台等待")
+    tool("t3_submit_output", WorkAction.Other, "Submit|Submitting|Submitted|the result|提交输出结果")
+    tool("t3_queue", WorkAction.Other, "Manage|Managing|Managed|queued messages|管理排队消息")
+    tool("t3_queue_list", WorkAction.Other, "List|Listing|Listed|queued messages|列出排队消息")
+    tool("t3_queue_read", WorkAction.Other, "Read|Reading|Read|a queued message|读取排队消息")
+    tool("t3_queue_edit", WorkAction.Other, "Edit|Editing|Edited|a queued message|编辑排队消息")
+    tool("t3_queue_cancel", WorkAction.Other, "Cancel|Cancelling|Cancelled|a queued run|取消排队任务")
+    tool("t3_queue_reorder", WorkAction.Other, "Reorder|Reordering|Reordered|a queued run|调整排队顺序")
+    tool("t3_queue_promote_to_steer", WorkAction.Other, "Steer with|Steering with|Steered with|a queued message|将排队消息设为插话")
+    tool("t3_pending_request", WorkAction.Other, "Handle|Handling|Handled|pending questions|处理待回答问题")
+    tool("t3_pending_request_list", WorkAction.Other, "List|Listing|Listed|pending questions|列出待回答问题")
+    tool("t3_pending_request_read", WorkAction.Other, "Read|Reading|Read|pending questions|读取待回答问题")
+    tool("t3_pending_request_respond", WorkAction.Other, "Answer|Answering|Answered|pending questions|回答待处理问题")
     tool("schedule_task", WorkAction.Other, "Schedule|Scheduling|Scheduled|a task|创建定时任务")
     tool("list_scheduled_tasks", WorkAction.Other, "List|Listing|Listed|scheduled tasks|列出定时任务")
+    tool("update_scheduled_task", WorkAction.Other, "Update|Updating|Updated|a scheduled task|更新定时任务")
+    tool("delete_scheduled_task", WorkAction.Other, "Delete|Deleting|Deleted|a scheduled task|删除定时任务")
+    tool("run_scheduled_task_now", WorkAction.Other, "Run|Running|Requested a run of|a scheduled task|触发定时任务")
     tool("link_pull_request", WorkAction.Other, "Link|Linking|Linked|a pull request|关联 PR")
+    tool("link_pull_requests", WorkAction.Other, "Link|Linking|Linked|pull requests|关联 PR")
+    tool("unlink_pull_request", WorkAction.Other, "Unlink|Unlinking|Unlinked|a pull request|取消关联 PR")
+    tool("unlink_pull_requests", WorkAction.Other, "Unlink|Unlinking|Unlinked|pull requests by state|按状态取消关联 PR")
+    tool("list_thread_pull_requests", WorkAction.Other, "Check|Checking|Checked|linked pull requests|查看关联 PR")
     tool("watch_pull_request", WorkAction.Other, "Watch|Watching|Watched|a pull request|关注 PR")
+    tool("unwatch_pull_request", WorkAction.Other, "Stop watching|Unwatching|Stopped watching|a pull request|取消关注 PR")
+    tool("write_pull_request_guides", WorkAction.Other, "Write|Writing|Started writing|review guides|编写评审指南")
+    tool("read_pull_request_guide", WorkAction.Other, "Read|Reading|Read|a review guide|读取评审指南")
+    tool("pull_request_read", WorkAction.Other, "Read|Reading|Read|a pull request|读取 PR 详情")
+    tool("pull_request_list", WorkAction.Other, "List|Listing|Listed|pull requests|列出 PR")
+    tool("pull_request_create", WorkAction.Other, "Open|Opening|Opened|a pull request|创建 PR")
+    tool("pull_request_update", WorkAction.Other, "Update|Updating|Updated|a pull request|更新 PR")
+    tool("pull_request_respond", WorkAction.Other, "Respond|Responding|Responded|on a pull request|回复 PR")
+    tool("pull_request_review", WorkAction.Other, "Review|Reviewing|Reviewed|a pull request|评审 PR")
+    tool("pull_request_merge", WorkAction.Other, "Merge|Merging|Merged|a pull request|合并 PR")
+    tool("list_issues", WorkAction.Other, "List|Listing|Listed|issues|列出 Issue")
+    tool("read_issue", WorkAction.Other, "Read|Reading|Read|an issue|读取 Issue")
+    tool("create_issue", WorkAction.Other, "File|Filing|Filed|an issue|提交 Issue")
+    tool("comment_on_issue", WorkAction.Other, "Comment on|Commenting on|Commented on|an issue|评论 Issue")
+    tool("set_issue_state", WorkAction.Other, "Change|Changing|Changed|an issue's state|修改 Issue 状态")
     tool("link_issue", WorkAction.Other, "Link|Linking|Linked|an issue|关联 Issue")
+    tool("unlink_issue", WorkAction.Other, "Unlink|Unlinking|Unlinked|an issue|取消关联 Issue")
+    tool("list_thread_issues", WorkAction.Other, "Check|Checking|Checked|linked issues|查看关联 Issue")
     tool("ci_logs", WorkAction.Command, "Read|Reading|Read|CI logs|查看 CI 日志")
     tool("ci_rerun", WorkAction.Command, "Rerun|Rerunning|Reran|CI checks|重跑 CI 检查")
 }
@@ -362,6 +426,19 @@ private val mcpToolName = Regex("""^mcp__(.+?)__(.+)$""", RegexOption.IGNORE_CAS
 private val toolNameSeparators = Regex("""[\s-]+""")
 private val compactToolLabelSuffix = Regex("""\s+(?:complete|completed)\s*$""", RegexOption.IGNORE_CASE)
 private val namespacedToolName = Regex("""^(?:t3[-_]code[-_]direct|t3-code|t3_code|t3code)(?:[.:/]|\s*·\s*)(.+)$""", RegexOption.IGNORE_CASE)
+private val toolActionRegex = Regex(""""action"\s*:\s*"([a-zA-Z0-9_-]+)"""")
+
+private fun resolveT3ActionToolName(name: String, action: String): String? = when (name) {
+    "preview_act" -> "preview_$action"
+    "t3_queue", "t3_pending_request" -> "${name}_$action"
+    "t3_thread_transfer" -> when (action) {
+        "fork" -> "t3_thread_fork"
+        "merge_back" -> "t3_thread_merge_back"
+        "status" -> "t3_thread_transfers"
+        else -> "${name}_$action"
+    }
+    else -> null
+}
 
 /** T3 `parseT3McpToolName` on the title (Trefoil keeps the raw tool name there when the item has no title). */
 private val ToolActivity.t3Tool: T3Tool? get() {
@@ -370,7 +447,9 @@ private val ToolActivity.t3Tool: T3Tool? get() {
     val name = mcpToolName.find(label)?.let { match -> match.groupValues[2].takeIf { match.groupValues[1].lowercase() in t3ServerAliases } }
         ?: namespacedToolName.find(label)?.groupValues?.get(1)
         ?: label.lowercase().replace(toolNameSeparators, "_")
-    return t3Tools[name]
+    val action = input?.let { toolActionRegex.find(it)?.groupValues?.get(1) }
+    val actionTool = action?.let { resolveT3ActionToolName(name, it) }?.let { t3Tools[it] }
+    return actionTool ?: t3Tools[name]
 }
 
 /** T3 `resolveT3McpToolPresentation` display name for a status; unknown statuses read as settled. */

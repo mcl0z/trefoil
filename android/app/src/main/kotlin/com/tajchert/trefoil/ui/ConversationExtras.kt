@@ -14,9 +14,11 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.text.style.TextOverflow
 import com.tajchert.trefoil.core.model.ConversationMessage
 import com.tajchert.trefoil.core.model.LinkRequestAnswer
+import com.tajchert.trefoil.core.model.LiveCommandOutput
 import com.tajchert.trefoil.core.model.RuntimeMode
 import com.tajchert.trefoil.core.model.SecretRequestAnswer
 import com.tajchert.trefoil.core.model.ThreadSummary
+import kotlinx.coroutines.flow.Flow
 import com.tajchert.trefoil.core.session.ProjectEntryMatch
 import com.tajchert.trefoil.core.session.RollbackTarget
 import com.tajchert.trefoil.core.session.ThreadSearchHit
@@ -39,6 +41,8 @@ data class ConversationExtrasUi(
     val onRespondWithFeedback: ((requestId: String, decision: String, answers: Map<String, List<String>>, feedback: String?) -> Unit)? = null,
     val onDismissUserInput: ((requestId: String) -> Unit)? = null,
     val onRespondChildApproval: (suspend (childThreadId: String, requestId: String, decision: String, feedback: String?) -> Result<Unit>)? = null,
+    val observeCommandOutput: ((threadId: String, itemId: String) -> Flow<LiveCommandOutput>)? = null,
+    val onForceStopThread: (suspend (threadId: String, runId: String?) -> Result<String>)? = null,
     val resolveRollbackTarget: ((ConversationMessage) -> RollbackTarget?)? = null,
     val onRollbackCheckpoint: (suspend (RollbackTarget, Boolean) -> Result<Unit>)? = null,
     val onEditQueuedMessage: ((runId: String, newText: String) -> Unit)? = null,

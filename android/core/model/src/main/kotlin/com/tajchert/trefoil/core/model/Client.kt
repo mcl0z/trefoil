@@ -128,6 +128,18 @@ data class ToolActivity(
     val feedbackRequest: FeedbackRequest? = null,
     /** Settled `user_input_request` items with recorded answers. */
     val answeredUserInput: AnsweredUserInput? = null,
+    /** `todo_list` items only. */
+    val todoList: TodoListItem? = null,
+    /** `error` items only: structured class, resetAt, verificationUrl, and retry info. */
+    val structuredFailure: StructuredFailure? = null,
+    /** `compaction` items only. */
+    val compactionInfo: CompactionInfo? = null,
+    /** `handoff` items only (cross-provider/model context handoff). */
+    val contextHandoff: ContextHandoffInfo? = null,
+    /** `thread_created` and `fork` items only. */
+    val threadJump: ThreadJumpInfo? = null,
+    /** `run_interrupt_request` items only: set when Stop timed out and Force stop should be offered. */
+    val unresponsiveAt: String? = null,
     /** `notification` items only: T3 `detailTruncated`, the full text is read with `orchestration.getTurnItem`. */
     val detailTruncated: Boolean = false,
     /** `system_notice` items only: T3 `mcpSignIn`, an MCP server of the agent waiting for an OAuth sign-in. */
@@ -585,6 +597,10 @@ interface TrefoilClient {
      * pending. Both hold the queue ([ClientState.queueHeld]). Never replayed.
      */
     suspend fun stopThread() { error("Stopping the thread is unavailable") }
+    /** Streams live output for an expanded running `command_execution` (`orchestration.subscribeCommandOutput`). */
+    fun observeCommandOutput(threadId: String, itemId: String): Flow<LiveCommandOutput> = emptyFlow()
+    /** Force-stops an unresponsive thread (`orchestration.forceStopThread`) and returns the server outcome string. */
+    suspend fun forceStopThread(threadId: String, runId: String? = null): String { error("Force stop is unavailable") }
     /** `queued-run.cancel {runId}` for one of [ClientState.queuedMessages]. */
     suspend fun cancelQueuedMessage(runId: String) { error("Queue changes are unavailable") }
     /** `queued-run.edit {runId, text}` for one of [ClientState.queuedMessages]. */

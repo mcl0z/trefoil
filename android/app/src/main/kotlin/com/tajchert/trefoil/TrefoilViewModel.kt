@@ -1394,6 +1394,16 @@ class TrefoilViewModel internal constructor(
         } catch (error: Exception) {
             Result.failure(error)
         }
+    fun observeCommandOutput(threadId: String, itemId: String): Flow<LiveCommandOutput> =
+        client.observeCommandOutput(threadId, itemId)
+    suspend fun forceStopThread(threadId: String, runId: String? = null): Result<String> =
+        try {
+            Result.success(mutationsInFlight.tracked { client.forceStopThread(threadId, runId) })
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            Result.failure(error)
+        }
     fun resolveRollbackTarget(message: ConversationMessage): RollbackTarget? = client.resolveRollbackTargetFor(message)
     suspend fun rollbackCheckpoint(target: RollbackTarget, restoreFiles: Boolean): Result<Unit> = runCatching {
         client.rollbackCheckpoint(target, restoreFiles)

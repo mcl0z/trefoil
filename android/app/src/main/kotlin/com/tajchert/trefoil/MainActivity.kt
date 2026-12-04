@@ -303,6 +303,8 @@ class MainActivity : ComponentActivity() {
                     onRespondWithFeedback = model::respondWithFeedback,
                     onDismissUserInput = model::dismissUserInput,
                     onRespondChildApproval = model::respondChildApproval,
+                    observeCommandOutput = model::observeCommandOutput,
+                    onForceStopThread = model::forceStopThread,
                     resolveRollbackTarget = model::resolveRollbackTarget,
                     onRollbackCheckpoint = model::rollbackCheckpoint,
                     onEditQueuedMessage = model::editQueued,
@@ -335,7 +337,7 @@ class MainActivity : ComponentActivity() {
                     onRunStorageCleanup = model::runStorageCleanup,
                     providerActionBusy = providerActionBusy,
                     settingsNotice = settingsNotice,
-                    appVersionLabel = "v0.28.0-custom.27",
+                    appVersionLabel = "v0.28.0-custom.28",
                 )
             }
             ProvideWindowFold { CompositionLocalProvider(LocalMcpSignIn provides mcpSignInUi, LocalConversationExtras provides conversationExtrasUi) { TrefoilApp(

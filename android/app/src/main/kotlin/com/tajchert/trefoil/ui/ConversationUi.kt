@@ -605,6 +605,7 @@ internal fun Conversation(
             LocalMcpSignIn provides mcpSignIn,
             LocalMessageRewind provides onRequestRewind,
             LocalProposedPlanUi provides proposedPlanUi,
+            LocalActiveThreadId provides state.selectedThreadId,
         ) {
             ConversationRewindHost(
                 message = rewindMessage,
@@ -751,20 +752,54 @@ internal fun Conversation(
                                                 } else null,
                                             )
                                         }
-                                    is ConversationEntry.Activities -> when {
-                                        entry.activities.size == 1 && entry.activities[0].handoffRequest != null ->
-                                            ProseBlock { HandoffRequestCard(entry.activities[0].handoffRequest!!, if (readOnly) HandoffUi(machineNames = handoff.machineNames) else handoff) }
-                                        entry.activities.size == 1 && entry.activities[0].secretRequest != null ->
-                                            ProseBlock { SecretRequestCard(entry.activities[0].secretRequest!!, readOnly = readOnly || !rawState.canWriteThreads) }
-                                        entry.activities.size == 1 && entry.activities[0].linkRequest != null ->
-                                            ProseBlock { LinkRequestCard(entry.activities[0].linkRequest!!, readOnly = readOnly || !rawState.canWriteThreads) }
-                                        entry.activities.size == 1 && entry.activities[0].feedbackRequest != null ->
-                                            ProseBlock { FeedbackRequestCard(entry.activities[0].feedbackRequest!!, readOnly = readOnly || !rawState.canWriteThreads) }
-                                        entry.activities.size == 1 && entry.activities[0].answeredUserInput != null ->
-                                            ProseBlock { AnsweredUserInputRow(entry.activities[0].answeredUserInput!!) }
-                                        else -> ProseBlock {
-                                            if (entry.isSubagentGroup) SubagentActivityRows(entry.activities, state.subagents, onOpenThread, onOpenAgents)
-                                            else WorkGroup(entry.activities, live = state.activeRunId != null && entry.activities.first().runId == state.activeRunId, canLoadActivity = canLoadActivity, onLoadActivity = onLoadActivity)
+                                    is ConversationEntry.Activities -> {
+                                        val single = entry.activities.singleOrNull()
+                                        val handoffReq = single?.handoffRequest
+                                        val secretReq = single?.secretRequest
+                                        val linkReq = single?.linkRequest
+                                        val feedbackReq = single?.feedbackRequest
+                                        val answeredInput = single?.answeredUserInput
+                                        val todoList = single?.todoList
+                                        val structuredFailure = single?.structuredFailure
+                                        val compactionInfo = single?.compactionInfo
+                                        val contextHandoff = single?.contextHandoff
+                                        val threadJump = single?.threadJump
+                                        val isInterruptRow = single != null &&
+                                            single.kind == "run_interrupt_request" &&
+                                            (single.unresponsiveAt != null || single.isRunning)
+                                        when {
+                                            handoffReq != null ->
+                                                ProseBlock { HandoffRequestCard(handoffReq, if (readOnly) HandoffUi(machineNames = handoff.machineNames) else handoff) }
+                                            secretReq != null ->
+                                                ProseBlock { SecretRequestCard(secretReq, readOnly = readOnly || !rawState.canWriteThreads) }
+                                            linkReq != null ->
+                                                ProseBlock { LinkRequestCard(linkReq, readOnly = readOnly || !rawState.canWriteThreads) }
+                                            feedbackReq != null ->
+                                                ProseBlock { FeedbackRequestCard(feedbackReq, readOnly = readOnly || !rawState.canWriteThreads) }
+                                            answeredInput != null ->
+                                                ProseBlock { AnsweredUserInputRow(answeredInput) }
+                                            todoList != null ->
+                                                ProseBlock { TodoListCard(todoList) }
+                                            structuredFailure != null ->
+                                                ProseBlock { StructuredErrorCard(structuredFailure) }
+                                            compactionInfo != null ->
+                                                ProseBlock { ContextDividerRow(compactionInfo) }
+                                            contextHandoff != null ->
+                                                ProseBlock { ContextDividerRow(contextHandoff) }
+                                            threadJump != null ->
+                                                ProseBlock { ThreadJumpCardRow(threadJump, onOpenThread) }
+                                            single != null && isInterruptRow ->
+                                                ProseBlock {
+                                                    ForceStopInterruptRow(
+                                                        activity = single,
+                                                        threadId = state.selectedThreadId ?: single.sourceThreadId,
+                                                        enabled = !readOnly && rawState.canWriteThreads && state.connection == ConnectionStatus.Connected,
+                                                    )
+                                                }
+                                            else -> ProseBlock {
+                                                if (entry.isSubagentGroup) SubagentActivityRows(entry.activities, state.subagents, onOpenThread, onOpenAgents)
+                                                else WorkGroup(entry.activities, live = state.activeRunId != null && entry.activities.first().runId == state.activeRunId, canLoadActivity = canLoadActivity, onLoadActivity = onLoadActivity)
+                                            }
                                         }
                                     }
                                     is ConversationEntry.HtmlRender -> HtmlRenderRow(entry.activity)
@@ -1711,7 +1746,14 @@ private fun ConversationEntry.isCompactToolActivities(): Boolean =
                 activities[0].secretRequest != null ||
                 activities[0].linkRequest != null ||
                 activities[0].feedbackRequest != null ||
-                activities[0].answeredUserInput != null
+                activities[0].answeredUserInput != null ||
+                activities[0].todoList != null ||
+                activities[0].structuredFailure != null ||
+                activities[0].compactionInfo != null ||
+                activities[0].contextHandoff != null ||
+                activities[0].threadJump != null ||
+                (activities[0].kind == "run_interrupt_request" &&
+                    (activities[0].unresponsiveAt != null || activities[0].isRunning))
         ))
 
 private fun ConversationEntry.isInvisibleEmptyWorkGroup(): Boolean =

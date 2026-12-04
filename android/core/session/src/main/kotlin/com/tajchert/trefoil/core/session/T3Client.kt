@@ -34,6 +34,8 @@ private const val SILENT_SOCKET_RECHECK_MS = 1_000L
 /** T3 `REMOTE_SILENT_SOCKET_AFTER`: off the LAN one lost packet can stall a live socket for a second. */
 internal const val REMOTE_SILENT_SOCKET_AFTER_MS = 2_500L
 private const val UNSUPPORTED_PROTOCOL = "This environment does not support orchestration protocol 2"
+/** Maximum characters kept in memory for one live command-output stream (`orchestration.subscribeCommandOutput`). */
+private const val MAX_COMMAND_OUTPUT_CHARS = 120_000
 
 /** Local and Tailnet addresses answer fast or not at all; public HTTPS, the tunnel and SSH forwards get longer. */
 internal fun routePreflightTimeoutMillis(kind: RouteKind): Long = when (kind) {
@@ -229,6 +231,8 @@ class T3Client(
     private val serial = AtomicLong()
     private val pending = ConcurrentHashMap<String, CompletableDeferred<JsonElement>>()
     private val streams = ConcurrentHashMap<String, (JsonObject) -> Unit>()
+    /** Optional `orchestration.subscribeCommandOutput` streams keyed by request id; ending one never fails the session. */
+    private val commandOutputStreamEnders = ConcurrentHashMap<String, () -> Unit>()
     private val lifecycleLock = Any()
     private data class UsageKey(val environmentId: String, val range: UsageRange, val timeZone: String, val untilDay: String)
     private data class CachedUsage(val report: UsageReport, val at: Long)
@@ -1245,10 +1249,12 @@ class T3Client(
                 if (exit.string("_tag") == "Success") result?.complete(exit["value"] ?: JsonNull)
                 else result?.completeExceptionally(if (exitInterruptedOnly(exit)) RequestInterrupted() else ServerRejected(exitFailError(exit), firstFailReason(exit)))
                 if (streams.remove(id) != null) {
+                    val commandOutputEnd = commandOutputStreamEnders.remove(id)
+                    if (commandOutputEnd != null) commandOutputEnd()
                     // The config stream is optional: rejected before its snapshot, the connect asks `server.getConfig`; its
                     // later end leaves the session alone.
                     // Before publication, the connect sees the null subscription and reports the loss itself.
-                    if (id == configSubscription) { configSubscription = null; firstConfig?.takeUnless { it.isCompleted }?.completeExceptionally(ConfigStreamUnavailable()); if (configPublished) configStreamLost() }
+                    else if (id == configSubscription) { configSubscription = null; firstConfig?.takeUnless { it.isCompleted }?.completeExceptionally(ConfigStreamUnavailable()); if (configPublished) configStreamLost() }
                     // Prompt suggestions are optional too: an end or rejection clears the value, without a retry.
                     else if (id == suggestionSubscription) { suggestionSubscription = null; suggestionGeneration++; if (state.value.promptSuggestion != null) update { it.copy(promptSuggestion = null) } }
                     // The `html_render` theme stream is optional too: it ends silently and stays unsubscribed for that thread and theme.
@@ -1276,6 +1282,11 @@ class T3Client(
         when {
             id != null && id == threadSubscription -> threadTooLarge()
             id != null && id == inspector.subscription -> inspector.tooLarge()
+            id != null && commandOutputStreamEnders.containsKey(id) -> {
+                streams.remove(id)
+                commandOutputStreamEnders.remove(id)?.invoke()
+                runCatching { send(EffectRpc.signal("Interrupt", id)) }
+            }
             id != null && pending.containsKey(id) && !streams.containsKey(id) -> pending[id]?.completeExceptionally(error)
             else -> fail(epoch, "The server sent more data than this app can load; reconnect to retry")
         }
@@ -1302,7 +1313,7 @@ class T3Client(
         undoPlan = null; pendingModelSelections = null; serverPreferences = ModelPreferences(); pendingFavorites.clear(); pendingHiddenModels.clear()
         update { it.copy(connection =ConnectionStatus.Error, canWrite = false, canWriteThreads = false, canWriteSettings = false, canWriteAccess = false, canWriteSourceControl = false, pullRequestsSupported = false, pullRequestChecksSupported = false, modelPreferences = ModelPreferences(), serverSettings = ServerSettingsState(), canRead = false, shellLive = false, canReadUsage = false, queuedMessages = emptyList(), queueHeld = false, canSteer = false, canStop = false, busy = false, error = message, threadActionsConfigured = false, settlementUndo = null, activeRoute = null, sideChatsSupported = false, threadWorkspaceMovesSupported = false, threadHandoffSupported = false, hostPressure = null, issuesSupported = false, issueLinkedThreadsSupported = false, canManageProviders = false, usageAccessAnswers = null) }
         pending.values.forEach { it.completeExceptionally(IllegalStateException(message)) }; pending.clear()
-        streams.clear(); heartbeat?.cancel(); stopReplyWatch(); socket?.cancel(); socket = null
+        streams.clear(); endCommandOutputStreams(); heartbeat?.cancel(); stopReplyWatch(); socket?.cancel(); socket = null
         pullRequestSessionLost()
     }
     private fun stopReplyWatch() { replyWatch?.cancel(); replyWatch = null; awaitingReply = false }
@@ -1326,7 +1337,7 @@ class T3Client(
         historyLoading = false; publishHistory()
         socket?.close(1000, null); socket = null
         pending.values.forEach { it.completeExceptionally(IllegalStateException("Disconnected; pending command outcome may be uncertain")) }
-        pending.clear(); streams.clear(); pullRequestSessionLost(); threadSubscription = null; shellReady = false; shellSynced = false; deferredThread = null; threadReady = false; authorized = false; previewAuthorized = false; settingsAuthorized = false
+        pending.clear(); streams.clear(); endCommandOutputStreams(); pullRequestSessionLost(); threadSubscription = null; shellReady = false; shellSynced = false; deferredThread = null; threadReady = false; authorized = false; previewAuthorized = false; settingsAuthorized = false
         endShellStream("Disconnected before the thread list refreshed")
         resetRoute()
         resetScreens()
@@ -3719,6 +3730,123 @@ class T3Client(
         }
         failure?.let { throw it }
     }
+    /** Gracefully closes all active optional command-output streams when the session ends. */
+    private fun endCommandOutputStreams() {
+        val enders = commandOutputStreamEnders.values.toList()
+        commandOutputStreamEnders.clear()
+        enders.forEach { runCatching { it() } }
+    }
+
+    /**
+     * Streams live output for an expanded running `command_execution` (`orchestration.subscribeCommandOutput`).
+     * The stream is optional: its end, error, or disconnect closes this flow gracefully without affecting the main session.
+     */
+    override fun observeCommandOutput(threadId: String, itemId: String): Flow<LiveCommandOutput> = callbackFlow<LiveCommandOutput> {
+        val buffer = StringBuilder()
+        var everTruncated = false
+        var requestId: String? = null
+        var subscribedEpoch = -1L
+        val closeGracefully: () -> Unit = { close() }
+
+        val started = synchronized(lifecycleLock) {
+            if (socket == null || state.value.connection != ConnectionStatus.Connected) {
+                false
+            } else {
+                val epoch = generation
+                val payload = buildJsonObject {
+                    put("threadId", threadId)
+                    put("itemId", itemId)
+                }
+                val id = runCatching {
+                    subscribe("orchestration.subscribeCommandOutput", payload) { chunk ->
+                        if (epoch != generation) {
+                            closeGracefully()
+                            return@subscribe
+                        }
+                        val kind = chunk.string("kind")
+                        val text = (chunk["text"] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: ""
+                        val frameTruncated = (chunk["truncated"] as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull == true
+                        val running = (chunk["running"] as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull != false
+
+                        if (kind == "replace") {
+                            buffer.clear()
+                            everTruncated = frameTruncated
+                            buffer.append(text)
+                        } else {
+                            if (frameTruncated) everTruncated = true
+                            buffer.append(text)
+                        }
+                        if (buffer.length > MAX_COMMAND_OUTPUT_CHARS) {
+                            buffer.delete(0, buffer.length - MAX_COMMAND_OUTPUT_CHARS)
+                            everTruncated = true
+                        }
+                        trySend(LiveCommandOutput(text = buffer.toString(), truncated = everTruncated, running = running))
+                        if (!running) {
+                            val rid = requestId
+                            if (rid != null) {
+                                streams.remove(rid)
+                                commandOutputStreamEnders.remove(rid)
+                                runCatching { this@T3Client.send(EffectRpc.signal("Interrupt", rid)) }
+                            }
+                            closeGracefully()
+                        }
+                    }
+                }.getOrNull()
+                if (id != null) {
+                    requestId = id
+                    subscribedEpoch = epoch
+                    commandOutputStreamEnders[id] = closeGracefully
+                    true
+                } else {
+                    false
+                }
+            }
+        }
+
+        if (!started) {
+            close()
+            return@callbackFlow
+        }
+
+        awaitClose {
+            synchronized(lifecycleLock) {
+                val rid = requestId ?: return@synchronized
+                val removedStream = streams.remove(rid) != null
+                val removedEnder = commandOutputStreamEnders.remove(rid) != null
+                if ((removedStream || removedEnder) && subscribedEpoch == generation && socket != null) {
+                    runCatching { this@T3Client.send(EffectRpc.signal("Interrupt", rid)) }
+                }
+            }
+        }
+    }.buffer(Channel.CONFLATED)
+
+    /** Force-stops an unresponsive thread (`orchestration.forceStopThread`) and returns the server outcome string. */
+    override suspend fun forceStopThread(threadId: String, runId: String?): String = mutating {
+        val epoch = synchronized(lifecycleLock) {
+            check(threadWritable() && state.value.canWriteThreads) { "Reconnect to force stop this thread." }
+            generation
+        }
+        val payload = buildJsonObject {
+            put("threadId", threadId)
+            runId?.takeIf { it.isNotBlank() }?.let { put("runId", it) }
+        }
+        val reply = try {
+            rpc("orchestration.forceStopThread", payload, epoch, guard = ::threadWritable, timeoutMillis = requestTimeoutMillis)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: ServerRejected) {
+            val safeMessage = error.error?.string("message")?.trim()?.takeIf { it.isNotEmpty() }?.take(300)
+            throw IllegalStateException(safeMessage ?: "T3 rejected the force stop request. Check the thread status and try again.", error)
+        } catch (_: CommandNotSent) {
+            throw IllegalStateException("Reconnect to force stop this thread.")
+        } catch (_: RequestTimedOut) {
+            throw UncertainOutcomeException("Force stop timed out. Check the thread status before trying again.")
+        } catch (_: Exception) {
+            throw UncertainOutcomeException("Force stop outcome is uncertain. Check the thread status before trying again.")
+        }
+        ((reply as? JsonObject)?.get("outcome") as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim()?.takeIf { it.isNotEmpty() } ?: "killed"
+    }
+
     override suspend fun respond(requestId: String, decision: String, answers: Map<String, List<String>>) =
         respond(requestId, decision, answers, feedback = null)
     override suspend fun respond(requestId: String, decision: String, answers: Map<String, List<String>>, feedback: String?): Unit = mutating {

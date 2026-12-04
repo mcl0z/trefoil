@@ -557,8 +557,69 @@ internal fun toolActivities(projection: JsonObject, items: List<JsonObject> = pr
             linkRequest = if (kind == "link_request") linkRequest(item, projection.obj("thread").string("id"), item.optionalText("_trefoilVisibility")) else null,
             feedbackRequest = if (kind == "feedback_request") feedbackRequest(item, projection.obj("thread").string("id"), item.optionalText("_trefoilVisibility")) else null,
             answeredUserInput = if (kind == "user_input_request") answeredUserInput(item) else null,
+            todoList = if (kind == "todo_list") parseTodoListItem(item) else null,
+            structuredFailure = if (kind == "error") parseStructuredFailure(item) else null,
+            compactionInfo = if (kind == "compaction") parseCompactionInfo(item) else null,
+            contextHandoff = if (kind == "handoff") parseContextHandoffInfo(item) else null,
+            threadJump = if (kind == "thread_created" || kind == "fork") parseThreadJumpInfo(kind, item) else null,
+            unresponsiveAt = if (kind == "run_interrupt_request") item.optionalText("unresponsiveAt") else null,
         )
     }
+}
+
+private fun parseTodoListItem(item: JsonObject): TodoListItem? {
+    val steps = item.objects("steps").mapNotNull { step ->
+        val text = step.optionalText("text") ?: return@mapNotNull null
+        val id = step.optionalText("id") ?: text
+        val status = step.optionalText("status") ?: "pending"
+        val durationMs = (step["durationMs"] as? JsonPrimitive)?.longOrNull
+        TodoStep(id = id, text = text, status = status, durationMs = durationMs)
+    }
+    if (steps.isEmpty()) return null
+    return TodoListItem(
+        planId = item.optionalText("planId") ?: item.string("id"),
+        steps = steps,
+        explanation = item.optionalText("explanation"),
+    )
+}
+
+private fun parseStructuredFailure(item: JsonObject): StructuredFailure? {
+    val failureObj = item["failure"] as? JsonObject ?: return null
+    val message = failureObj.optionalText("message") ?: return null
+    val retryObj = item["retry"] as? JsonObject
+    return StructuredFailure(
+        failureClass = failureObj.optionalText("class") ?: "unknown",
+        message = message,
+        code = failureObj.optionalText("code"),
+        retryable = (failureObj["retryable"] as? JsonPrimitive)?.booleanOrNull,
+        resetAt = failureObj.optionalText("resetAt"),
+        verificationUrl = failureObj.optionalText("verificationUrl"),
+        retryAttempt = (retryObj?.get("attempt") as? JsonPrimitive)?.intOrNull,
+        retryMaxAttempts = (retryObj?.get("maxAttempts") as? JsonPrimitive)?.intOrNull,
+        retryDelayMs = (retryObj?.get("retryDelayMs") as? JsonPrimitive)?.longOrNull,
+    )
+}
+
+private fun parseCompactionInfo(item: JsonObject): CompactionInfo = CompactionInfo(
+    driver = item.optionalText("driver"),
+    summary = item.optionalText("summary"),
+    beforeTokenCount = (item["beforeTokenCount"] as? JsonPrimitive)?.intOrNull,
+    afterTokenCount = (item["afterTokenCount"] as? JsonPrimitive)?.intOrNull,
+)
+
+private fun parseContextHandoffInfo(item: JsonObject): ContextHandoffInfo = ContextHandoffInfo(
+    toModel = item.optionalText("toModel"),
+    strategy = item.optionalText("strategy"),
+    summary = item.optionalText("summary"),
+)
+
+private fun parseThreadJumpInfo(kind: String, item: JsonObject): ThreadJumpInfo? {
+    val targetThreadId = item.optionalText("targetThreadId") ?: return null
+    return ThreadJumpInfo(
+        targetThreadId = targetThreadId,
+        targetModel = item.optionalText("targetModel"),
+        isFork = kind == "fork",
+    )
 }
 
 private fun normalizeViewedImagePath(raw: String): String? {
