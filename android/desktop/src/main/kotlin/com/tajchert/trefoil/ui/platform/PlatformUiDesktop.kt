@@ -5,12 +5,18 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.toComposeImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.loadXmlImageVector
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.platform.Font
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import com.tajchert.trefoil.ui.tr
@@ -28,6 +34,7 @@ import java.io.FilenameFilter
 import java.net.URI
 import java.util.Calendar
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import javax.imageio.ImageIO
 import javax.swing.SwingUtilities
 import kotlinx.coroutines.CoroutineScope
@@ -35,6 +42,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
 import org.jetbrains.skia.Image as SkiaImage
+import org.xml.sax.InputSource
 
 private val processStartNanos = System.nanoTime()
 
@@ -334,11 +342,77 @@ internal fun platformComicFontFamily(): FontFamily = desktopComicFamily
 internal fun platformComicBoldFontFamily(): FontFamily = desktopComicBoldFamily
 internal fun platformHuninnFontFamily(): FontFamily = desktopHuninnFamily
 
-@Composable
-internal fun platformProviderColorPainter(driver: String): Painter? = null
+private val desktopProviderBitmapCache = ConcurrentHashMap<String, ImageBitmap>()
+private val desktopProviderVectorCache = ConcurrentHashMap<String, ImageVector>()
+
+private fun openDesktopResource(path: String) =
+    Thread.currentThread().contextClassLoader?.getResourceAsStream(path)
+        ?: object {}.javaClass.classLoader?.getResourceAsStream(path)
+
+private fun loadDesktopProviderBitmap(path: String): ImageBitmap? {
+    desktopProviderBitmapCache[path]?.let { return it }
+    val loaded = runCatching {
+        openDesktopResource(path)?.use { stream ->
+            SkiaImage.makeFromEncoded(stream.readBytes()).toComposeImageBitmap()
+        }
+    }.getOrNull() ?: return null
+    desktopProviderBitmapCache.putIfAbsent(path, loaded)
+    return loaded
+}
+
+@Suppress("DEPRECATION")
+private fun loadDesktopProviderVector(path: String, density: Density): ImageVector? {
+    val cacheKey = "$path@${density.density}"
+    desktopProviderVectorCache[cacheKey]?.let { return it }
+    val loaded = runCatching {
+        openDesktopResource(path)?.use { stream ->
+            loadXmlImageVector(InputSource(stream), density)
+        }
+    }.getOrNull() ?: return null
+    desktopProviderVectorCache.putIfAbsent(cacheKey, loaded)
+    return loaded
+}
 
 @Composable
-internal fun platformProviderMonoPainter(driver: String): Painter? = null
+private fun rememberDesktopProviderPainter(resourcePath: String?): Painter? {
+    if (resourcePath == null) return null
+    if (resourcePath.endsWith(".png", ignoreCase = true)) {
+        return remember(resourcePath) { loadDesktopProviderBitmap(resourcePath)?.let(::BitmapPainter) }
+    }
+    val density = LocalDensity.current
+    val vector = remember(resourcePath, density) { loadDesktopProviderVector(resourcePath, density) }
+    return vector?.let { rememberVectorPainter(it) }
+}
+
+@Composable
+internal fun platformProviderColorPainter(driver: String): Painter? {
+    val path = when (driver) {
+        "antigravity" -> "drawable-nodpi/ic_provider_antigravity.png"
+        "kiro" -> "drawable/ic_provider_kiro_color.xml"
+        "muse" -> "drawable/ic_provider_muse_color.xml"
+        else -> null
+    }
+    return rememberDesktopProviderPainter(path)
+}
+
+@Composable
+internal fun platformProviderMonoPainter(driver: String): Painter? {
+    val path = when (driver) {
+        "codex" -> "drawable/ic_provider_codex.xml"
+        "claudeAgent" -> "drawable/ic_provider_claude.xml"
+        "cursor" -> "drawable/ic_provider_cursor.xml"
+        "grok", "xai" -> "drawable/ic_provider_grok.xml"
+        "opencode" -> "drawable/ic_provider_opencode.xml"
+        "antigravity" -> "drawable-nodpi/ic_provider_antigravity.png"
+        "fx" -> "drawable/ic_provider_fx.xml"
+        "kiro" -> "drawable/ic_provider_kiro.xml"
+        "muse" -> "drawable/ic_provider_muse.xml"
+        "pi" -> "drawable/ic_provider_pi.xml"
+        "acpRegistry" -> "drawable/ic_provider_acp_registry.xml"
+        else -> null
+    }
+    return rememberDesktopProviderPainter(path)
+}
 
 internal fun platformOpenExternalUrl(url: String): Boolean = runCatching {
     if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.BROWSE)) {

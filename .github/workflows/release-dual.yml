@@ -57,6 +57,10 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-home-cache-cleanup: true
+      - name: Speed up Windows runner (disable Defender realtime scan)
+        shell: pwsh
+        run: |
+          try { Set-MpPreference -DisableRealtimeMonitoring $true } catch { Write-Host "Skip Defender tweak: $_" }
       - name: Build Windows Portable & MSI
         shell: bash
         working-directory: android
