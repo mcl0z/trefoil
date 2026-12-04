@@ -672,6 +672,7 @@ internal fun Conversation(
                     working = conversationIsWorking(state.activeRunId, providerStartingUi, compactionUi.isCompacting), workStartedAt = workStartedAt,
                     startingLabel = if (compactionUi.isCompacting) tr("Compacting", "压缩中") else providerStartingUi?.label, onBack = onBack,
                     actions = {
+                        ThreadArtifactsAction(draft == null, state.environment?.id, activeThreadId, state.messages)
                         if (draft == null && state.messages.isNotEmpty()) {
                             TfIconButton(
                                 TfIcons.Search,

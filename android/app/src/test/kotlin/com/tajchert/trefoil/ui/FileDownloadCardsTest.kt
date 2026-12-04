@@ -78,7 +78,7 @@ class FileDownloadCardsTest {
         compose.runOnIdle { download.value = download.value.copy(status = DownloadStatus.Complete, completed = saved) }
         assertEquals(0, installs)
         compose.onNodeWithText("Install").assertIsEnabled().performClick()
-        compose.onNodeWithText("Share").assertIsEnabled().performClick()
+        compose.onNodeWithContentDescription("Share ${apk.fileName}").assertIsEnabled().performClick()
         compose.onNodeWithContentDescription("Download fresh copy of ${apk.fileName}").assertIsNotEnabled()
         assertEquals(1, installs); assertEquals(1, shares)
         compose.waitForIdle()
@@ -283,5 +283,64 @@ class FileDownloadCardsTest {
         compose.onNodeWithText("8 个文件").assertExists()
         compose.onNodeWithTag("file-group-toggle").performClick()
         compose.onNodeWithText("显示全部 8 个文件").assertExists()
+    }
+
+    @Test fun trayShowsHeroTilesAndGroupAndSaveAllSkipsSavedFiles() {
+        Locale.setDefault(Locale.US)
+        val enConfig = Configuration().apply { setLocale(Locale.US) }
+        val message = ConversationMessage(
+            "tray",
+            "assistant",
+            "Built `/build/app.apk`, `/build/win.msi` and `/build/win.zip` from `/src/A.kt` `/src/B.kt`",
+        )
+        val builtApk = RemoteFileReference(path = "/build/app.apk", fileName = "app.apk")
+        val savedApk = CompletedDownload(Uri.parse("content://media/external/downloads/300"), "app.apk", DownloadFileActions.APK_MIME, 1024)
+        val requested = mutableListOf<String>()
+        compose.setContent {
+            CompositionLocalProvider(LocalConfiguration provides enConfig) {
+                TrefoilTheme {
+                    CompositionLocalProvider(LocalFileDownloadUi provides FileDownloadUi(
+                        "environment", "thread", true,
+                        downloads = mapOf(DownloadKey("environment", "thread", builtApk.identity) to FileDownloadState(builtApk, DownloadStatus.Complete, completed = savedApk)),
+                        onDownload = { _, _, r -> requested += r.fileName },
+                    )) { MessageFileCards(message) }
+                }
+            }
+        }
+        compose.onNodeWithTag("file-tray").assertExists()
+        compose.onNodeWithText("Deliverables").assertExists()
+        compose.onNodeWithText("3 packages · 2 files").assertExists()
+        compose.onNodeWithTag("file-hero-card").assertExists()
+        compose.onNodeWithText("Install").assertExists()
+        compose.onAllNodesWithTag("file-tile").assertCountEquals(2)
+        compose.onNodeWithText("2 files").assertExists()
+        compose.onNodeWithTag("file-tray-save-all").performClick()
+        assertEquals(listOf("win.msi", "win.zip", "A.kt", "B.kt"), requested)
+    }
+
+    @Test fun threadSheetFiltersByKindAndMarksOlderBuildsSuperseded() {
+        Locale.setDefault(Locale.US)
+        val enConfig = Configuration().apply { setLocale(Locale.US) }
+        val groups = ThreadArtifactIndex().collect(listOf(
+            ConversationMessage("a1", "assistant", "Built `/build/app-36-release.apk`"),
+            ConversationMessage("a2", "assistant", "Built `/build/app-37-release.apk` with `/build/NOTES.md`"),
+        ))
+        compose.setContent {
+            CompositionLocalProvider(LocalConfiguration provides enConfig) {
+                TrefoilTheme {
+                    CompositionLocalProvider(LocalFileDownloadUi provides FileDownloadUi("environment", "thread", true)) {
+                        ThreadArtifactsSheet(groups, onDismiss = {})
+                    }
+                }
+            }
+        }
+        compose.onNodeWithText("Thread deliverables").assertExists()
+        compose.onNodeWithText("Latest").assertExists()
+        compose.onNodeWithText("app-37-release.apk").assertExists()
+        compose.onNodeWithText("Superseded").assertExists()
+        compose.onNodeWithText("NOTES.md").assertExists()
+        compose.onNodeWithText("Packages 2").performClick()
+        compose.onNodeWithText("NOTES.md").assertDoesNotExist()
+        compose.onNodeWithText("app-36-release.apk").assertExists()
     }
 }
