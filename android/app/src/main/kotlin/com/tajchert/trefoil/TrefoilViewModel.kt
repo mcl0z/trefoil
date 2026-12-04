@@ -1404,9 +1404,14 @@ class TrefoilViewModel internal constructor(
     /** Stars or unstars [key] in the server's favourites (shared with T3 desktop); a failure shows as a notice. */
     fun setModelFavorite(key: ModelKey, favorite: Boolean) {
         viewModelScope.launch {
+            _settingsNotice.value = null
             try { composerClient.setModelFavorite(key, favorite) }
             catch (e: CancellationException) { throw e }
-            catch (e: Exception) { _notice.value = e.message ?: "Could not change favourites." }
+            catch (e: Exception) {
+                val msg = e.message ?: l10n("Could not change favourites.", "更新收藏模型失败。")
+                _notice.value = msg
+                _settingsNotice.value = msg
+            }
         }
     }
 

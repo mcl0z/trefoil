@@ -172,7 +172,7 @@ internal fun ModelPickerContent(
     val applied = highlighted != null && highlighted.sameModelAs(current)
     val values = if (applied) explicit else emptyMap()
     val optionsEnabled = enabled && applied
-    val canStar = canWriteSettings && preferences.synced
+    val canStar = canWriteSettings
     val starsEnabled = enabled && canStar
 
     val catalog = remember(models, providers, preferences, current) { buildModelCatalog(models, providers, preferences, current) }

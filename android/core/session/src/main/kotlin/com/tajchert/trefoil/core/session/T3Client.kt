@@ -3118,7 +3118,6 @@ class T3Client(
         val notSent = "Wait for a fresh connection before changing favourites"
         val (epoch, change) = synchronized(lifecycleLock) {
             check(state.value.canWriteSettings) { notSent }
-            check(serverPreferences.synced) { "This T3 server does not sync favourites" }
             val change = FavoriteChange(key, favorite)
             pendingFavorites += change; publishModelPreferences()
             generation to change
@@ -3132,7 +3131,10 @@ class T3Client(
                 if (epoch == generation) {
                     pendingFavorites.remove(change)
                     val list = serverPreferences.favorites
-                    serverPreferences = serverPreferences.copy(favorites = if (!favorite) list - key else if (key in list) list else list + key)
+                    serverPreferences = serverPreferences.copy(
+                        favorites = if (!favorite) list - key else if (key in list) list else list + key,
+                        synced = true,
+                    )
                     publishModelPreferences()
                 }
             }

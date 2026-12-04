@@ -14,6 +14,7 @@ import com.tajchert.trefoil.core.protocol.objects
 import com.tajchert.trefoil.core.protocol.string
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
@@ -113,11 +114,13 @@ internal fun catalogModelOption(instanceId: String, modes: List<RuntimeMode>, mo
 )
 
 /**
- * Server `settings.favorites` (`[{provider, model}]`, T3 `ModelFavorite`, `provider` being the instance id) in server
- * order; null when absent or not an array (older servers). Malformed entries are skipped and duplicates dropped.
+ * Server `settings.favorites` (`[{provider, model}]` or `null` when unmigrated/empty, T3 `ModelFavorite`,
+ * `provider` being the instance id) in server order; null only when absent or malformed.
  */
 internal fun modelFavorites(settings: JsonObject?): List<ModelKey>? {
-    val favorites = settings?.get("favorites") as? JsonArray ?: return null
+    val raw = settings?.get("favorites") ?: return null
+    if (raw is JsonNull) return emptyList()
+    val favorites = raw as? JsonArray ?: return null
     return favorites.mapNotNull { entry ->
         val favorite = entry as? JsonObject ?: return@mapNotNull null
         ModelKey(favorite.text("provider") ?: return@mapNotNull null, favorite.text("model") ?: return@mapNotNull null)
@@ -129,15 +132,25 @@ private fun slugs(element: JsonElement?): List<String> =
 
 /**
  * [previous] updated from server [settings] (`favorites`, `providerModelPreferences: {instanceId: {hiddenModels,
- * modelOrder}}`). A missing or malformed key keeps the previous value; a reported `favorites` makes it [ModelPreferences.synced].
+ * modelOrder}}`). A missing or malformed key keeps the previous value; a reported `favorites` (including JSON `null`
+ * on fresh T3 servers) or `providerModelPreferences` makes it [ModelPreferences.synced].
  */
 internal fun modelPreferences(settings: JsonObject?, previous: ModelPreferences): ModelPreferences {
     val favorites = modelFavorites(settings)
-    val instances = (settings?.get("providerModelPreferences") as? JsonObject)?.mapNotNull { (id, value) -> (value as? JsonObject)?.let { id to it } }
+    val rawPrefs = settings?.get("providerModelPreferences")
+    val instances = (rawPrefs as? JsonObject)?.mapNotNull { (id, value) -> (value as? JsonObject)?.let { id to it } }
     return previous.copy(
         favorites = favorites ?: previous.favorites,
-        hiddenModels = instances?.mapNotNull { (id, prefs) -> slugs(prefs["hiddenModels"]).takeIf { it.isNotEmpty() }?.let { id to it.toSet() } }?.toMap() ?: previous.hiddenModels,
-        modelOrder = instances?.mapNotNull { (id, prefs) -> slugs(prefs["modelOrder"]).takeIf { it.isNotEmpty() }?.let { id to it } }?.toMap() ?: previous.modelOrder,
-        synced = previous.synced || favorites != null,
+        hiddenModels = when {
+            rawPrefs is JsonNull -> emptyMap()
+            instances != null -> instances.mapNotNull { (id, prefs) -> slugs(prefs["hiddenModels"]).takeIf { it.isNotEmpty() }?.let { id to it.toSet() } }.toMap()
+            else -> previous.hiddenModels
+        },
+        modelOrder = when {
+            rawPrefs is JsonNull -> emptyMap()
+            instances != null -> instances.mapNotNull { (id, prefs) -> slugs(prefs["modelOrder"]).takeIf { it.isNotEmpty() }?.let { id to it } }.toMap()
+            else -> previous.modelOrder
+        },
+        synced = previous.synced || favorites != null || rawPrefs != null,
     )
 }
