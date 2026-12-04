@@ -15,10 +15,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import com.tajchert.trefoil.core.model.ConversationMessage
 import com.tajchert.trefoil.core.model.LinkRequestAnswer
 import com.tajchert.trefoil.core.model.LiveCommandOutput
+import com.tajchert.trefoil.core.model.Project
 import com.tajchert.trefoil.core.model.RuntimeMode
 import com.tajchert.trefoil.core.model.SecretRequestAnswer
 import com.tajchert.trefoil.core.model.ThreadSummary
 import kotlinx.coroutines.flow.Flow
+import com.tajchert.trefoil.core.session.FilesystemBrowseResult
 import com.tajchert.trefoil.core.session.ProjectEntryMatch
 import com.tajchert.trefoil.core.session.RollbackTarget
 import com.tajchert.trefoil.core.session.ThreadSearchHit
@@ -49,6 +51,8 @@ data class ConversationExtrasUi(
     val onEditQueuedMessage: ((runId: String, newText: String) -> Unit)? = null,
     val onSearchProjectEntries: (suspend (cwd: String, query: String) -> List<ProjectEntryMatch>)? = null,
     val onSearchThreadMessages: (suspend (threadId: String, query: String) -> List<ThreadSearchHit>)? = null,
+    val onBrowseFilesystem: (suspend (partialPath: String, cwd: String?) -> Result<FilesystemBrowseResult>)? = null,
+    val onEnsureProjectForDirectory: (suspend (workspaceRoot: String, createIfMissing: Boolean) -> Result<Project>)? = null,
 )
 
 internal val LocalConversationExtras = staticCompositionLocalOf { ConversationExtrasUi() }

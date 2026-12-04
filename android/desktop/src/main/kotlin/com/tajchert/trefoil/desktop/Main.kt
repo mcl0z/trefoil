@@ -226,7 +226,7 @@ private fun DesktopAppContent(model: DesktopAppModel) {
             onRunStorageCleanup = model::runStorageCleanup,
             providerActionBusy = providerActionBusy,
             settingsNotice = settingsNotice,
-            appVersionLabel = "v0.28.0-custom.35",
+            appVersionLabel = "v0.28.0-custom.36",
         )
     }
 
@@ -302,6 +302,8 @@ private fun DesktopAppContent(model: DesktopAppModel) {
             onEditQueuedMessage = model::editQueued,
             onSearchProjectEntries = model::searchProjectEntries,
             onSearchThreadMessages = model::searchThreadMessages,
+            onBrowseFilesystem = model::browseFilesystem,
+            onEnsureProjectForDirectory = model::ensureProjectForDirectory,
         )
     }
 

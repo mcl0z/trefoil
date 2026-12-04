@@ -3140,6 +3140,97 @@ class T3Client(
             emptyList()
         }
     }
+    /** Lists subdirectories of [partialPath] on the connected host via `filesystem.browse`. */
+    suspend fun browseFilesystem(partialPath: String, cwd: String? = null): Result<FilesystemBrowseResult> {
+        val epoch = synchronized(lifecycleLock) {
+            if (!authorized || state.value.connection != ConnectionStatus.Connected) {
+                return Result.failure(IllegalStateException("Not connected"))
+            }
+            generation
+        }
+        return try {
+            val raw = rpc(
+                FILESYSTEM_BROWSE_METHOD,
+                filesystemBrowsePayload(partialPath, cwd),
+                epoch,
+                timeoutMillis = 8_000L,
+            )
+            Result.success(parseFilesystemBrowseResponse(raw))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+    /**
+     * Resolves an existing project for [workspaceRoot], or registers a new project at that directory via
+     * `projects.mutate` (`project.create`). Never creates duplicate projects for an existing root.
+     */
+    suspend fun ensureProjectForDirectory(
+        workspaceRoot: String,
+        title: String? = null,
+        createIfMissing: Boolean = false,
+    ): Result<Project> {
+        val trimmed = workspaceRoot.trim()
+        if (trimmed.isEmpty()) return Result.failure(IllegalArgumentException("Choose a working directory"))
+        state.value.projects.firstOrNull { sameWorkspaceDirectory(it.path, trimmed) }?.let { return Result.success(it) }
+        val epoch = synchronized(lifecycleLock) {
+            if (!authorized || state.value.connection != ConnectionStatus.Connected) {
+                return Result.failure(IllegalStateException("Not connected"))
+            }
+            generation
+        }
+        val projectId = UUID.randomUUID().toString()
+        val commandId = UUID.randomUUID().toString()
+        val resolvedTitle = title?.trim()?.takeIf { it.isNotEmpty() } ?: workspaceDirectoryTitle(trimmed)
+        return try {
+            val raw = rpc(
+                PROJECTS_MUTATE_METHOD,
+                projectCreateMutationPayload(
+                    commandId = commandId,
+                    projectId = projectId,
+                    title = resolvedTitle,
+                    workspaceRoot = trimmed,
+                    createWorkspaceRootIfMissing = createIfMissing,
+                ),
+                epoch,
+                timeoutMillis = 12_000L,
+            )
+            val created = (raw as? JsonObject)?.let { obj ->
+                val target = obj["project"] as? JsonObject ?: obj
+                val parsedId = target.string("id").trim().ifEmpty { projectId }
+                val parsedTitle = target.string("title").trim().ifEmpty { resolvedTitle }
+                val parsedRoot = target.string("workspaceRoot").trim().ifEmpty { trimmed }
+                Project(
+                    id = parsedId,
+                    title = parsedTitle,
+                    path = parsedRoot,
+                    isScratch = isScratchProject(
+                        parsedRoot,
+                        (target["isScratch"] as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull == true,
+                        scratchRoot,
+                    ),
+                )
+            } ?: Project(id = projectId, title = resolvedTitle, path = trimmed)
+            synchronized(lifecycleLock) {
+                if (generation == epoch) {
+                    update { it.copy(projects = it.projects.replaceById(created) { p -> p.id }) }
+                }
+            }
+            Result.success(created)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // If the server resolved ~/ or symlinks to an already-registered project, reuse it seamlessly.
+            val msg = e.message.orEmpty()
+            val conflictMatch = Regex("project\\s+'?([A-Za-z0-9_\\-]+)'?", RegexOption.IGNORE_CASE).find(msg)
+            val conflictId = conflictMatch?.groupValues?.getOrNull(1)
+            val existing = state.value.projects.firstOrNull {
+                (conflictId != null && it.id == conflictId) || sameWorkspaceDirectory(it.path, trimmed)
+            }
+            if (existing != null) Result.success(existing) else Result.failure(e)
+        }
+    }
     suspend fun searchThreadMessages(threadId: String, query: String): List<ThreadSearchHit> {
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return emptyList()

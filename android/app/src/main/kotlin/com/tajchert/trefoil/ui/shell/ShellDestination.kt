@@ -83,8 +83,8 @@ internal fun navEntries(state: ClientState, actions: ShellActions): NavEntries {
     )
 }
 
-/** Same rule as the thread list's New button. */
-internal fun canCreateThread(state: ClientState): Boolean = state.canLaunchThreads && state.projects.isNotEmpty() && state.models.isNotEmpty()
+/** Same rule as the thread list's New button: picking a working directory creates its project automatically. */
+internal fun canCreateThread(state: ClientState): Boolean = state.canLaunchThreads && state.models.isNotEmpty()
 
 /** Forwards of the current environment, for the Servers badge (client state only, no server call). */
 internal fun forwardCount(state: ClientState): Int = state.environment?.id?.let { id -> state.portForwards.count { it.environmentId == id } } ?: 0

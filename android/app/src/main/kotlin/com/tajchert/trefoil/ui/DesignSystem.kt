@@ -126,6 +126,10 @@ object TfIcons {
     /** Model picker. */
     val Sparkle by lazy { strokeIcon("sparkle", "M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z") }
     val File by lazy { strokeIcon("file", "M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z", "M14 3v5h5") }
+    /** Working directory / folder icon. */
+    val Folder by lazy { strokeIcon("folder", "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z") }
+    /** Navigate up to parent folder. */
+    val FolderUp by lazy { strokeIcon("folderUp", "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z", "M12 16v-5M9.5 13.5L12 11l2.5 2.5") }
     /** File with plus: changes / diff. */
     val Changes by lazy { strokeIcon("changes", "M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z", "M14 3v5h5M12 11v6M9 14h6") }
     val Edit by lazy { strokeIcon("edit", "M4 20h4L19 9l-4-4L4 16z") }

@@ -1172,6 +1172,10 @@ internal class DesktopAppModel(
         runCatching { client.searchProjectEntries(cwd, query) }.getOrDefault(emptyList())
     suspend fun searchThreadMessages(threadId: String, query: String): List<ThreadSearchHit> =
         runCatching { client.searchThreadMessages(threadId, query) }.getOrDefault(emptyList())
+    suspend fun browseFilesystem(partialPath: String, cwd: String? = null): Result<FilesystemBrowseResult> =
+        client.browseFilesystem(partialPath, cwd)
+    suspend fun ensureProjectForDirectory(workspaceRoot: String, createIfMissing: Boolean = false): Result<Project> =
+        mutationsInFlight.tracked { client.ensureProjectForDirectory(workspaceRoot, createIfMissing = createIfMissing) }
     fun loadActivity(id: String) = action(l10n("Could not load activity.", "无法加载活动详情。")) { client.loadActivity(id) }
     fun loadEarlierHistory() = action(l10n("Could not load earlier history.", "无法加载更早记录。")) { client.loadEarlierHistory() }
     fun openInspector(id: String) = action(l10n("Could not open thread.", "无法打开子代理线程。")) { client.openInspector(id) }

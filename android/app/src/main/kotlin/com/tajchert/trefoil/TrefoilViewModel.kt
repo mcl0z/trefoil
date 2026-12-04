@@ -39,6 +39,7 @@ import com.tajchert.trefoil.core.session.ComposerDraftDiscard
 import com.tajchert.trefoil.core.session.ComposerDraftKey
 import com.tajchert.trefoil.core.session.ComposerDraftStore
 import com.tajchert.trefoil.core.session.IssueLinkNotice
+import com.tajchert.trefoil.core.session.FilesystemBrowseResult
 import com.tajchert.trefoil.core.session.ProjectEntryMatch
 import com.tajchert.trefoil.core.session.RollbackTarget
 import com.tajchert.trefoil.core.session.ThreadDraftController
@@ -1532,6 +1533,10 @@ class TrefoilViewModel internal constructor(
         client.searchProjectEntries(cwd, query)
     suspend fun searchThreadMessages(threadId: String, query: String): List<ThreadSearchHit> =
         client.searchThreadMessages(threadId, query)
+    suspend fun browseFilesystem(partialPath: String, cwd: String? = null): Result<FilesystemBrowseResult> =
+        client.browseFilesystem(partialPath, cwd)
+    suspend fun ensureProjectForDirectory(workspaceRoot: String, createIfMissing: Boolean = false): Result<Project> =
+        mutationsInFlight.tracked { client.ensureProjectForDirectory(workspaceRoot, createIfMissing = createIfMissing) }
     fun loadActivity(id: String) = action("Could not load activity output. Reconnect and try again.") { client.loadActivity(id) }
     // A read, never queued or replayed; failures show in the history row from `ClientState.threadHistory`.
     // Leaves the notice alone (a scroll-triggered load must not wipe an unread one) and ignores the Result.

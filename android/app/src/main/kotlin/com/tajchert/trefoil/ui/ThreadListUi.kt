@@ -362,8 +362,8 @@ internal fun ThreadList(
         if (filter == ThreadFilter.All) threadDraftRows(newThreadDrafts, state.environment?.id, projects, projectId, query) else emptyList()
     }
     val counts = remember(shelves) { threadFilterCounts(shelves) }
-    // Creating a thread depends on the shell, not on the open thread's refresh state.
-    val canCreate = state.canLaunchThreads && state.projects.isNotEmpty() && state.models.isNotEmpty()
+    // Creating a thread depends on the shell; users can choose any working directory even before any project exists.
+    val canCreate = state.canLaunchThreads && state.models.isNotEmpty()
     val c = Tf.colors
     // A rail beside the list already has the New action, so the list shows neither a FAB nor a button.
     val railBeside = chrome.railPresent

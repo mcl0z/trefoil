@@ -45,6 +45,9 @@ import com.tajchert.trefoil.core.session.ComposerDraft
 import com.tajchert.trefoil.core.session.ComposerDraftDiscard
 import com.tajchert.trefoil.core.session.ComposerDraftKey
 import com.tajchert.trefoil.core.session.hasContent
+import com.tajchert.trefoil.core.session.sameWorkspaceDirectory
+import com.tajchert.trefoil.core.session.workspaceDirectoryTitle
+import kotlinx.coroutines.launch
 import com.tajchert.trefoil.ui.adaptive.AdaptiveSpec
 import com.tajchert.trefoil.ui.adaptive.TfAdaptiveSheet
 import com.tajchert.trefoil.ui.adaptive.TfIconButton
@@ -134,18 +137,19 @@ internal const val RECENT_PROJECT_LIMIT = 5
  */
 @Composable
 internal fun NewThreadSheet(state: ClientState, dismiss: () -> Unit, start: (ThreadDraft, String) -> Unit, composerDrafts: ComposerDraftUi = ComposerDraftUi(), openProjectId: String? = null, onSetModelFavorite: (ModelKey, Boolean) -> Unit = { _, _ -> }) {
-    // Today's bottom sheet below 600dp; a centred dialog above: 520dp in one column up to 839dp, 640x468dp in two panes from 840dp.
+    // Today's bottom sheet below 600dp; a centred dialog above: 520dp in one column up to 839dp, 720x520dp in two panes from 840dp.
     val twoPane = windowSizeDp().width >= AdaptiveSpec.ExpandedMinWidth.dp
     TfAdaptiveSheet(
-        onDismiss = dismiss, dialogMaxWidth = if (twoPane) AdaptiveSpec.DialogNewThreadWidth.dp else NEW_THREAD_MEDIUM_DIALOG_WIDTH,
+        onDismiss = dismiss, dialogMaxWidth = if (twoPane) NEW_THREAD_TWO_PANE_WIDTH else NEW_THREAD_MEDIUM_DIALOG_WIDTH,
         dialogMaxHeight = if (twoPane) NEW_THREAD_TWO_PANE_HEIGHT else Dp.Unspecified,
     ) { NewThreadSheetContent(state, dismiss, start, composerDrafts = composerDrafts, openProjectId = openProjectId, onSetModelFavorite = onSetModelFavorite) }
 }
 
-/** Dialog width from 600dp to 839dp windows (one column). From 840dp it is [AdaptiveSpec.DialogNewThreadWidth] in two panes. */
+/** Dialog width from 600dp to 839dp windows (one column). From 840dp it is [NEW_THREAD_TWO_PANE_WIDTH] in two panes. */
 private val NEW_THREAD_MEDIUM_DIALOG_WIDTH = 520.dp
-private val NEW_THREAD_TWO_PANE_HEIGHT = 468.dp
-private val NEW_THREAD_PROJECT_COLUMN_WIDTH = 216.dp
+private val NEW_THREAD_TWO_PANE_WIDTH = 720.dp
+private val NEW_THREAD_TWO_PANE_HEIGHT = 520.dp
+private val NEW_THREAD_DIRECTORY_COLUMN_WIDTH = 296.dp
 
 /** Sheet body, separate from the [ModalBottomSheet] chrome so it renders and tests standalone. */
 @OptIn(ExperimentalLayoutApi::class)
@@ -155,39 +159,43 @@ internal fun NewThreadSheetContent(
     composerDrafts: ComposerDraftUi = ComposerDraftUi(), openProjectId: String? = null, onSetModelFavorite: (ModelKey, Boolean) -> Unit = { _, _ -> },
 ) {
     val c = Tf.colors
+    val extras = LocalConversationExtras.current
+    val scope = rememberCoroutineScope()
     val environmentId = state.environment?.id
-    // A project from a draft row wins; from "+" the most recent draft's project is reopened. Drafts load asynchronously, so
-    // the effect below can still adopt one that arrives later while nothing was touched.
-    var projectId by rememberSaveable {
-        mutableStateOf(openProjectId?.takeIf { id -> state.projects.any { it.id == id } }
-            ?: recentNewThreadDraft(composerDrafts.drafts, environmentId, state.projects)?.let { (it.key as ComposerDraftKey.NewThread).projectId }
-            ?: projectsByRecentActivity(state.projects, projectActivity(state.threads)).firstOrNull()?.id.orEmpty())
-    }
+    // Default to no project selected unless explicitly opened for a specific project (e.g. a draft row or an issue).
+    val initialProject = remember(openProjectId) { openProjectId?.let { id -> state.projects.firstOrNull { it.id == id } } }
+    var projectId by rememberSaveable { mutableStateOf(initialProject?.id.orEmpty()) }
+    var selectedDirectory by rememberSaveable { mutableStateOf(initialProject?.path.orEmpty()) }
+    var createIfMissing by rememberSaveable { mutableStateOf(false) }
+    var launchingProject by remember { mutableStateOf(false) }
+    var launchError by remember { mutableStateOf<String?>(null) }
     // Model and access stay unset (-1 / null) until the user or a stored draft picks one: the project's T3 defaults apply.
     var modelIndex by rememberSaveable { mutableIntStateOf(-1) }
     var chosenMode by rememberSaveable { mutableStateOf<String?>(null) }
-    var prompt by rememberSaveable { mutableStateOf(composerDrafts.get(ComposerDraftKey.NewThread(environmentId.orEmpty(), projectId))?.text.orEmpty()) }
-    // True once the user changed text, project or settings: a draft that loads later must not overwrite that.
+    var prompt by rememberSaveable { mutableStateOf(if (projectId.isNotEmpty()) composerDrafts.get(ComposerDraftKey.NewThread(environmentId.orEmpty(), projectId))?.text.orEmpty() else "") }
+    // True once the user changed text, directory or settings: a draft that loads later must not overwrite that.
     var touched by rememberSaveable { mutableStateOf(false) }
     // Projects whose draft this sheet session created: only those may be moved away from; older drafts stay put.
     var createdHere by rememberSaveable { mutableStateOf(listOf<String>()) }
     // Nothing is editable before the stored drafts load, so no edit can replace a stored prompt or settings.
     val loaded = composerDrafts.loaded
-    var query by rememberSaveable { mutableStateOf("") }
-    var expanded by rememberSaveable { mutableStateOf(false) }
-    var pickerCollapsed by rememberSaveable { mutableStateOf(initiallyCollapsed ?: (state.projects.size == 1)) }
-    val selectedProject = state.projects.firstOrNull { it.id == projectId }
-    val collapsed = pickerCollapsed && selectedProject != null
-    var userExpanded by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(state.projects) {
-        if (state.projects.none { it.id == projectId }) { projectId = projectsByRecentActivity(state.projects, projectActivity(state.threads)).firstOrNull()?.id.orEmpty(); pickerCollapsed = false }
-        if (state.projects.size == 1 && !userExpanded && initiallyCollapsed == null) pickerCollapsed = true
+    var pickerCollapsed by rememberSaveable { mutableStateOf(initiallyCollapsed ?: (initialProject != null)) }
+    val matchedProject = state.projects.firstOrNull {
+        (projectId.isNotEmpty() && it.id == projectId) || (selectedDirectory.isNotBlank() && sameWorkspaceDirectory(it.path, selectedDirectory))
     }
-    fun collapsePicker() { pickerCollapsed = true; expanded = false; query = "" }
+    val effectiveProjectId = matchedProject?.id.orEmpty()
+    val hasDirectory = selectedDirectory.trim().isNotEmpty()
+    val collapsed = pickerCollapsed && hasDirectory
+    LaunchedEffect(state.projects) {
+        if (projectId.isNotEmpty() && state.projects.none { it.id == projectId }) {
+            projectId = state.projects.firstOrNull { sameWorkspaceDirectory(it.path, selectedDirectory) }?.id.orEmpty()
+        }
+    }
+    fun collapsePicker() { pickerCollapsed = true }
     var chosenEffort by rememberSaveable { mutableStateOf<String?>(null) }
     var chosenFast by rememberSaveable { mutableStateOf<Boolean?>(null) }
     var modelMenu by rememberSaveable { mutableStateOf(false) }
-    val defaults = state.newThreadSettings(projectId.ifEmpty { null })
+    val defaults = state.newThreadSettings(effectiveProjectId.ifEmpty { null })
     val model = state.models.getOrNull(modelIndex) ?: defaults.model
     val reasoning = model?.reasoning?.takeIf { it.selectableChoices.isNotEmpty() }
     // The configured default's options (effort, Fast mode, ...) ride along while its model is used; an effort or Fast
@@ -199,19 +207,14 @@ internal fun NewThreadSheetContent(
     )).orEmpty()
     LaunchedEffect(model, reasoning) { if (chosenEffort != null && (reasoning == null || model.validOptions(mapOf(reasoning.id to chosenEffort!!)).isEmpty())) chosenEffort = null }
     LaunchedEffect(model) { if (chosenFast != null && (model == null || model.validOptions(mapOf(FAST_MODE_OPTION_ID to chosenFast!!)).isEmpty())) chosenFast = null }
-    // Seed from the stored draft: it may arrive after the sheet opens (the store loads asynchronously) and is applied
-    // only while the user has not touched anything.
-    LaunchedEffect(composerDrafts.drafts, loaded, state.models, state.projects, environmentId) {
-        if (touched || environmentId == null || !loaded) return@LaunchedEffect
-        if (openProjectId == null) recentNewThreadDraft(composerDrafts.drafts, environmentId, state.projects)?.let { recent ->
-            val recentProject = (recent.key as ComposerDraftKey.NewThread).projectId
-            if (recentProject != projectId && prompt.isBlank() && composerDrafts.get(ComposerDraftKey.NewThread(environmentId, projectId))?.hasContent() != true) projectId = recentProject
-        }
-        val saved = composerDrafts.get(ComposerDraftKey.NewThread(environmentId, projectId)) ?: return@LaunchedEffect
+    // Restore the stored draft only when explicitly opened for a specific project (never auto-select a project otherwise).
+    LaunchedEffect(composerDrafts.drafts, loaded, state.models, state.projects, environmentId, openProjectId) {
+        if (touched || environmentId == null || !loaded || openProjectId == null || effectiveProjectId.isEmpty()) return@LaunchedEffect
+        val saved = composerDrafts.get(ComposerDraftKey.NewThread(environmentId, effectiveProjectId)) ?: return@LaunchedEffect
         if (prompt.isBlank() && saved.text.isNotBlank()) prompt = saved.text
         state.models.indexOfFirst { it.instanceId == saved.modelInstanceId && it.model == saved.model }.takeIf { it >= 0 }?.let { modelIndex = it }
         saved.runtimeMode?.let { chosenMode = it }
-        val restored = state.models.getOrNull(modelIndex) ?: state.newThreadSettings(projectId).model
+        val restored = state.models.getOrNull(modelIndex) ?: state.newThreadSettings(effectiveProjectId).model
         restored.offeredEffort(saved.effort)?.let { chosenEffort = it }
         restored.offeredFast(saved.fastMode)?.let { chosenFast = it }
     }
@@ -219,7 +222,7 @@ internal fun NewThreadSheetContent(
     val mode = resolveRuntimeMode(RuntimeMode.fromWire(chosenMode) ?: defaults.runtimeMode, allowedModes)
     // Write-through: every user change goes to the store (it debounces); initial composition never writes, so it cannot
     // overwrite a draft that has not loaded yet.
-    fun persist(text: String = prompt, index: Int = modelIndex, modeWire: String = chosenMode ?: mode.wire, effort: String? = chosenEffort, fast: Boolean? = chosenFast, id: String = projectId) {
+    fun persist(text: String = prompt, index: Int = modelIndex, modeWire: String = chosenMode ?: mode.wire, effort: String? = chosenEffort, fast: Boolean? = chosenFast, id: String = effectiveProjectId) {
         val env = environmentId ?: return
         if (id.isEmpty() || !loaded) return
         val chosen = state.models.getOrNull(index) ?: state.newThreadSettings(id).model
@@ -227,128 +230,154 @@ internal fun NewThreadSheetContent(
         composerDrafts.update(ComposerDraftKey.NewThread(env, id), text, chosen?.instanceId, chosen?.model, modeWire.takeIf { chosen != null }, chosen.offeredEffort(effort), chosen.offeredFast(fast))
     }
     /**
-     * Switching project keeps the typed prompt. A draft already stored for the target is never overwritten: one with
-     * text is opened instead (this one stays where it is); a settings-only one takes the prompt and keeps its settings.
-     * Otherwise the draft moves, or is copied when it existed before this sheet opened or has a pending launch.
+     * Picks a working directory (matching an existing project when one already owns that path).
+     * Switching projects keeps any typed prompt and honors existing unsent drafts.
      */
-    fun pickProject(id: String) {
-        if (id == projectId || !loaded) return
+    fun pickDirectory(path: String, matchedId: String?) {
+        val cleanPath = path.trim()
+        if (cleanPath.isEmpty() || !loaded) return
         touched = true
+        launchError = null
+        val prevProjectId = effectiveProjectId
+        selectedDirectory = cleanPath
+        if (matchedId == null) {
+            projectId = ""
+            return
+        }
+        if (matchedId == prevProjectId) {
+            projectId = matchedId
+            return
+        }
         val env = environmentId
-        if (env == null) { projectId = id; return }
-        val from = ComposerDraftKey.NewThread(env, projectId)
-        val target = composerDrafts.get(ComposerDraftKey.NewThread(env, id))
+        if (env == null) { projectId = matchedId; return }
+        val target = composerDrafts.get(ComposerDraftKey.NewThread(env, matchedId))
         if (target != null) {
-            projectId = id
+            projectId = matchedId
             if (target.hasContent()) prompt = target.text
             state.models.indexOfFirst { it.instanceId == target.modelInstanceId && it.model == target.model }.takeIf { it >= 0 }?.let { modelIndex = it }
             target.runtimeMode?.let { chosenMode = it }
             chosenEffort = target.effort
             chosenFast = target.fastMode
             if (!target.hasContent() && prompt.isNotBlank()) {
-                persist()
-                val source = composerDrafts.get(from)
-                if (from.projectId in createdHere && source?.pendingLaunch == null && source != null) composerDrafts.clear(from)
+                persist(id = matchedId)
+                if (prevProjectId.isNotEmpty()) {
+                    val from = ComposerDraftKey.NewThread(env, prevProjectId)
+                    val source = composerDrafts.get(from)
+                    if (prevProjectId in createdHere && source?.pendingLaunch == null && source != null) composerDrafts.clear(from)
+                }
             }
         } else {
-            if (prompt.isNotBlank() && composerDrafts.move(from, ComposerDraftKey.NewThread(env, id), from.projectId !in createdHere)) createdHere = createdHere + id
-            projectId = id
+            if (prevProjectId.isNotEmpty() && prompt.isNotBlank()) {
+                val from = ComposerDraftKey.NewThread(env, prevProjectId)
+                if (composerDrafts.move(from, ComposerDraftKey.NewThread(env, matchedId), prevProjectId !in createdHere)) {
+                    createdHere = createdHere + matchedId
+                }
+            }
+            projectId = matchedId
         }
     }
-    val canStart = state.canLaunchThreads && !state.busy && selectedProject != null && model != null
+    val canStart = state.canLaunchThreads && !state.busy && !launchingProject && hasDirectory && model != null
     // Ctrl/Meta+Enter starts the thread exactly as the Start button does, under the same rule, once: a held key or a second press does nothing.
     var startedByKey by remember { mutableStateOf(false) }
     // The field edits a TextFieldValue that follows the prompt (as the message box does), so the key handler can see an IME composition.
     var promptEdit by remember { mutableStateOf(TextFieldValue(prompt, TextRange(prompt.length))) }
     val promptValue = if (promptEdit.text == prompt) promptEdit else TextFieldValue(prompt, TextRange(prompt.length))
 
-    val activity = remember(state.threads) { projectActivity(state.threads) }
-    val ordered = remember(state.projects, activity) { projectsByRecentActivity(state.projects, activity) }
-    val searchable = state.projects.size > RECENT_PROJECT_LIMIT
-    val searching = query.isNotBlank()
-    val filtered = remember(ordered, query) { searchProjects(ordered, query) }
-    val shown = when {
-        expanded || searching || filtered.size <= RECENT_PROJECT_LIMIT -> filtered
-        else -> {
-            val head = filtered.take(RECENT_PROJECT_LIMIT)
-            val selected = filtered.firstOrNull { it.id == projectId }
-            if (selected == null || selected in head) head else filtered.take(RECENT_PROJECT_LIMIT - 1) + selected
+    val defaultCreateError = tr("Could not add this working directory as a project.", "无法将该工作目录创建为项目。")
+    fun launchThread() {
+        val chosenModel = model ?: return
+        if (!canStart) return
+        val existing = matchedProject
+        if (existing != null) {
+            start(ThreadDraft(existing.id, chosenModel, mode, modelOptions = chosenModel.validOptions(explicitOptions)), prompt)
+            return
+        }
+        val ensureProject = extras.onEnsureProjectForDirectory
+        if (ensureProject == null) {
+            launchError = defaultCreateError
+            startedByKey = false
+            return
+        }
+        launchingProject = true
+        launchError = null
+        val targetDir = selectedDirectory.trim()
+        val shouldCreateMissing = createIfMissing
+        val options = chosenModel.validOptions(explicitOptions)
+        scope.launch {
+            val result = ensureProject(targetDir, shouldCreateMissing)
+            launchingProject = false
+            result.onSuccess { created ->
+                projectId = created.id
+                selectedDirectory = created.path
+                start(ThreadDraft(created.id, chosenModel, mode, modelOptions = options), prompt)
+            }.onFailure { err ->
+                startedByKey = false
+                launchError = err.message?.takeIf { it.isNotBlank() } ?: defaultCreateError
+            }
         }
     }
-    val hidden = filtered.size - shown.size
+
+    val activity = remember(state.threads) { projectActivity(state.threads) }
     val fixedClock = LocalFixedClock.current
     val now = remember { fixedClock ?: System.currentTimeMillis() }
 
-    // The layout pieces are shared by the one-column body (phone sheet, 520dp dialog) and the two-pane body (640dp dialog).
+    // The layout pieces are shared by the one-column body (phone sheet, 520dp dialog) and the two-pane body (720dp dialog).
     val titleRow: @Composable () -> Unit = {
         Row(Modifier.padding(start = 4.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(tr("New thread", "新建对话"), style = MaterialTheme.typography.headlineSmall, color = c.text, modifier = Modifier.weight(1f))
             TfIconButton(TfIcons.Close, tr("Close", "关闭"), dismiss, Modifier.size(48.dp), tint = c.text)
         }
     }
-    val projectPicker: @Composable () -> Unit = {
-        Row(Modifier.fillMaxWidth().padding(start = 4.dp).heightIn(min = 36.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(tr("PROJECT", "项目"), style = TrefoilType.section, color = c.muted, modifier = Modifier.weight(1f))
+    val directoryPicker: @Composable () -> Unit = {
+        Row(Modifier.fillMaxWidth().padding(start = 4.dp).heightIn(min = 32.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(tr("WORKING DIRECTORY", "工作目录"), style = TrefoilType.section, color = c.muted, modifier = Modifier.weight(1f))
         }
         AnimatedContent(
-            selectedProject.takeIf { collapsed }, label = "projectPicker",
+            selectedDirectory.takeIf { collapsed }, label = "directoryPicker",
             transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(100)) using SizeTransform(clip = false) },
         ) { target ->
-            if (target != null) SelectedProjectPill(target) { pickerCollapsed = false; userExpanded = true }
-            else Column {
-                val searchProjectsLabel = tr("Search projects", "搜索项目")
-                if (searchable) OutlinedTextField(query, { query = it }, singleLine = true, placeholder = { Text(searchProjectsLabel) }, shape = TfFieldShape, colors = tfFieldColors(),
-                    leadingIcon = { Icon(TfIcons.Search, null, Modifier.size(18.dp), tint = c.muted) },
-                    trailingIcon = { if (query.isNotEmpty()) TfIconButton(TfIcons.Close, tr("Clear search", "清除搜索"), { query = "" }, iconSize = 18.dp, tint = c.muted) },
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { filtered.firstOrNull()?.takeIf { searching }?.let { pickProject(it.id); collapsePicker() } }),
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp).semantics { contentDescription = searchProjectsLabel })
-                if (state.projects.isEmpty()) Text(tr("No projects reported by this environment.", "当前环境未报告任何项目。"), style = TrefoilType.preview, color = c.muted, modifier = Modifier.padding(start = 4.dp, top = 6.dp))
-                else if (filtered.isEmpty()) Text(tr("No projects match \"${query.trim()}\".", "没有匹配“${query.trim()}”的项目。"), style = TrefoilType.preview, color = c.muted, modifier = Modifier.padding(start = 4.dp, top = 6.dp))
-                Column(Modifier.padding(top = 2.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    shown.forEach { project ->
-                        ProjectRow(project, project.id == projectId, activity[project.id]?.let { relativeThreadTime(java.time.Instant.ofEpochMilli(it).toString(), now) }) { pickProject(project.id); collapsePicker() }
-                    }
-                    if (hidden > 0) {
-                        val showAllLabel = tr("Show all ${filtered.size} projects", "显示全部 ${filtered.size} 个项目")
-                        Row(
-                            Modifier.fillMaxWidth().height(44.dp).clip(RoundedCornerShape(12.dp)).focusRing().handPointer().clickable(role = Role.Button, onClickLabel = tr("Show all projects", "显示全部项目"), onClick = { expanded = true })
-                                .semantics(mergeDescendants = true) { contentDescription = showAllLabel }.padding(horizontal = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Text(showAllLabel, style = TrefoilType.meta.copy(fontSize = 14.sp), color = c.accent, modifier = Modifier.weight(1f))
-                            Icon(TfIcons.ChevronDown, null, Modifier.size(16.dp), tint = c.accent)
-                        }
-                    }
-                }
+            if (target != null) {
+                SelectedDirectoryPill(target, matchedProject) { pickerCollapsed = false }
+            } else {
+                WorkingDirectoryPicker(
+                    projects = state.projects,
+                    activity = activity,
+                    now = now,
+                    selectedDirectory = selectedDirectory,
+                    createIfMissing = createIfMissing,
+                    onCreateIfMissingChange = { createIfMissing = it },
+                    onSelectDirectory = { path, id -> pickDirectory(path, id); collapsePicker() },
+                    onBrowseFilesystem = extras.onBrowseFilesystem,
+                    compactColumn = false,
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                )
             }
         }
     }
 
-    // Two panes show every project at once, so there is nothing to collapse and a pick or a focus change keeps the search.
-    val projectColumn: @Composable () -> Unit = {
-        Column(Modifier.width(NEW_THREAD_PROJECT_COLUMN_WIDTH).fillMaxHeight().background(c.rail)) {
-            Text(tr("PROJECT", "项目"), style = TrefoilType.section, color = c.muted, modifier = Modifier.padding(start = 20.dp, end = 16.dp, top = 20.dp, bottom = 8.dp))
-            // The 216dp column is too narrow for "Search projects" next to the icon: the shorter hint stays on one line (the accessible name is unchanged).
-            val searchProjectsLabel = tr("Search projects", "搜索项目")
-            if (state.projects.size > 1) OutlinedTextField(query, { query = it }, singleLine = true, placeholder = { Text(tr("Search", "搜索"), maxLines = 1) }, shape = TfFieldShape, colors = tfFieldColors(),
-                leadingIcon = { Icon(TfIcons.Search, null, Modifier.size(18.dp), tint = c.muted) },
-                trailingIcon = { if (query.isNotEmpty()) TfIconButton(TfIcons.Close, tr("Clear search", "清除搜索"), { query = "" }, iconSize = 18.dp, tint = c.muted) },
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { filtered.firstOrNull()?.takeIf { searching }?.let { pickProject(it.id) } }),
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 6.dp).semantics { contentDescription = searchProjectsLabel })
-            Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 8.dp, end = 8.dp, top = 2.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                if (state.projects.isEmpty()) Text(tr("No projects reported by this environment.", "当前环境未报告任何项目。"), style = TrefoilType.preview, color = c.muted, modifier = Modifier.padding(start = 12.dp, top = 6.dp))
-                else if (filtered.isEmpty()) Text(tr("No projects match \"${query.trim()}\".", "没有匹配“${query.trim()}”的项目。"), style = TrefoilType.preview, color = c.muted, modifier = Modifier.padding(start = 12.dp, top = 6.dp))
-                filtered.forEach { project -> ProjectRow(project, project.id == projectId, activity[project.id]?.let { relativeThreadTime(java.time.Instant.ofEpochMilli(it).toString(), now) }) { pickProject(project.id) } }
-            }
+    // Two panes keep the working-directory browser open on the left while composing on the right.
+    val directoryColumn: @Composable () -> Unit = {
+        Column(Modifier.width(NEW_THREAD_DIRECTORY_COLUMN_WIDTH).fillMaxHeight().background(c.rail)) {
+            Text(tr("WORKING DIRECTORY", "工作目录"), style = TrefoilType.section, color = c.muted, modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 8.dp))
+            WorkingDirectoryPicker(
+                projects = state.projects,
+                activity = activity,
+                now = now,
+                selectedDirectory = selectedDirectory,
+                createIfMissing = createIfMissing,
+                onCreateIfMissingChange = { createIfMissing = it },
+                onSelectDirectory = { path, id -> pickDirectory(path, id) },
+                onBrowseFilesystem = extras.onBrowseFilesystem,
+                compactColumn = true,
+                modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp).padding(bottom = 10.dp),
+            )
         }
     }
 
     val editor: @Composable (Dp, Boolean) -> Unit = { top, collapsesPicker ->
         Column(Modifier.padding(top = top).fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(c.s1).border(1.dp, c.line, RoundedCornerShape(24.dp))) {
             TextField(
-                promptValue, { promptEdit = it; if (it.text != prompt) { prompt = it.text; touched = true; persist(text = it.text) } }, Modifier.fillMaxWidth().heightIn(min = 140.dp).onFocusChanged { if (it.isFocused && collapsesPicker && selectedProject != null) collapsePicker() }, minLines = 5, maxLines = 10, enabled = !state.busy && loaded,
+                promptValue, { promptEdit = it; if (it.text != prompt) { prompt = it.text; touched = true; persist(text = it.text) } }, Modifier.fillMaxWidth().heightIn(min = 140.dp).onFocusChanged { if (it.isFocused && collapsesPicker && hasDirectory) collapsePicker() }, minLines = 5, maxLines = 10, enabled = !state.busy && !launchingProject && loaded,
                 textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 17.sp, lineHeight = 24.sp),
                 placeholder = { Text(tr("What should the agent do?", "让代理帮你做什么？"), fontSize = 17.sp, lineHeight = 24.sp) },
                 colors = TextFieldDefaults.colors(
@@ -361,9 +390,15 @@ internal fun NewThreadSheetContent(
                 Spacer(Modifier.weight(1f))
                 val startLabel = tr("Start", "开始")
                 TfTooltip(startLabel) { FilledIconButton(
-                    onClick = { model?.let { start(ThreadDraft(projectId, it, mode, modelOptions = it.validOptions(explicitOptions)), prompt) } }, enabled = canStart, modifier = Modifier.size(48.dp).focusRing().handPointer(canStart),
+                    onClick = ::launchThread, enabled = canStart, modifier = Modifier.size(48.dp).focusRing().handPointer(canStart),
                     colors = IconButtonDefaults.filledIconButtonColors(containerColor = c.accent, contentColor = c.onAccent, disabledContainerColor = c.accent.copy(alpha = .35f), disabledContentColor = c.onAccent.copy(alpha = .7f)),
-                ) { Icon(TfIcons.Send, startLabel) } }
+                ) {
+                    if (launchingProject) {
+                        CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = c.onAccent)
+                    } else {
+                        Icon(TfIcons.Send, startLabel)
+                    }
+                } }
             }
         }
 
@@ -406,25 +441,33 @@ internal fun NewThreadSheetContent(
                 }
             }
         }
+        if (launchError != null) {
+            Text(launchError.orEmpty(), style = TrefoilType.meta, color = c.red, modifier = Modifier.padding(start = 4.dp, top = 10.dp))
+        }
         if (state.models.isEmpty() && !modelPickerLoading(state.models, state.connection)) Text(tr("No models reported by this environment. Reconnect to refresh configuration.", "当前环境未报告任何模型，请重连以刷新配置。"), style = TrefoilType.meta, color = c.muted, modifier = Modifier.padding(start = 4.dp, top = 10.dp))
-        Text(tr("Workspace uses the server default.", "工作区将使用服务端默认配置。"), style = TrefoilType.meta, color = c.muted, modifier = Modifier.padding(start = 4.dp, top = 10.dp))
+        val directoryStatus = when {
+            !hasDirectory -> tr("Choose a working directory first — it becomes the project for this thread.", "请先选择一个工作目录，该目录将自动作为本次对话的项目。")
+            matchedProject != null -> tr("Project: ${matchedProject.title} (${shortProjectPath(matchedProject.path).ifEmpty { matchedProject.path }})", "将使用已有项目：${matchedProject.title}（${shortProjectPath(matchedProject.path).ifEmpty { matchedProject.path }}）")
+            else -> tr("Starting will add \"${workspaceDirectoryTitle(selectedDirectory)}\" as a project.", "点击开始后将自动把“${workspaceDirectoryTitle(selectedDirectory)}”设为项目。")
+        }
+        Text(directoryStatus, style = TrefoilType.meta, color = c.muted, modifier = Modifier.padding(start = 4.dp, top = 10.dp))
     }
 
-    // The container's own width picks the layout: the 640dp dialog is two panes, the 520dp dialog and the phone sheet one column.
+    // The container's own width picks the layout: the 720dp dialog is two panes, the 520dp dialog and the phone sheet one column.
     BoxWithConstraints(modifier.fillMaxWidth().onPreviewKeyEvent { event ->
         if (!isStartThreadChord(event)) return@onPreviewKeyEvent false
         // While the IME composes, the key belongs to it (the message box does the same): starting now would send half-composed text.
         if (promptValue.composition != null) return@onPreviewKeyEvent false
         if (event.type == KeyEventType.KeyDown && platformKeyRepeatCount(event.nativeKeyEvent) == 0 && canStart && !startedByKey) {
             startedByKey = true
-            model?.let { start(ThreadDraft(projectId, it, mode, modelOptions = it.validOptions(explicitOptions)), prompt) }
+            launchThread()
         }
         true
     }) {
         if (maxWidth >= AdaptiveSpec.DialogNewThreadWidth.dp) {
             val height = if (constraints.hasBoundedHeight) minOf(maxHeight, NEW_THREAD_TWO_PANE_HEIGHT) else NEW_THREAD_TWO_PANE_HEIGHT
             Row(Modifier.fillMaxWidth().height(height)) {
-                projectColumn()
+                directoryColumn()
                 VerticalDivider(color = c.line)
                 Column(Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 20.dp)) {
                     titleRow()
@@ -433,8 +476,8 @@ internal fun NewThreadSheetContent(
             }
         } else Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 20.dp)) {
             titleRow()
-            projectPicker()
-            editor(20.dp, true)
+            directoryPicker()
+            editor(16.dp, true)
         }
         // Outside the layout branches so the picker keeps its place when the dialog crosses 840dp; it is a window of its own.
         if (modelMenu) ModelPickerSheet(
@@ -452,26 +495,9 @@ internal fun NewThreadSheetContent(
     }
 }
 
-@Composable
-private fun SelectedProjectPill(project: Project, onClick: () -> Unit) {
-    val c = Tf.colors
-    val shape = RoundedCornerShape(14.dp)
-    val projectDesc = tr("Project: ${project.title}", "项目：${project.title}")
-    Row(
-        Modifier.padding(top = 6.dp).height(40.dp).widthIn(max = 320.dp).clip(shape).border(1.dp, c.line, shape)
-            .focusRing().handPointer().clickable(onClickLabel = tr("Change project", "更换项目"), role = Role.Button, onClick = onClick).semantics(mergeDescendants = true) { contentDescription = projectDesc }
-            .padding(start = 8.dp, end = 12.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        ProjectTile(project.title, size = 24.dp, key = project.id)
-        Text(project.title, style = TrefoilType.meta.copy(fontSize = 14.sp), color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-        Icon(TfIcons.ChevronDown, null, Modifier.size(14.dp), tint = c.muted)
-    }
-}
-
 /** One project in the picker: tile, title, and when it was last active plus where it lives. */
 @Composable
-private fun ProjectRow(project: Project, selected: Boolean, lastActive: String?, onClick: () -> Unit) {
+internal fun ProjectRow(project: Project, selected: Boolean, lastActive: String?, onClick: () -> Unit) {
     val c = Tf.colors
     val shape = RoundedCornerShape(12.dp)
     val detail = listOfNotNull(lastActive?.takeIf { it.isNotEmpty() }, shortProjectPath(project.path).takeIf { it.isNotEmpty() && it != project.title }).joinToString(" · ")

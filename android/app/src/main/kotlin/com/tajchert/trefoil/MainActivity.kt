@@ -313,6 +313,8 @@ class MainActivity : ComponentActivity() {
                     onEditQueuedMessage = model::editQueued,
                     onSearchProjectEntries = model::searchProjectEntries,
                     onSearchThreadMessages = model::searchThreadMessages,
+                    onBrowseFilesystem = model::browseFilesystem,
+                    onEnsureProjectForDirectory = model::ensureProjectForDirectory,
                 )
             }
             val appearance by model.appearance.collectAsStateWithLifecycle()
@@ -349,7 +351,7 @@ class MainActivity : ComponentActivity() {
                     onRunStorageCleanup = model::runStorageCleanup,
                     providerActionBusy = providerActionBusy,
                     settingsNotice = settingsNotice,
-                    appVersionLabel = "v0.28.0-custom.35",
+                    appVersionLabel = "v0.28.0-custom.36",
                 )
             }
             ProvideWindowFold {
