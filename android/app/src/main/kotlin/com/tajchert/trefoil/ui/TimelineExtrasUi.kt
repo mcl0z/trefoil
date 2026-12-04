@@ -4,10 +4,19 @@
 package com.tajchert.trefoil.ui
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,6 +31,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
@@ -43,12 +53,16 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -58,6 +72,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.tajchert.trefoil.core.model.CompactionInfo
 import com.tajchert.trefoil.core.model.ContextHandoffInfo
+import com.tajchert.trefoil.core.model.ConversationMessage
+import com.tajchert.trefoil.core.model.ConversationRun
 import com.tajchert.trefoil.core.model.LiveCommandOutput
 import com.tajchert.trefoil.core.model.StructuredFailure
 import com.tajchert.trefoil.core.model.ThreadJumpInfo
@@ -77,11 +93,156 @@ import kotlinx.coroutines.launch
 /** Active conversation thread id for leaf composables (e.g. live command output streaming). */
 internal val LocalActiveThreadId = staticCompositionLocalOf<String?> { null }
 
-/* ---------- 1. TodoListCard ---------- */
+/* ---------- 1. Docked Todo Progress Bar & TodoListCard ---------- */
 
+private fun TodoStep.isRunningStatus(): Boolean =
+    status == "running" || status == "in_progress" || status == "inProgress"
+
+private fun TodoListItem.focusSummary(): String {
+    val running = steps.firstOrNull { it.isRunningStatus() }
+    if (running != null) return l10n("In progress: ${running.text}", "进行中：${running.text}")
+    val next = steps.firstOrNull { it.status != "completed" }
+    if (next != null) return l10n("Next: ${next.text}", "下一步：${next.text}")
+    return l10n("All steps completed", "全部步骤已完成")
+}
+
+/**
+ * Picks the latest `todo_list` activity to dock above the composer:
+ * - Prefers the latest `todo_list` belonging to the currently active run.
+ * - Otherwise picks the latest `todo_list` in the thread while it still has unfinished steps,
+ *   or while it belongs to the latest turn (no newer user message after it).
+ */
+internal fun resolveDockedTodoActivity(
+    activities: List<ToolActivity>,
+    messages: List<ConversationMessage>,
+    activeRunId: String?,
+    runs: List<ConversationRun>,
+): ToolActivity? {
+    val todoActivities = activities.filter { it.todoList != null && it.todoList!!.steps.isNotEmpty() }
+    if (todoActivities.isEmpty()) return null
+    val ordered = todoActivities.sortedWith(
+        compareBy<ToolActivity>({ it.ordinal ?: Int.MAX_VALUE }, { todoActivities.indexOf(it) }),
+    )
+    if (activeRunId != null) {
+        val activeTodo = ordered.lastOrNull { it.runId == activeRunId }
+        if (activeTodo != null) return activeTodo
+    }
+    val latest = ordered.last()
+    val todo = latest.todoList ?: return null
+    val allDone = todo.steps.all { it.status == "completed" }
+    if (!allDone) return latest
+
+    // When all steps are completed, keep docked only for the latest turn so older finished plans retire automatically.
+    val latestRunId = runs.maxByOrNull { it.ordinal ?: Int.MIN_VALUE }?.id
+    if (latest.runId != null && latestRunId != null && latest.runId == latestRunId) return latest
+    val latestTodoOrdinal = latest.ordinal
+    if (latestTodoOrdinal != null) {
+        val hasNewerUserMessage = messages.any { msg ->
+            msg.role == "user" && (msg.ordinal ?: Int.MIN_VALUE) > latestTodoOrdinal
+        }
+        if (!hasNewerUserMessage) return latest
+    }
+    return null
+}
+
+/**
+ * Suppresses redundant `todo_list` cards in the timeline:
+ * - Every `todo_list` belonging to the same plan or run currently shown in the docked bar.
+ * - Earlier superseded snapshots of the same `planId` in historical turns (only the final snapshot stays).
+ */
+internal fun suppressedTodoActivityIds(
+    activities: List<ToolActivity>,
+    dockedTodo: ToolActivity?,
+): Set<String> {
+    val todoActivities = activities.filter { it.todoList != null }
+    if (todoActivities.isEmpty()) return emptySet()
+    val suppressed = mutableSetOf<String>()
+    if (dockedTodo != null) {
+        val dockedPlanId = dockedTodo.todoList?.planId
+        val dockedRunId = dockedTodo.runId
+        for (item in todoActivities) {
+            if (item.id == dockedTodo.id ||
+                (dockedPlanId != null && item.todoList?.planId == dockedPlanId) ||
+                (dockedRunId != null && item.runId == dockedRunId)
+            ) {
+                suppressed += item.id
+            }
+        }
+    }
+    val remainingByPlan = todoActivities
+        .filter { it.id !in suppressed }
+        .groupBy { it.todoList?.planId ?: it.id }
+    for ((_, group) in remainingByPlan) {
+        if (group.size > 1) {
+            val keeper = group.maxWithOrNull(
+                compareBy<ToolActivity>({ it.ordinal ?: Int.MIN_VALUE }, { activities.indexOf(it) }),
+            )
+            group.forEach { if (it.id != keeper?.id) suppressed += it.id }
+        }
+    }
+    return suppressed
+}
+
+/**
+ * Compact pill perched on the top composer border whenever the docked task progress bar is tucked behind the composer.
+ * Matches `ComposerAgentsPill` height (20dp), shape, and surface elevation.
+ */
 @Composable
-internal fun TodoListCard(
+internal fun ComposerTodoPill(
     todoList: TodoListItem,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val c = Tf.colors
+    val totalCount = todoList.steps.size
+    val completedCount = todoList.steps.count { it.status == "completed" }
+    val allDone = totalCount > 0 && completedCount == totalCount
+    val label = tr("Show task progress ($completedCount/$totalCount)", "展开任务进度 ($completedCount/$totalCount)")
+    Surface(
+        modifier = modifier
+            .testTag("composer-todo-pill")
+            .focusRing(CircleShape)
+            .handPointer()
+            .clip(CircleShape)
+            .clickable(role = Role.Button, onClickLabel = label, onClick = onClick)
+            .semantics(mergeDescendants = true) { contentDescription = label },
+        shape = CircleShape,
+        color = c.s2,
+        contentColor = c.text,
+        border = BorderStroke(1.dp, c.line),
+        shadowElevation = 1.dp,
+    ) {
+        Row(
+            modifier = Modifier.height(20.dp).padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Icon(
+                imageVector = if (allDone) TfIcons.Check else TfIcons.Checklist,
+                contentDescription = null,
+                modifier = Modifier.size(11.dp),
+                tint = if (allDone) c.green else c.accent,
+            )
+            Text(
+                text = "$completedCount/$totalCount",
+                style = TrefoilType.mono.copy(fontSize = 11.sp, lineHeight = 14.sp),
+                color = if (allDone) c.green else c.text,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+/**
+ * Docked task progress bar riding right above the composer (in the layer behind it):
+ * - Collapsed by default into a compact single-line capsule (`done/total · Next/In progress: ...`, mini progress bar, expand/tuck arrows).
+ * - Tapping expands upward in place into a bounded scrollable checklist while keeping the header pinned at top.
+ * - Tapping the downward tuck button or dragging downward tucks the bar smoothly behind the composer into [ComposerTodoPill].
+ */
+@Composable
+internal fun DockedTodoProgressBar(
+    todoList: TodoListItem,
+    onTuck: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val c = Tf.colors
@@ -91,7 +252,191 @@ internal fun TodoListCard(
     val totalCount = steps.size
     val completedCount = steps.count { it.status == "completed" }
     val allDone = totalCount > 0 && completedCount == totalCount
-    var expanded by rememberSaveable(todoList.planId) { mutableStateOf(true) }
+    val progressTarget = if (totalCount > 0) completedCount.toFloat() / totalCount.toFloat() else 0f
+    val animatedProgress by animateFloatAsState(
+        targetValue = progressTarget,
+        animationSpec = tween(durationMillis = if (animationsOff) 0 else 240),
+        label = "docked-todo-progress",
+    )
+    var expanded by rememberSaveable(todoList.planId) { mutableStateOf(false) }
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (expanded) 0f else 180f,
+        animationSpec = tween(durationMillis = if (animationsOff) 0 else 180),
+        label = "docked-todo-chevron",
+    )
+    val summary = remember(steps, isChineseLocale()) { todoList.focusSummary() }
+    val toggleLabel = if (expanded) tr("Collapse task progress", "收起任务进度") else tr("Expand task progress", "展开任务进度")
+    val tuckLabel = tr("Hide behind composer", "折叠到输入框后面")
+    val stateDesc = if (expanded) tr("Expanded", "已展开") else tr("Collapsed", "已收起")
+    val shape = RoundedCornerShape(if (expanded) 16.dp else 18.dp)
+
+    val swipeModifier = Modifier.pointerInput(todoList.planId, expanded, onTuck) {
+        var accumulatedDrag = 0f
+        var consumed = false
+        detectVerticalDragGestures(
+            onDragStart = {
+                accumulatedDrag = 0f
+                consumed = false
+            },
+            onVerticalDrag = { _, dragAmount ->
+                accumulatedDrag += dragAmount
+                if (!consumed && accumulatedDrag > 24.dp.toPx()) {
+                    consumed = true
+                    if (expanded) expanded = false else onTuck?.invoke()
+                } else if (!consumed && accumulatedDrag < -24.dp.toPx() && !expanded) {
+                    consumed = true
+                    expanded = true
+                }
+            },
+        )
+    }
+
+    Surface(
+        modifier = modifier.fillMaxWidth().testTag("docked-todo-bar:${todoList.planId}"),
+        shape = shape,
+        color = c.s1,
+        contentColor = c.text,
+        border = BorderStroke(1.dp, if (expanded) c.accent.copy(alpha = 0.35f) else c.line),
+        shadowElevation = if (expanded) 3.dp else 1.dp,
+    ) {
+        Column(Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 40.dp)
+                    .then(swipeModifier)
+                    .focusRing(shape)
+                    .handPointer()
+                    .clickable(role = Role.Button, onClickLabel = toggleLabel) { expanded = !expanded }
+                    .semantics { stateDescription = stateDesc }
+                    .padding(start = 13.dp, end = 8.dp, top = 7.dp, bottom = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+            ) {
+                Icon(
+                    imageVector = if (allDone) TfIcons.Check else TfIcons.Checklist,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                    tint = if (allDone) c.green else c.accent,
+                )
+                Text(
+                    text = "$completedCount/$totalCount",
+                    style = TrefoilType.mono.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
+                    color = if (allDone) c.green else c.text,
+                    maxLines = 1,
+                )
+                Text(
+                    text = "·",
+                    style = TrefoilType.meta,
+                    color = c.muted.copy(alpha = 0.7f),
+                )
+                Text(
+                    text = summary,
+                    style = TrefoilType.meta.copy(color = if (allDone) c.muted else c.text.copy(alpha = 0.92f)),
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                // Mini horizontal progress pill
+                Box(
+                    modifier = Modifier
+                        .width(24.dp)
+                        .height(3.5.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(c.s3),
+                ) {
+                    if (animatedProgress > 0f) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .fillMaxWidth(animatedProgress.coerceIn(0f, 1f))
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(if (allDone) c.green else c.accent),
+                        )
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .size(26.dp)
+                        .clip(CircleShape)
+                        .clickable(role = Role.Button, onClickLabel = toggleLabel) { expanded = !expanded }
+                        .handPointer(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = TfIcons.ChevronDown,
+                        contentDescription = toggleLabel,
+                        modifier = Modifier.size(15.dp).rotate(chevronRotation),
+                        tint = c.muted,
+                    )
+                }
+                if (onTuck != null && !expanded) {
+                    Box(
+                        modifier = Modifier
+                            .size(26.dp)
+                            .clip(CircleShape)
+                            .clickable(role = Role.Button, onClickLabel = tuckLabel) { onTuck() }
+                            .handPointer()
+                            .testTag("docked-todo-tuck:${todoList.planId}"),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = TfIcons.ChevronDown,
+                            contentDescription = tuckLabel,
+                            modifier = Modifier.size(15.dp),
+                            tint = c.muted.copy(alpha = 0.78f),
+                        )
+                    }
+                }
+            }
+
+            AnimatedVisibility(
+                visible = expanded,
+                enter = if (animationsOff) fadeIn(tween(0)) else expandVertically(tween(200), expandFrom = Alignment.Bottom) + fadeIn(tween(150)),
+                exit = if (animationsOff) fadeOut(tween(0)) else shrinkVertically(tween(160), shrinkTowards = Alignment.Bottom) + fadeOut(tween(110)),
+            ) {
+                val scrollState = rememberScrollState()
+                Column(Modifier.fillMaxWidth()) {
+                    HorizontalDivider(color = c.line.copy(alpha = 0.8f))
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 250.dp)
+                            .verticalScroll(scrollState)
+                            .padding(horizontal = 14.dp, vertical = 11.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        if (explanation != null) {
+                            Text(
+                                text = explanation,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = c.muted,
+                            )
+                        }
+                        steps.forEach { step ->
+                            TodoStepRow(step = step, animationsOff = animationsOff, emphasizedStyle = true)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun TodoListCard(
+    todoList: TodoListItem,
+    modifier: Modifier = Modifier,
+    initiallyExpanded: Boolean = false,
+) {
+    val c = Tf.colors
+    val animationsOff = rememberAnimationsOff()
+    val steps = todoList.steps
+    val explanation = todoList.explanation?.trim()?.takeIf { it.isNotEmpty() }
+    val totalCount = steps.size
+    val completedCount = steps.count { it.status == "completed" }
+    val allDone = totalCount > 0 && completedCount == totalCount
+    var expanded by rememberSaveable(todoList.planId) { mutableStateOf(initiallyExpanded) }
     val toggleLabel = if (expanded) tr("Collapse plan steps", "折叠任务进度") else tr("Expand plan steps", "展开任务进度")
     val stateDesc = if (expanded) tr("Expanded", "已展开") else tr("Collapsed", "已折叠")
     val cardShape = RoundedCornerShape(14.dp)
@@ -111,12 +456,12 @@ internal fun TodoListCard(
                     .handPointer()
                     .clickable(role = Role.Button, onClickLabel = toggleLabel) { expanded = !expanded }
                     .semantics { stateDescription = stateDesc }
-                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Icon(
-                    imageVector = if (allDone) TfIcons.Check else TfIcons.Settled,
+                    imageVector = if (allDone) TfIcons.Check else TfIcons.Checklist,
                     contentDescription = null,
                     modifier = Modifier.size(15.dp),
                     tint = if (allDone) c.green else c.accent,
@@ -162,9 +507,9 @@ internal fun TodoListCard(
                             color = c.muted,
                         )
                     }
-                    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         steps.forEach { step ->
-                            TodoStepRow(step = step, animationsOff = animationsOff)
+                            TodoStepRow(step = step, animationsOff = animationsOff, emphasizedStyle = false)
                         }
                     }
                 }
@@ -174,32 +519,48 @@ internal fun TodoListCard(
 }
 
 @Composable
-private fun TodoStepRow(step: TodoStep, animationsOff: Boolean) {
+private fun TodoStepRow(step: TodoStep, animationsOff: Boolean, emphasizedStyle: Boolean) {
     val c = Tf.colors
-    val status = step.status
-    val isCompleted = status == "completed"
-    val isRunning = status == "running" || status == "in_progress" || status == "inProgress"
+    val isCompleted = step.status == "completed"
+    val isRunning = step.isRunningStatus()
     val durationMs = step.durationMs
 
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.Top,
-        horizontalArrangement = Arrangement.spacedBy(9.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Box(
-            modifier = Modifier.padding(top = 2.dp).size(15.dp),
+            modifier = Modifier.padding(top = 2.dp).size(16.dp),
             contentAlignment = Alignment.Center,
         ) {
             when {
                 isCompleted -> Icon(TfIcons.Check, null, Modifier.size(14.dp), tint = c.green)
-                isRunning -> WorkingSpinner(size = 13.dp, color = c.accent, animated = !animationsOff)
+                isRunning -> {
+                    if (emphasizedStyle) {
+                        val accentColor = c.accent
+                        Canvas(Modifier.size(14.dp)) {
+                            drawCircle(
+                                color = accentColor,
+                                radius = size.minDimension / 2f - 1.dp.toPx(),
+                                style = Stroke(width = 1.6.dp.toPx()),
+                            )
+                            drawCircle(
+                                color = accentColor,
+                                radius = size.minDimension * 0.22f,
+                            )
+                        }
+                    } else {
+                        WorkingSpinner(size = 13.dp, color = c.accent, animated = !animationsOff)
+                    }
+                }
                 else -> {
                     val ringColor = c.muted.copy(alpha = 0.55f)
-                    Canvas(Modifier.size(10.dp)) {
+                    Canvas(Modifier.size(12.dp)) {
                         drawCircle(
                             color = ringColor,
                             radius = size.minDimension / 2f - 1.dp.toPx(),
-                            style = Stroke(width = 1.4.dp.toPx()),
+                            style = Stroke(width = 1.3.dp.toPx()),
                         )
                     }
                 }
@@ -208,13 +569,13 @@ private fun TodoStepRow(step: TodoStep, animationsOff: Boolean) {
         Text(
             text = step.text,
             modifier = Modifier.weight(1f),
-            style = MaterialTheme.typography.bodySmall.copy(
+            style = (if (emphasizedStyle) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodySmall).copy(
                 fontWeight = if (isRunning) FontWeight.SemiBold else FontWeight.Normal,
             ),
             color = when {
                 isRunning -> c.text
-                isCompleted -> c.muted
-                else -> c.muted.copy(alpha = 0.82f)
+                isCompleted -> c.muted.copy(alpha = 0.78f)
+                else -> c.text.copy(alpha = if (emphasizedStyle) 0.85f else 0.78f)
             },
         )
         if (durationMs != null && durationMs > 0L && isCompleted) {
@@ -222,7 +583,7 @@ private fun TodoStepRow(step: TodoStep, animationsOff: Boolean) {
                 text = workDuration(durationMs),
                 style = TrefoilType.mono.copy(fontSize = 11.sp),
                 color = c.muted.copy(alpha = 0.75f),
-                modifier = Modifier.padding(top = 1.dp),
+                modifier = Modifier.padding(top = 2.dp),
             )
         }
     }

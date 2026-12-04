@@ -337,7 +337,7 @@ class MainActivity : ComponentActivity() {
                     onRunStorageCleanup = model::runStorageCleanup,
                     providerActionBusy = providerActionBusy,
                     settingsNotice = settingsNotice,
-                    appVersionLabel = "v0.28.0-custom.28",
+                    appVersionLabel = "v0.28.0-custom.29",
                 )
             }
             ProvideWindowFold { CompositionLocalProvider(LocalMcpSignIn provides mcpSignInUi, LocalConversationExtras provides conversationExtrasUi) { TrefoilApp(

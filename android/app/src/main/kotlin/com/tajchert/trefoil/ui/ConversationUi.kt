@@ -102,6 +102,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.tajchert.trefoil.core.model.*
 import com.tajchert.trefoil.core.session.ComposerDraftKey
 import com.tajchert.trefoil.core.session.ComposerDraftStore
@@ -380,9 +381,18 @@ internal fun Conversation(
     // Identical consecutive errors do not retrigger the effect above, so every failed send also emits here.
     LaunchedEffect(sendFailed) { sendFailed.collect { if (submissionId == null) submitted = null } }
     val foldMemo = LocalTimelineFoldMemo.current
-    val entries = remember(state.selectedThreadId, state.messages, state.activities, state.activeRunId, state.runs) {
-        foldMemo?.fold(state.selectedThreadId, state.messages, state.activities, state.activeRunId, state.runs)
-            ?: foldConversationTimeline(conversationTimeline(state.messages, state.activities), state.activeRunId, state.runs)
+    val dockedTodo = remember(draft, state.activities, state.messages, state.activeRunId, state.runs) {
+        if (draft != null) null else resolveDockedTodoActivity(state.activities, state.messages, state.activeRunId, state.runs)
+    }
+    val suppressedTodoIds = remember(state.activities, dockedTodo) {
+        suppressedTodoActivityIds(state.activities, dockedTodo)
+    }
+    val timelineActivities = remember(state.activities, suppressedTodoIds) {
+        if (suppressedTodoIds.isEmpty()) state.activities else state.activities.filterNot { it.id in suppressedTodoIds }
+    }
+    val entries = remember(state.selectedThreadId, state.messages, timelineActivities, state.activeRunId, state.runs) {
+        foldMemo?.fold(state.selectedThreadId, state.messages, timelineActivities, state.activeRunId, state.runs)
+            ?: foldConversationTimeline(conversationTimeline(state.messages, timelineActivities), state.activeRunId, state.runs)
     }
     val seenEntryKeys = remember(state.environment?.id, composerKey) { entries.mapTo(mutableSetOf()) { it.key } }
     val hadInitialSnapshot = remember(state.environment?.id, composerKey) { booleanArrayOf(entries.isNotEmpty()) }
@@ -957,6 +967,8 @@ internal fun Conversation(
                             )
                         }
                     }
+                    val dockedTodoList = dockedTodo?.todoList
+                    var todoTucked by rememberSaveable(state.environment?.id, state.selectedThreadId, dockedTodoList?.planId) { mutableStateOf(false) }
                     AnimatedVisibility(
                         visible = !composerCollapsed,
                         enter = if (reducedMotion) EnterTransition.None else expandVertically(tween(260, easing = ComposerEmphasizedDecelerate), expandFrom = Alignment.Top) +
@@ -967,22 +979,45 @@ internal fun Conversation(
                             fadeOut(tween(120, easing = ComposerEmphasizedAccelerate)),
                     ) {
                         Column {
+                            if (draft == null && dockedTodoList != null) {
+                                AnimatedVisibility(
+                                    visible = !todoTucked || providerSubagent,
+                                    modifier = Modifier.zIndex(-1f),
+                                    enter = if (reducedMotion) EnterTransition.None else expandVertically(tween(220, easing = ComposerEmphasizedDecelerate), expandFrom = Alignment.Top) +
+                                        slideInVertically(tween(220, easing = ComposerEmphasizedDecelerate)) { it } +
+                                        fadeIn(tween(160)),
+                                    exit = if (reducedMotion) ExitTransition.None else shrinkVertically(tween(180, easing = ComposerEmphasizedAccelerate), shrinkTowards = Alignment.Top) +
+                                        slideOutVertically(tween(180, easing = ComposerEmphasizedAccelerate)) { it } +
+                                        fadeOut(tween(120)),
+                                ) {
+                                    ReadingDock(phoneHorizontal = 12.dp, top = 4.dp) {
+                                        DockedTodoProgressBar(
+                                            todoList = dockedTodoList,
+                                            onTuck = if (!providerSubagent) ({ todoTucked = true }) else null,
+                                        )
+                                    }
+                                }
+                            }
                             if (!providerSubagent && onOpenThread != null && sideChats.isNotEmpty()) ReadingDock(phoneHorizontal = 12.dp, top = 4.dp) { SideChatsRow(sideChats, onOpenThread, onDelete = deleteSideChat) }
                             if (providerSubagent) ReadOnlySubagentBar(thread!!, onOpenParent)
                             else {
                                 val composerRoster = remember(state.runs, state.subagents) { subagentRoster(state.runs, state.subagents) }
                                 val composerAgentsPill = remember(composerRoster) { subagentPill(composerRoster) }
-                                ConversationComposer(state, draft, text, ::editText, submitted != null || composerAttachments.uploading, stopPending, onSetRuntimeMode, onSetModel, onSetModelOption, onSetModelFavorite,
-                                    stop = interrupt, onSend = { mode -> submit(text, mode) }, canWriteNow = rawState.canWrite, queueBusy = stopKey(state.environment?.id, state.selectedThreadId) in queueOperationKeys, onCancelQueued = onCancelQueued, onSteerQueued = onSteerQueued, onResumeQueue = onResumeQueue, promptSuggestions = promptSuggestions,
-                                    sideInFlight = sideChat.inFlight, sideNotice = sideNotice, onStartSideChat = ::startSideChat, sendHeldNotice = WORKSPACE_MISSING_SEND_NOTICE.takeIf { workspaceHold },
-                                    pendingAttachments = pendingAttachments, uploadProgress = composerAttachments.uploadProgress, attachmentError = composerAttachments.error,
-                                    onAddAttachmentUris = { uris -> composerAttachments.onAddUris(attachmentKey, uris) },
-                                    onRemoveAttachment = { id -> composerAttachments.onRemove(attachmentKey, id) },
-                                    requestFocusOnExpand = pendingComposerFocus, onFocusRequestConsumed = { pendingComposerFocus = false },
-                                    activeWorkStartedAt = if (state.activeRunId != null && !turnEnded && draft == null) turnStartedAt else null,
-                                    agentsPill = if (draft == null && onOpenAgents != null) composerAgentsPill else null,
-                                    agentsRunning = (composerRoster?.liveCount ?: 0) > 0,
-                                    onOpenAgents = onOpenAgents)
+                                Box(Modifier.zIndex(1f)) {
+                                    ConversationComposer(state, draft, text, ::editText, submitted != null || composerAttachments.uploading, stopPending, onSetRuntimeMode, onSetModel, onSetModelOption, onSetModelFavorite,
+                                        stop = interrupt, onSend = { mode -> submit(text, mode) }, canWriteNow = rawState.canWrite, queueBusy = stopKey(state.environment?.id, state.selectedThreadId) in queueOperationKeys, onCancelQueued = onCancelQueued, onSteerQueued = onSteerQueued, onResumeQueue = onResumeQueue, promptSuggestions = promptSuggestions,
+                                        sideInFlight = sideChat.inFlight, sideNotice = sideNotice, onStartSideChat = ::startSideChat, sendHeldNotice = WORKSPACE_MISSING_SEND_NOTICE.takeIf { workspaceHold },
+                                        pendingAttachments = pendingAttachments, uploadProgress = composerAttachments.uploadProgress, attachmentError = composerAttachments.error,
+                                        onAddAttachmentUris = { uris -> composerAttachments.onAddUris(attachmentKey, uris) },
+                                        onRemoveAttachment = { id -> composerAttachments.onRemove(attachmentKey, id) },
+                                        requestFocusOnExpand = pendingComposerFocus, onFocusRequestConsumed = { pendingComposerFocus = false },
+                                        activeWorkStartedAt = if (state.activeRunId != null && !turnEnded && draft == null) turnStartedAt else null,
+                                        agentsPill = if (draft == null && onOpenAgents != null) composerAgentsPill else null,
+                                        agentsRunning = (composerRoster?.liveCount ?: 0) > 0,
+                                        onOpenAgents = onOpenAgents,
+                                        tuckedTodo = if (draft == null && todoTucked) dockedTodoList else null,
+                                        onUntuckTodo = { todoTucked = false })
+                                }
                             }
                         }
                     }
@@ -1104,6 +1139,8 @@ internal fun ConversationComposer(
     agentsPill: SubagentPill? = null,
     agentsRunning: Boolean = false,
     onOpenAgents: (() -> Unit)? = null,
+    tuckedTodo: TodoListItem? = null,
+    onUntuckTodo: (() -> Unit)? = null,
 ) {
     val c = Tf.colors
     val compactHeight = LocalCompactHeight.current
@@ -1280,13 +1317,16 @@ internal fun ConversationComposer(
         ComposerMentionHost(activeMentionTrigger, activeProjectPath, state.threads, state.selectedThreadId, ::selectMentionItem)
         val showWorkTimerPill = activeWorkStartedAt != null
         val showAgentsPill = agentsPill != null && onOpenAgents != null
-        val showAnyBorderPill = showWorkTimerPill || showAgentsPill
+        val showTodoPill = tuckedTodo != null && onUntuckTodo != null
+        val showAnyBorderPill = showWorkTimerPill || showAgentsPill || showTodoPill
         var lastWorkStartedAt by remember { mutableStateOf(activeWorkStartedAt) }
         if (activeWorkStartedAt != null) lastWorkStartedAt = activeWorkStartedAt
         var lastAgentsPill by remember { mutableStateOf(agentsPill) }
         if (agentsPill != null) lastAgentsPill = agentsPill
         var lastAgentsRunning by remember { mutableStateOf(agentsRunning) }
         if (agentsPill != null) lastAgentsRunning = agentsRunning
+        var lastTuckedTodo by remember { mutableStateOf(tuckedTodo) }
+        if (tuckedTodo != null) lastTuckedTodo = tuckedTodo
         val pillTopOverhang by animateDpAsState(
             targetValue = if (showAnyBorderPill) 10.dp else 0.dp,
             animationSpec = tween(if (reducedMotion) 0 else 180, easing = ComposerEmphasizedDecelerate),
@@ -1381,6 +1421,23 @@ internal fun ConversationComposer(
                             running = lastAgentsRunning,
                             onClick = openAction,
                             modifier = Modifier.padding(start = if (showWorkTimerPill) 6.dp else 0.dp),
+                        )
+                    }
+                }
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = showTodoPill,
+                    enter = if (reducedMotion) EnterTransition.None else fadeIn(tween(180, easing = ComposerEmphasizedDecelerate)) +
+                        scaleIn(spring(dampingRatio = 0.78f, stiffness = 480f), initialScale = 0.86f),
+                    exit = if (reducedMotion) ExitTransition.None else fadeOut(tween(120, easing = ComposerEmphasizedAccelerate)) +
+                        scaleOut(tween(130, easing = ComposerEmphasizedAccelerate), targetScale = 0.88f),
+                ) {
+                    val activeTodo = lastTuckedTodo
+                    val untuckAction = onUntuckTodo
+                    if (activeTodo != null && untuckAction != null) {
+                        ComposerTodoPill(
+                            todoList = activeTodo,
+                            onClick = untuckAction,
+                            modifier = Modifier.padding(start = if (showWorkTimerPill || showAgentsPill) 6.dp else 0.dp),
                         )
                     }
                 }
