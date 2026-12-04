@@ -1,16 +1,19 @@
 name: Build Dual Platform (Android + Windows Desktop)
 
 on:
+  push:
+    tags:
+      - "v*-custom.*"
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Optional existing GitHub Release tag (e.g. v0.28.0-custom.17) to attach built artifacts"
+        description: "Optional existing GitHub Release tag (e.g. v0.28.0-custom.32) to attach built artifacts"
         required: false
         default: ""
       build_android:
         description: "Build Android Release APK"
         type: boolean
-        default: true
+        default: false
       build_windows:
         description: "Build Windows Desktop (.zip portable + .msi installer)"
         type: boolean
@@ -18,7 +21,7 @@ on:
 
 jobs:
   android-apk:
-    if: ${{ inputs.build_android }}
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_android }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -41,7 +44,7 @@ jobs:
           path: android/app/build/outputs/apk/release/*.apk
 
   windows-desktop:
-    if: ${{ inputs.build_windows }}
+    if: ${{ github.event_name == 'push' || inputs.build_windows }}
     runs-on: windows-latest
     permissions:
       contents: write
@@ -74,13 +77,21 @@ jobs:
           path: |
             Trefoil-windows-x64-portable.zip
             Trefoil-windows-x64.msi
-      - name: Attach Windows builds to Release (if tag specified)
-        if: ${{ inputs.release_tag != '' }}
+      - name: Attach Windows builds to Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_TAG: ${{ inputs.release_tag }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
         shell: pwsh
         run: |
-          gh release upload "${{ inputs.release_tag }}" Trefoil-windows-x64-portable.zip --clobber
+          $tag = if ($env:INPUT_TAG) { $env:INPUT_TAG } elseif ($env:REF_TYPE -eq "tag") { $env:REF_NAME } else { "" }
+          if (-not $tag) {
+            Write-Host "No release tag resolved; skipping release upload."
+            exit 0
+          }
+          Write-Host "Attaching Windows builds to release $tag..."
+          gh release upload "$tag" Trefoil-windows-x64-portable.zip --clobber
           if (Test-Path "Trefoil-windows-x64.msi") {
-            gh release upload "${{ inputs.release_tag }}" Trefoil-windows-x64.msi --clobber
+            gh release upload "$tag" Trefoil-windows-x64.msi --clobber
           }

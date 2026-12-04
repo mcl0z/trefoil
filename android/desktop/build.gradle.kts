@@ -81,7 +81,7 @@ compose.desktop {
             packageVersion = "1.28.0"
             description = "Trefoil Desktop Client for T3 Code"
             vendor = "Trefoil Custom"
-            modules("java.instrument", "java.logging", "java.naming", "java.net.http", "java.prefs", "java.sql", "jdk.crypto.ec", "jdk.unsupported")
+            modules("java.desktop", "java.instrument", "java.logging", "java.naming", "java.net.http", "java.prefs", "java.sql", "jdk.crypto.ec", "jdk.unsupported")
             windows {
                 menuGroup = "Trefoil"
                 perUserInstall = true
