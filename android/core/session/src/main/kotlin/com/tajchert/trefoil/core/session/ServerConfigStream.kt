@@ -11,6 +11,7 @@ import com.tajchert.trefoil.core.model.ModelOption
 import com.tajchert.trefoil.core.model.ProviderCommandCatalog
 import com.tajchert.trefoil.core.model.ProviderSkill
 import com.tajchert.trefoil.core.model.ProviderSlashCommand
+import com.tajchert.trefoil.core.model.ProviderWorkspaceCommandSnapshot
 import com.tajchert.trefoil.core.protocol.objects
 import com.tajchert.trefoil.core.protocol.string
 import kotlinx.serialization.json.JsonArray
@@ -102,39 +103,89 @@ internal fun catalogModels(providers: List<JsonObject>): List<ModelOption> =
         provider.objects("models").map { catalogModelOption(provider.string("instanceId"), modes, it) }
     }
 
-/** Slash commands and enabled user-invocable skills of each enabled provider in [providers], keyed by `instanceId`. */
-internal fun catalogProviderCommands(providers: List<JsonObject>): Map<String, ProviderCommandCatalog> =
+internal fun parseProviderSlashCommands(container: JsonObject): List<ProviderSlashCommand> =
+    container.objects("slashCommands").mapNotNull { cmd ->
+        val name = cmd.string("name").trim().removePrefix("/")
+        if (name.isEmpty()) return@mapNotNull null
+        val description = (cmd["description"] as? JsonPrimitive)?.takeUnless { it is JsonNull }?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+        val inputHint = ((cmd["input"] as? JsonObject)?.get("hint") as? JsonPrimitive)?.takeUnless { it is JsonNull }?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+        ProviderSlashCommand(name = name, description = description, inputHint = inputHint)
+    }.distinctBy { it.name.lowercase() }
+
+internal fun parseProviderSkills(container: JsonObject): List<ProviderSkill> =
+    container.objects("skills").mapNotNull { skill ->
+        if ((skill["enabled"] as? JsonPrimitive)?.booleanOrNull == false) return@mapNotNull null
+        if ((skill["userInvocable"] as? JsonPrimitive)?.booleanOrNull == false) return@mapNotNull null
+        val name = skill.string("name").trim()
+        if (name.isEmpty()) return@mapNotNull null
+        val description = (skill["description"] as? JsonPrimitive)?.takeUnless { it is JsonNull }?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+        val shortDescription = (skill["shortDescription"] as? JsonPrimitive)?.takeUnless { it is JsonNull }?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+        val displayName = (skill["displayName"] as? JsonPrimitive)?.takeUnless { it is JsonNull }?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+        val scope = (skill["scope"] as? JsonPrimitive)?.takeUnless { it is JsonNull }?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+        ProviderSkill(
+            name = name,
+            description = description,
+            shortDescription = shortDescription,
+            displayName = displayName,
+            scope = scope,
+            userInvocable = true,
+        )
+    }.distinctBy { it.name.lowercase() }
+
+internal fun parseProviderWorkspaceSnapshots(
+    provider: JsonObject,
+    fetchedAtMillis: Long = System.currentTimeMillis(),
+): Map<String, ProviderWorkspaceCommandSnapshot> =
+    buildMap {
+        provider.objects("workspaceSnapshots").forEach { snap ->
+            val cwd = snap.string("cwd").trim()
+            if (cwd.isEmpty()) return@forEach
+            val checkedAt = (snap["checkedAt"] as? JsonPrimitive)?.takeUnless { it is JsonNull }?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+            val pending = (snap["slashCommandsPending"] as? JsonPrimitive)?.booleanOrNull == true
+            put(
+                cwd,
+                ProviderWorkspaceCommandSnapshot(
+                    cwd = cwd,
+                    checkedAt = checkedAt,
+                    slashCommands = parseProviderSlashCommands(snap),
+                    skills = parseProviderSkills(snap),
+                    slashCommandsPending = pending,
+                    fetchedAtMillis = fetchedAtMillis,
+                ),
+            )
+        }
+    }
+
+/**
+ * Slash commands and enabled user-invocable skills of each enabled provider in [providers], keyed by `instanceId`.
+ * Preserves previously fetched per-cwd [ProviderWorkspaceCommandSnapshot] entries unless `workspaceRescannedAt` changed.
+ */
+internal fun catalogProviderCommands(
+    providers: List<JsonObject>,
+    existing: Map<String, ProviderCommandCatalog> = emptyMap(),
+    fetchedAtMillis: Long = System.currentTimeMillis(),
+): Map<String, ProviderCommandCatalog> =
     buildMap {
         providers.filter { (it["enabled"] as? JsonPrimitive)?.booleanOrNull != false }.forEach { provider ->
             val instanceId = provider.string("instanceId").trim()
             if (instanceId.isEmpty()) return@forEach
-            val commands = provider.objects("slashCommands").mapNotNull { cmd ->
-                val name = cmd.string("name").trim().removePrefix("/")
-                if (name.isEmpty()) return@mapNotNull null
-                val description = (cmd["description"] as? JsonPrimitive)?.takeUnless { it is JsonNull }?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
-                val inputHint = ((cmd["input"] as? JsonObject)?.get("hint") as? JsonPrimitive)?.takeUnless { it is JsonNull }?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
-                ProviderSlashCommand(name = name, description = description, inputHint = inputHint)
-            }.distinctBy { it.name.lowercase() }
-            val skills = provider.objects("skills").mapNotNull { skill ->
-                if ((skill["enabled"] as? JsonPrimitive)?.booleanOrNull == false) return@mapNotNull null
-                if ((skill["userInvocable"] as? JsonPrimitive)?.booleanOrNull == false) return@mapNotNull null
-                val name = skill.string("name").trim()
-                if (name.isEmpty()) return@mapNotNull null
-                val description = (skill["description"] as? JsonPrimitive)?.takeUnless { it is JsonNull }?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
-                val shortDescription = (skill["shortDescription"] as? JsonPrimitive)?.takeUnless { it is JsonNull }?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
-                val displayName = (skill["displayName"] as? JsonPrimitive)?.takeUnless { it is JsonNull }?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
-                val scope = (skill["scope"] as? JsonPrimitive)?.takeUnless { it is JsonNull }?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
-                ProviderSkill(
-                    name = name,
-                    description = description,
-                    shortDescription = shortDescription,
-                    displayName = displayName,
-                    scope = scope,
-                    userInvocable = true,
+            val commands = parseProviderSlashCommands(provider)
+            val skills = parseProviderSkills(provider)
+            val rescannedAt = (provider["workspaceRescannedAt"] as? JsonPrimitive)?.takeUnless { it is JsonNull }?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+            val prev = existing[instanceId]
+            val incomingSnapshots = parseProviderWorkspaceSnapshots(provider, fetchedAtMillis)
+            val retainedSnapshots = if (prev != null && prev.workspaceRescannedAt == rescannedAt) prev.workspaceSnapshots else emptyMap()
+            val mergedSnapshots = retainedSnapshots + incomingSnapshots
+            if (commands.isNotEmpty() || skills.isNotEmpty() || mergedSnapshots.isNotEmpty() || rescannedAt != null) {
+                put(
+                    instanceId,
+                    ProviderCommandCatalog(
+                        slashCommands = commands,
+                        skills = skills,
+                        workspaceSnapshots = mergedSnapshots,
+                        workspaceRescannedAt = rescannedAt,
+                    ),
                 )
-            }.distinctBy { it.name.lowercase() }
-            if (commands.isNotEmpty() || skills.isNotEmpty()) {
-                put(instanceId, ProviderCommandCatalog(slashCommands = commands, skills = skills))
             }
         }
     }

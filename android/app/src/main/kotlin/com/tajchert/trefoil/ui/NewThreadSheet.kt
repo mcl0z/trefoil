@@ -197,6 +197,10 @@ internal fun NewThreadSheetContent(
     var modelMenu by rememberSaveable { mutableStateOf(false) }
     val defaults = state.newThreadSettings(effectiveProjectId.ifEmpty { null })
     val model = state.models.getOrNull(modelIndex) ?: defaults.model
+    val previewDraft = model?.let { ThreadDraft(effectiveProjectId, it, RuntimeMode.Auto) }
+    // Warm up per-cwd harness slash commands & skills as soon as a directory and model are picked.
+    val sheetSlashTrigger = if (!state.busy && !launchingProject && loaded) detectSlashTrigger(prompt, prompt.length) else null
+    val sheetSlashScanning = rememberProviderWorkspaceCommands(state, model?.instanceId, selectedDirectory, slashMenuOpen = sheetSlashTrigger != null)
     val reasoning = model?.reasoning?.takeIf { it.selectableChoices.isNotEmpty() }
     // The configured default's options (effort, Fast mode, ...) ride along while its model is used; an effort or Fast
     // mode the user picked replaces the default's.
@@ -375,7 +379,37 @@ internal fun NewThreadSheetContent(
     }
 
     val editor: @Composable (Dp, Boolean) -> Unit = { top, collapsesPicker ->
-        Column(Modifier.padding(top = top).fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(c.s1).border(1.dp, c.line, RoundedCornerShape(24.dp))) {
+        val activeSlash = if (!state.busy && !launchingProject && loaded && promptValue.selection.collapsed) {
+            detectSlashTrigger(promptValue.text, promptValue.selection.end)
+        } else null
+        val sheetSlashItems = remember(activeSlash, state.providerCommands, state.providers, model, selectedDirectory, effectiveProjectId) {
+            if (activeSlash == null) emptyList()
+            else buildSlashMenuItems(activeSlash, state, previewDraft, hasAttachments = false, cwd = selectedDirectory)
+        }
+        if (activeSlash != null && (sheetSlashItems.isNotEmpty() || sheetSlashScanning)) {
+            Box(Modifier.padding(top = top)) {
+                SlashCommandMenu(
+                    items = sheetSlashItems,
+                    onSelect = { item ->
+                        when (val action = item.action) {
+                            SlashMenuAction.OpenModelPicker -> {
+                                val next = applySlashMenuSelection(promptValue, activeSlash, "")
+                                promptEdit = next; prompt = next.text; touched = true; persist(text = next.text)
+                                modelMenu = true
+                            }
+                            SlashMenuAction.ArmFreshSession -> Unit
+                            is SlashMenuAction.InsertText -> {
+                                val next = applySlashMenuSelection(promptValue, activeSlash, action.replacement)
+                                promptEdit = next; prompt = next.text; touched = true; persist(text = next.text)
+                            }
+                        }
+                    },
+                    loading = sheetSlashScanning,
+                    providerLabel = activeSlashProviderLabel(state, model?.instanceId),
+                )
+            }
+        }
+        Column(Modifier.padding(top = if (activeSlash != null && (sheetSlashItems.isNotEmpty() || sheetSlashScanning)) 0.dp else top).fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(c.s1).border(1.dp, c.line, RoundedCornerShape(24.dp))) {
             TextField(
                 promptValue, { promptEdit = it; if (it.text != prompt) { prompt = it.text; touched = true; persist(text = it.text) } }, Modifier.fillMaxWidth().heightIn(min = 140.dp).onFocusChanged { if (it.isFocused && collapsesPicker && hasDirectory) collapsePicker() }, minLines = 5, maxLines = 10, enabled = !state.busy && !launchingProject && loaded,
                 textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 17.sp, lineHeight = 24.sp),

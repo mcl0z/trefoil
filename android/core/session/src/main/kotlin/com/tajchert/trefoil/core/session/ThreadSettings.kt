@@ -21,7 +21,7 @@ internal val ACTIVE_RUN_STATUSES = setOf("preparing", "starting", "running", "wa
 
 private fun JsonObject.text(key: String): String? = (get(key) as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotEmpty() }
 
-/** T3 `resolveThreadProviderSession`: the provider session the thread is attached to, if any. */
+/** T3 `resolveThreadProviderSession`: the active provider session the thread is attached to, if any. */
 internal fun providerSession(projection: JsonObject): JsonObject? {
     val thread = projection.obj("thread")
     val activeRun = activeThreadRun(projection)
@@ -31,16 +31,20 @@ internal fun providerSession(projection: JsonObject): JsonObject? {
         ?: providerThreads.firstOrNull { it.string("appThreadId") == thread.string("id") && it.text("providerSessionId") != null }
     val sessionId = attached?.text("providerSessionId")
     val sessions = projection.objects("providerSessions")
-    if (sessionId != null) return sessions.firstOrNull { it.string("id") == sessionId }
+    if (sessionId != null) {
+        return sessions.firstOrNull {
+            it.string("id") == sessionId && it.string("status") != "stopped" && it.string("status") != "error"
+        }
+    }
     return sessions.lastOrNull { it.string("status") != "stopped" && it.string("status") != "error" }
 }
 
 /**
- * True when the thread can no longer move to another provider instance. Port of T3
- * `threadSupportsProviderHandoff`: an attached session decides through its advertised
- * `capabilities.sessions.supportsProviderSwitchingViaHandoff` (absent = locked); otherwise an
- * active run locks, a thread that never ran is free, and a finished one is free only while its
- * native provider thread can be handed off.
+ * True when the thread can no longer move to another provider instance.
+ * An attached active session decides through `capabilities.sessions.supportsProviderSwitchingViaHandoff`
+ * (absent = locked); otherwise an active run locks, a thread that never ran is free, and a finished one
+ * can hand off from saved app history whenever its active provider thread exists — without requiring
+ * `nativeThreadRef` or matching the newly chosen `modelSelection.instanceId` before handoff runs.
  */
 internal fun providerLocked(projection: JsonObject): Boolean {
     if (projection.isEmpty()) return false
@@ -52,10 +56,10 @@ internal fun providerLocked(projection: JsonObject): Boolean {
     if (runs.any { it.string("status") in ACTIVE_RUN_STATUSES }) return true
     val thread = projection.obj("thread")
     if (thread.string("historyOrigin") == "v1_import" || runs.isEmpty()) return false
-    val instanceId = thread.obj("modelSelection").string("instanceId")
+    val activeProviderThreadId = thread.string("activeProviderThreadId")
+    if (activeProviderThreadId.isBlank()) return true
     return projection.objects("providerThreads").none {
-        it.string("id") == thread.string("activeProviderThreadId") && it.string("appThreadId") == thread.string("id") &&
-            it.string("providerInstanceId") == instanceId && it["nativeThreadRef"].let { ref -> ref != null && ref is JsonObject }
+        it.string("id") == activeProviderThreadId && it.string("appThreadId") == thread.string("id")
     }
 }
 

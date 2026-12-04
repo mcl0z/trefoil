@@ -1303,17 +1303,18 @@ internal fun ConversationComposer(
     fun edited(next: TextFieldValue) { dismissedSlash = null; dismissedMention = null; edit = next; caretStart = next.selection.start; caretEnd = next.selection.end; if (next.text != text) onText(next.text) }
     val slashTrigger = if (state.canWrite && !waiting && value.selection.collapsed) detectSlashTrigger(value.text, value.selection.end) else null
     val slashMenuVisible = slashTrigger != null && slashTrigger != dismissedSlash
-    val slashItems = remember(slashTrigger, state.providerCommands, state.selectedModel, state.defaultModelSelection, state.models, state.sideChatsSupported, state.threads, state.selectedThreadId, state.messages, state.canWrite, draft, hasAttachments) {
-        if (slashTrigger == null) emptyList() else buildSlashMenuItems(slashTrigger, state, draft, hasAttachments = hasAttachments)
+    val activeProjectPath = remember(state.projects, state.threads, state.selectedThreadId, draft) {
+        activeWorkspaceCwd(state, draft)
+    }
+    val activeSlashProviderId = activeSlashProviderInstanceId(state, draft)
+    val slashCommandsScanning = rememberProviderWorkspaceCommands(state, activeSlashProviderId, activeProjectPath, slashMenuVisible)
+    val slashItems = remember(slashTrigger, state.providerCommands, state.providers, state.selectedModel, state.defaultModelSelection, state.models, state.sideChatsSupported, state.threads, state.selectedThreadId, state.messages, state.canWrite, draft, hasAttachments, activeProjectPath) {
+        if (slashTrigger == null) emptyList() else buildSlashMenuItems(slashTrigger, state, draft, hasAttachments = hasAttachments, cwd = activeProjectPath)
     }
     val mentionTrigger = if (!slashMenuVisible && state.canWrite && !waiting && value.selection.collapsed) detectMentionTrigger(value.text, value.selection.end) else null
     val activeMentionTrigger = mentionTrigger?.takeIf { it != dismissedMention }
     val menuSelection = remember { ComposerMenuSelectionState() }
     menuSelection.sync(slashTrigger, slashItems.size, activeMentionTrigger)
-    val activeProjectPath = remember(state.projects, state.threads, state.selectedThreadId, draft) {
-        val pid = draft?.projectId ?: state.threads.firstOrNull { it.id == state.selectedThreadId }?.projectId
-        state.projects.firstOrNull { it.id == pid }?.path.orEmpty()
-    }
     fun selectMentionItem(item: MentionMenuItem) {
         val trigger = activeMentionTrigger ?: return
         edited(applyMentionSelection(value, trigger, item.insertion))
@@ -1473,7 +1474,14 @@ internal fun ConversationComposer(
         if (sideNotice != null) Text(sideNotice, Modifier.padding(start = 6.dp, bottom = 6.dp).testTag("side-chat-notice"), style = noticeStyle.copy(color = c.red))
         else if (sideQuestion != null && !hasAttachments) Text(if (sideInFlight) tr("Starting side chat…", "正在发起旁支对话…") else tr("Send starts a side chat with this question.", "发送后将以该问题发起一条旁支对话。"), Modifier.padding(start = 6.dp, bottom = 6.dp).testTag("side-chat-hint"), style = noticeStyle)
         if (draft == null && (state.queuedMessages.isNotEmpty() || state.queueHeld)) QueuedMessagesStrip(state, canWriteNow && !queueBusy, onCancelQueued, onSteerQueued, onResumeQueue, canSendNow = canWriteNow && !queueBusy && sendHeldNotice == null, onEdit = extras.onEditQueuedMessage)
-        if (slashMenuVisible) SlashCommandMenu(slashItems, ::selectSlashItem, selectedIndex = menuSelection.slashIndex, onHoverIndex = { menuSelection.slashIndex = it })
+        if (slashMenuVisible) SlashCommandMenu(
+            slashItems,
+            ::selectSlashItem,
+            selectedIndex = menuSelection.slashIndex,
+            onHoverIndex = { menuSelection.slashIndex = it },
+            loading = slashCommandsScanning,
+            providerLabel = activeSlashProviderLabel(state, activeSlashProviderId),
+        )
         ComposerMentionHost(
             trigger = activeMentionTrigger,
             projectPath = activeProjectPath,

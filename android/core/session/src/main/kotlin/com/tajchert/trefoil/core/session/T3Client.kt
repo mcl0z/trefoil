@@ -927,7 +927,7 @@ class T3Client(
         configProviders = providers
         val models = catalogModels(providers)
         val instances = providerInstances(providers)
-        val commands = catalogProviderCommands(providers)
+        val commands = catalogProviderCommands(providers, existing = state.value.providerCommands)
         update { it.copy(models = models, providers = instances, providerCommands = commands,
             selectedModel = it.selectedModel?.let { selected -> models.firstOrNull { m -> m.instanceId == selected.instanceId && m.model == selected.model } ?: selected }) }
     }
@@ -3389,6 +3389,82 @@ class T3Client(
             if (epoch == generation && returned.isNotEmpty()) {
                 applyConfigProviders(mergeProviders(configProviders, returned))
             }
+        }
+    }
+
+    /**
+     * Fetches per-cwd slash commands and skills for [instanceId] in [cwd] via `server.refreshProviders`
+     * (`workspaceSnapshotsOnDemand: true`). Merges only the returned workspace snapshot into
+     * [ClientState.providerCommands] so the intentionally empty `models` list in on-demand replies never
+     * overwrites the machine catalog.
+     */
+    suspend fun refreshProviderWorkspaceCommands(
+        instanceId: String,
+        cwd: String,
+        fresh: Boolean = false,
+    ): Result<ProviderWorkspaceCommandSnapshot?> {
+        val cleanInstanceId = instanceId.trim()
+        val cleanCwd = cwd.trim()
+        if (cleanInstanceId.isEmpty() || cleanCwd.isEmpty()) return Result.success(null)
+        val epoch = synchronized(lifecycleLock) {
+            if (!authorized || state.value.connection != ConnectionStatus.Connected) {
+                return Result.failure(IllegalStateException("Not connected"))
+            }
+            generation
+        }
+        val payload = buildJsonObject {
+            put("instanceId", cleanInstanceId)
+            put("cwd", cleanCwd)
+            put("workspaceSnapshotsOnDemand", true)
+            if (fresh) put("fresh", true)
+        }
+        return try {
+            val reply = rpc("server.refreshProviders", payload, epoch, timeoutMillis = 15_000L).jsonObject
+            val fetchedAt = System.currentTimeMillis()
+            val providerObj = reply.objects("providers").firstOrNull { it.string("instanceId").trim() == cleanInstanceId }
+                ?: return Result.success(null)
+            val parsedSnapshots = parseProviderWorkspaceSnapshots(providerObj, fetchedAt)
+            val matchedSnapshot = parsedSnapshots[cleanCwd]
+                ?: parsedSnapshots.values.firstOrNull { sameWorkspaceDirectory(it.cwd, cleanCwd) }
+                ?: run {
+                    // Older servers ignoring workspaceSnapshotsOnDemand may return full machine commands/skills instead.
+                    val fallbackCommands = parseProviderSlashCommands(providerObj)
+                    val fallbackSkills = parseProviderSkills(providerObj)
+                    if (fallbackCommands.isNotEmpty() || fallbackSkills.isNotEmpty()) {
+                        ProviderWorkspaceCommandSnapshot(
+                            cwd = cleanCwd,
+                            slashCommands = fallbackCommands,
+                            skills = fallbackSkills,
+                            slashCommandsPending = false,
+                            fetchedAtMillis = fetchedAt,
+                        )
+                    } else null
+                }
+            val rescannedAt = (providerObj["workspaceRescannedAt"] as? JsonPrimitive)
+                ?.takeUnless { it is JsonNull }?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+            if (parsedSnapshots.isNotEmpty() || matchedSnapshot != null) {
+                synchronized(lifecycleLock) {
+                    if (epoch == generation) {
+                        update { current ->
+                            val existingCatalog = current.providerCommands[cleanInstanceId] ?: ProviderCommandCatalog()
+                            val additions = buildMap {
+                                putAll(parsedSnapshots)
+                                if (matchedSnapshot != null) put(matchedSnapshot.cwd, matchedSnapshot)
+                            }
+                            val nextCatalog = existingCatalog.copy(
+                                workspaceSnapshots = existingCatalog.workspaceSnapshots + additions,
+                                workspaceRescannedAt = rescannedAt ?: existingCatalog.workspaceRescannedAt,
+                            )
+                            current.copy(providerCommands = current.providerCommands + (cleanInstanceId to nextCatalog))
+                        }
+                    }
+                }
+            }
+            Result.success(matchedSnapshot)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
         }
     }
 

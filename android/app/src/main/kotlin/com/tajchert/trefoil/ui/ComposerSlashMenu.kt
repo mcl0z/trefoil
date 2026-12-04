@@ -12,10 +12,15 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -34,6 +39,90 @@ import androidx.compose.ui.unit.sp
 import com.tajchert.trefoil.core.model.*
 import com.tajchert.trefoil.ui.adaptive.focusRing
 import com.tajchert.trefoil.ui.adaptive.handPointer
+import kotlinx.coroutines.delay
+
+private const val WORKSPACE_COMMAND_SNAPSHOT_TTL_MS = 5 * 60_000L
+private val WORKSPACE_COMMAND_PENDING_RETRY_MS = longArrayOf(2_500L, 5_000L, 8_000L)
+
+/** Resolves the active provider instanceId for composer slash commands & workspace probes. */
+internal fun activeSlashProviderInstanceId(state: ClientState, draft: ThreadDraft?): String? =
+    (if (draft != null) draft.model.instanceId else state.selectedModel?.instanceId)
+        ?: state.defaultModelSelection?.instanceId
+        ?: state.models.firstOrNull()?.instanceId
+
+/** Resolves the active working directory (thread worktree if present, otherwise project path). */
+internal fun activeWorkspaceCwd(state: ClientState, draft: ThreadDraft?): String {
+    if (draft != null) {
+        return state.projects.firstOrNull { it.id == draft.projectId }?.path.orEmpty()
+    }
+    val thread = state.threads.firstOrNull { it.id == state.selectedThreadId }
+    val worktree = thread?.worktreePath?.trim().orEmpty()
+    if (worktree.isNotEmpty()) return worktree
+    val pid = thread?.projectId ?: return ""
+    return state.projects.firstOrNull { it.id == pid }?.path.orEmpty()
+}
+
+/** Human-readable harness/provider label shown on provider slash-command badges (e.g. "OpenCode"). */
+internal fun activeSlashProviderLabel(state: ClientState, instanceId: String?): String? {
+    val id = instanceId?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    val provider = state.providers.firstOrNull { it.instanceId == id } ?: return null
+    return provider.displayName?.trim()?.takeIf { it.isNotEmpty() }
+        ?: provider.driver.trim().takeIf { it.isNotEmpty() }?.replaceFirstChar { it.uppercase() }
+}
+
+/**
+ * Keeps the active provider's per-cwd slash commands and skills fresh via on-demand
+ * `server.refreshProviders({ instanceId, cwd, workspaceSnapshotsOnDemand: true })`.
+ * Returns true while a scan is in flight or the server reports `slashCommandsPending`.
+ */
+@Composable
+internal fun rememberProviderWorkspaceCommands(
+    state: ClientState,
+    instanceId: String?,
+    cwd: String,
+    slashMenuOpen: Boolean,
+): Boolean {
+    val extras = LocalConversationExtras.current
+    val fetcher = extras.onRefreshProviderWorkspaceCommands
+    val cleanId = instanceId?.trim().orEmpty()
+    val cleanCwd = cwd.trim()
+    val envId = state.environment?.id
+    val connected = state.connection == ConnectionStatus.Connected
+    val catalog = state.providerCommands[cleanId]
+    val snapshot = catalog?.snapshotFor(cleanCwd)
+    val rescannedAt = catalog?.workspaceRescannedAt
+    var scanning by remember(envId, cleanId, cleanCwd) { mutableStateOf(false) }
+
+    LaunchedEffect(connected, envId, cleanId, cleanCwd, rescannedAt, slashMenuOpen, fetcher != null) {
+        if (!connected || fetcher == null || cleanId.isEmpty() || cleanCwd.isEmpty()) {
+            scanning = false
+            return@LaunchedEffect
+        }
+        val now = System.currentTimeMillis()
+        val existing = state.providerCommands[cleanId]?.snapshotFor(cleanCwd)
+        val isFresh = existing != null &&
+            !existing.slashCommandsPending &&
+            existing.fetchedAtMillis > 0L &&
+            (now - existing.fetchedAtMillis) < WORKSPACE_COMMAND_SNAPSHOT_TTL_MS
+        if (isFresh) {
+            scanning = false
+            return@LaunchedEffect
+        }
+        scanning = true
+        try {
+            var latest = fetcher(cleanId, cleanCwd, false).getOrNull()
+            var attempt = 0
+            while (latest?.slashCommandsPending == true && attempt < WORKSPACE_COMMAND_PENDING_RETRY_MS.size) {
+                delay(WORKSPACE_COMMAND_PENDING_RETRY_MS[attempt])
+                attempt++
+                latest = fetcher(cleanId, cleanCwd, false).getOrNull()
+            }
+        } finally {
+            scanning = false
+        }
+    }
+    return scanning || (snapshot?.slashCommandsPending == true)
+}
 
 /** An active `/` command token at the cursor in the composer text field. */
 internal data class SlashTrigger(
@@ -68,6 +157,8 @@ internal data class SlashMenuItem(
     val label: String,
     val description: String,
     val action: SlashMenuAction,
+    val badgeLabel: String? = null,
+    val inputHint: String? = null,
 )
 
 /**
@@ -106,13 +197,17 @@ internal fun buildSlashMenuItems(
     state: ClientState,
     draft: ThreadDraft?,
     hasAttachments: Boolean = false,
+    cwd: String? = null,
 ): List<SlashMenuItem> {
     val atStart = trigger.rangeStart == 0
     val isDraft = draft != null
-    val activeInstanceId = (if (isDraft) draft.model.instanceId else state.selectedModel?.instanceId)
-        ?: state.defaultModelSelection?.instanceId
-        ?: state.models.firstOrNull()?.instanceId
+    val activeInstanceId = activeSlashProviderInstanceId(state, draft)
+    val resolvedCwd = cwd?.takeIf { it.isNotBlank() } ?: activeWorkspaceCwd(state, draft).takeIf { it.isNotBlank() }
     val catalog = activeInstanceId?.let { state.providerCommands[it] } ?: ProviderCommandCatalog()
+    val providerLabel = activeSlashProviderLabel(state, activeInstanceId)
+    val resolvedSkills = catalog.skillsFor(resolvedCwd).filter { it.userInvocable }
+    val visibleSkillNames = resolvedSkills.mapTo(mutableSetOf()) { it.name.trim().lowercase() }
+    val resolvedSlashCommands = catalog.slashCommandsFor(resolvedCwd)
 
     val canClear = !isDraft && state.messages.isNotEmpty()
     val hasCompactableConversation = !isDraft && state.messages.isNotEmpty()
@@ -161,9 +256,9 @@ internal fun buildSlashMenuItems(
             if (canClear) add("clear")
         }
         val seen = mutableSetOf<String>()
-        catalog.slashCommands.forEach { cmd ->
+        resolvedSlashCommands.forEach { cmd ->
             val key = cmd.name.lowercase()
-            if (key in reserved || !seen.add(key)) return@forEach
+            if (key in reserved || key in visibleSkillNames || !seen.add(key)) return@forEach
             if (key == "compact" && !hasCompactableConversation) return@forEach
             items += SlashMenuItem(
                 id = "provider-slash-command:${activeInstanceId.orEmpty()}:${cmd.name}",
@@ -172,10 +267,12 @@ internal fun buildSlashMenuItems(
                 label = "/${cmd.name}",
                 description = cmd.description ?: cmd.inputHint ?: l10n("Run provider command", "运行提供方命令"),
                 action = SlashMenuAction.InsertText("/${cmd.name} "),
+                badgeLabel = providerLabel,
+                inputHint = cmd.inputHint?.takeIf { it != cmd.description },
             )
         }
     }
-    catalog.skills.filter { it.userInvocable }.forEach { skill ->
+    resolvedSkills.forEach { skill ->
         items += SlashMenuItem(
             id = "skill:${activeInstanceId.orEmpty()}:${skill.name}",
             category = SlashMenuCategory.Skill,
@@ -227,6 +324,8 @@ internal fun SlashCommandMenu(
     onSelect: (SlashMenuItem) -> Unit,
     selectedIndex: Int = 0,
     onHoverIndex: ((Int) -> Unit)? = null,
+    loading: Boolean = false,
+    providerLabel: String? = null,
 ) {
     val c = Tf.colors
     val shape = RoundedCornerShape(16.dp)
@@ -255,98 +354,146 @@ internal fun SlashCommandMenu(
         border = BorderStroke(1.dp, c.line),
         shadowElevation = 4.dp,
     ) {
-        if (items.isEmpty()) {
-            Text(
-                tr("No matching command.", "没有匹配的命令。"),
-                Modifier.padding(horizontal = 14.dp, vertical = 12.dp).testTag("slash-command-empty"),
-                style = TrefoilType.meta,
-                color = c.muted,
-            )
-        } else {
-            LazyColumn(
-                state = listState,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = SLASH_MENU_MAX_HEIGHT),
-                contentPadding = PaddingValues(vertical = 4.dp),
-            ) {
-                itemsIndexed(items, key = { _, item -> item.id }) { index, item ->
-                    val selected = index == safeSelected
-                    val rowShape = RoundedCornerShape(10.dp)
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 4.dp)
-                            .clip(rowShape)
-                            .background(if (selected) c.s2 else Color.Transparent)
-                            .heightIn(min = 44.dp)
-                            .then(
-                                if (onHoverIndex != null) {
-                                    Modifier.pointerInput(index, onHoverIndex) {
-                                        awaitPointerEventScope {
-                                            while (true) {
-                                                val event = awaitPointerEvent()
-                                                if (event.type == PointerEventType.Enter) {
-                                                    onHoverIndex(index)
+        Column(Modifier.fillMaxWidth()) {
+            if (loading) {
+                LinearProgressIndicator(
+                    Modifier.fillMaxWidth().height(2.dp),
+                    color = c.accent,
+                    trackColor = c.s2,
+                )
+            }
+            if (items.isEmpty()) {
+                val emptyText = if (loading) {
+                    val label = providerLabel?.takeIf { it.isNotBlank() }
+                    if (label != null) tr("Loading $label commands & skills…", "正在加载 $label 命令与技能…")
+                    else tr("Loading commands & skills…", "正在加载命令与技能…")
+                } else {
+                    tr("No matching command.", "没有匹配的命令。")
+                }
+                Text(
+                    emptyText,
+                    Modifier.padding(horizontal = 14.dp, vertical = 12.dp).testTag("slash-command-empty"),
+                    style = TrefoilType.meta,
+                    color = c.muted,
+                )
+            } else {
+                if (loading) {
+                    val label = providerLabel?.takeIf { it.isNotBlank() }
+                    val hint = if (label != null) {
+                        tr("Discovering $label commands…", "正在加载 $label 专属命令…")
+                    } else {
+                        tr("Discovering workspace commands…", "正在加载工作区专属命令…")
+                    }
+                    Text(
+                        hint,
+                        Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        style = TrefoilType.meta.copy(fontSize = 11.sp),
+                        color = c.muted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = SLASH_MENU_MAX_HEIGHT),
+                    contentPadding = PaddingValues(vertical = 4.dp),
+                ) {
+                    itemsIndexed(items, key = { _, item -> item.id }) { index, item ->
+                        val selected = index == safeSelected
+                        val rowShape = RoundedCornerShape(10.dp)
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 4.dp)
+                                .clip(rowShape)
+                                .background(if (selected) c.s2 else Color.Transparent)
+                                .heightIn(min = 44.dp)
+                                .then(
+                                    if (onHoverIndex != null) {
+                                        Modifier.pointerInput(index, onHoverIndex) {
+                                            awaitPointerEventScope {
+                                                while (true) {
+                                                    val event = awaitPointerEvent()
+                                                    if (event.type == PointerEventType.Enter) {
+                                                        onHoverIndex(index)
+                                                    }
                                                 }
                                             }
                                         }
-                                    }
-                                } else Modifier,
-                            )
-                            .focusRing(rowShape)
-                            .handPointer()
-                            .clickable(role = Role.Button, onClick = { onSelect(item) })
-                            .padding(start = 6.dp, end = 10.dp, top = 8.dp, bottom = 8.dp)
-                            .testTag("slash-command-item:${item.id}"),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Box(
-                            Modifier
-                                .width(2.5.dp)
-                                .height(20.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(if (selected) c.accent else Color.Transparent),
-                        )
-                        Icon(
-                            slashItemIcon(item),
-                            null,
-                            Modifier.size(16.dp),
-                            tint = when {
-                                selected -> c.accent
-                                item.category == SlashMenuCategory.Skill -> c.accent
-                                else -> c.muted
-                            },
-                        )
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                item.label,
-                                style = TrefoilType.mono.copy(fontSize = 13.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium),
-                                color = c.text,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            if (item.description.isNotBlank()) {
-                                Text(
-                                    item.description,
-                                    style = TrefoilType.meta.copy(fontSize = 12.sp),
-                                    color = c.muted,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
+                                    } else Modifier,
                                 )
+                                .focusRing(rowShape)
+                                .handPointer()
+                                .clickable(role = Role.Button, onClick = { onSelect(item) })
+                                .padding(start = 6.dp, end = 10.dp, top = 8.dp, bottom = 8.dp)
+                                .testTag("slash-command-item:${item.id}"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Box(
+                                Modifier
+                                    .width(2.5.dp)
+                                    .height(20.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(if (selected) c.accent else Color.Transparent),
+                            )
+                            Icon(
+                                slashItemIcon(item),
+                                null,
+                                Modifier.size(16.dp),
+                                tint = when {
+                                    selected -> c.accent
+                                    item.category == SlashMenuCategory.Skill -> c.accent
+                                    else -> c.muted
+                                },
+                            )
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Text(
+                                        item.label,
+                                        style = TrefoilType.mono.copy(fontSize = 13.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium),
+                                        color = c.text,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    val hint = item.inputHint
+                                    if (!hint.isNullOrBlank()) {
+                                        Text(
+                                            hint,
+                                            style = TrefoilType.meta.copy(fontSize = 11.sp),
+                                            color = c.muted.copy(alpha = 0.8f),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false),
+                                        )
+                                    }
+                                }
+                                if (item.description.isNotBlank()) {
+                                    Text(
+                                        item.description,
+                                        style = TrefoilType.meta.copy(fontSize = 12.sp),
+                                        color = c.muted,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                             }
+                            Text(
+                                item.badgeLabel ?: item.category.badge,
+                                Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (selected) c.s3 else c.s2)
+                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                                style = TrefoilType.meta.copy(fontSize = 11.sp),
+                                color = c.muted,
+                                maxLines = 1,
+                            )
                         }
-                        Text(
-                            item.category.badge,
-                            Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(if (selected) c.s3 else c.s2)
-                                .padding(horizontal = 6.dp, vertical = 2.dp),
-                            style = TrefoilType.meta.copy(fontSize = 11.sp),
-                            color = c.muted,
-                            maxLines = 1,
-                        )
                     }
                 }
             }

@@ -1537,6 +1537,8 @@ class TrefoilViewModel internal constructor(
         client.browseFilesystem(partialPath, cwd)
     suspend fun ensureProjectForDirectory(workspaceRoot: String, createIfMissing: Boolean = false): Result<Project> =
         mutationsInFlight.tracked { client.ensureProjectForDirectory(workspaceRoot, createIfMissing = createIfMissing) }
+    suspend fun refreshProviderWorkspaceCommands(instanceId: String, cwd: String, fresh: Boolean = false): Result<ProviderWorkspaceCommandSnapshot?> =
+        client.refreshProviderWorkspaceCommands(instanceId, cwd, fresh)
     fun loadActivity(id: String) = action("Could not load activity output. Reconnect and try again.") { client.loadActivity(id) }
     // A read, never queued or replayed; failures show in the history row from `ClientState.threadHistory`.
     // Leaves the notice alone (a scroll-triggered load must not wipe an unread one) and ignores the Result.

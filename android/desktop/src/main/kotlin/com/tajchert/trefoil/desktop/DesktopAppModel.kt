@@ -1176,6 +1176,8 @@ internal class DesktopAppModel(
         client.browseFilesystem(partialPath, cwd)
     suspend fun ensureProjectForDirectory(workspaceRoot: String, createIfMissing: Boolean = false): Result<Project> =
         mutationsInFlight.tracked { client.ensureProjectForDirectory(workspaceRoot, createIfMissing = createIfMissing) }
+    suspend fun refreshProviderWorkspaceCommands(instanceId: String, cwd: String, fresh: Boolean = false): Result<ProviderWorkspaceCommandSnapshot?> =
+        client.refreshProviderWorkspaceCommands(instanceId, cwd, fresh)
     fun loadActivity(id: String) = action(l10n("Could not load activity.", "无法加载活动详情。")) { client.loadActivity(id) }
     fun loadEarlierHistory() = action(l10n("Could not load earlier history.", "无法加载更早记录。")) { client.loadEarlierHistory() }
     fun openInspector(id: String) = action(l10n("Could not open thread.", "无法打开子代理线程。")) { client.openInspector(id) }

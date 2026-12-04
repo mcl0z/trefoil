@@ -80,7 +80,7 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Exe, TargetFormat.Deb)
             packageName = "Trefoil"
-            packageVersion = "1.28.36"
+            packageVersion = "1.28.37"
             description = "Trefoil Desktop Client for T3 Code"
             vendor = "Trefoil Custom"
             modules("java.desktop", "java.instrument", "java.logging", "java.naming", "java.net.http", "java.prefs", "java.sql", "java.xml", "jdk.crypto.ec", "jdk.unsupported")

@@ -26,14 +26,25 @@ class ThreadSettingsTest {
         assertTrue(providerLocked(withSession("""{}""")))
     }
 
-    @Test fun finishedThreadIsFreeOnlyWhileItsNativeThreadCanBeHandedOff() {
-        fun finished(nativeRef: String) = projection("""{"thread":{"id":"t","activeProviderThreadId":"pt","modelSelection":{"instanceId":"codex","model":"m"}},
+    @Test fun finishedThreadCanSwitchProvidersBeforeHandoffEvenWithoutNativeRef() {
+        fun finished(nativeRef: String, selectedInstanceId: String = "codex") = projection("""{"thread":{"id":"t","activeProviderThreadId":"pt","modelSelection":{"instanceId":"$selectedInstanceId","model":"m"}},
             "runs":[{"id":"r","status":"completed"}],
-            "providerThreads":[{"id":"pt","appThreadId":"t","providerSessionId":null,"providerInstanceId":"codex","nativeThreadRef":$nativeRef}],
+            "providerThreads":[{"id":"pt","appThreadId":"t","providerSessionId":null,"providerInstanceId":"antigravity","nativeThreadRef":$nativeRef}],
             "providerSessions":[]}""")
-        assertFalse(providerLocked(finished("""{"id":"native"}""")))
-        assertTrue(providerLocked(finished("null")))
+        assertFalse(providerLocked(finished("""{"id":"native"}""", selectedInstanceId = "antigravity")))
+        assertFalse(providerLocked(finished("null", selectedInstanceId = "antigravity")))
+        // Switching away from Antigravity to OpenCode before the next turn triggers handoff must stay unlocked.
+        assertFalse(providerLocked(finished("null", selectedInstanceId = "opencode")))
+        assertTrue(providerLocked(projection("""{"thread":{"id":"t","activeProviderThreadId":"missing","modelSelection":{"instanceId":"opencode","model":"m"}},"runs":[{"id":"r","status":"completed"}],"providerThreads":[],"providerSessions":[]}""")))
         assertFalse(providerLocked(projection("""{"thread":{"id":"t","historyOrigin":"v1_import"},"runs":[{"id":"r","status":"completed"}]}""")))
+    }
+
+    @Test fun stoppedSessionDoesNotLockProviderHandoff() {
+        val stopped = projection("""{"thread":{"id":"t","activeProviderThreadId":"pt","modelSelection":{"instanceId":"opencode","model":"m"}},
+            "runs":[{"id":"r","status":"completed"}],
+            "providerThreads":[{"id":"pt","appThreadId":"t","providerSessionId":"s","providerInstanceId":"antigravity"}],
+            "providerSessions":[{"id":"s","status":"stopped","capabilities":{}}]}""")
+        assertFalse(providerLocked(stopped))
     }
 
     @Test fun setupStatusesQueueEvenWhenTheProjectionLags() {

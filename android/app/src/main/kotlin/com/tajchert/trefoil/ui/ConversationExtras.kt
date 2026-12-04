@@ -16,6 +16,7 @@ import com.tajchert.trefoil.core.model.ConversationMessage
 import com.tajchert.trefoil.core.model.LinkRequestAnswer
 import com.tajchert.trefoil.core.model.LiveCommandOutput
 import com.tajchert.trefoil.core.model.Project
+import com.tajchert.trefoil.core.model.ProviderWorkspaceCommandSnapshot
 import com.tajchert.trefoil.core.model.RuntimeMode
 import com.tajchert.trefoil.core.model.SecretRequestAnswer
 import com.tajchert.trefoil.core.model.ThreadSummary
@@ -53,6 +54,7 @@ data class ConversationExtrasUi(
     val onSearchThreadMessages: (suspend (threadId: String, query: String) -> List<ThreadSearchHit>)? = null,
     val onBrowseFilesystem: (suspend (partialPath: String, cwd: String?) -> Result<FilesystemBrowseResult>)? = null,
     val onEnsureProjectForDirectory: (suspend (workspaceRoot: String, createIfMissing: Boolean) -> Result<Project>)? = null,
+    val onRefreshProviderWorkspaceCommands: (suspend (instanceId: String, cwd: String, fresh: Boolean) -> Result<ProviderWorkspaceCommandSnapshot?>)? = null,
 )
 
 internal val LocalConversationExtras = staticCompositionLocalOf { ConversationExtrasUi() }
