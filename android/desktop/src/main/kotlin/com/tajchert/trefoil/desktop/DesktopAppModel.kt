@@ -976,6 +976,17 @@ internal class DesktopAppModel(
     fun resumeQueue() = queueOp(l10n("Could not resume queue.", "无法继续队列。")) { client.resumeQueue() }
     fun setInteractionMode(mode: String) = mutation(l10n("Could not change mode.", "无法切换模式。")) { client.setInteractionMode(mode) }
     fun approveProposedPlan(planId: String?, planMarkdown: String) = mutation(l10n("Could not approve plan.", "无法批准计划。")) { client.approveProposedPlan(planId, planMarkdown) }
+    suspend fun answerSecretRequest(threadId: String, turnItemId: String, answer: SecretRequestAnswer): Result<Unit> =
+        try {
+            mutationsInFlight.tracked { client.answerSecretRequest(threadId, turnItemId, answer) }
+            Result.success(Unit)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: SecretRequestRefused) {
+            Result.failure(error)
+        } catch (_: Exception) {
+            Result.failure(SecretRequestRefused(l10n("Could not answer the request. Try again.", "无法提交该请求，请重试。")))
+        }
     fun resolveRollbackTarget(message: ConversationMessage): RollbackTarget? = client.resolveRollbackTargetFor(message)
     suspend fun rollbackCheckpoint(target: RollbackTarget, restoreFiles: Boolean): Result<Unit> = runCatching {
         mutationsInFlight.tracked { client.rollbackCheckpoint(target, restoreFiles) }

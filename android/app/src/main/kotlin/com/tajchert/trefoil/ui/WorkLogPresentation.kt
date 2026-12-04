@@ -283,7 +283,7 @@ private val completedStatuses = setOf("completed", "succeeded", "success", "done
 private val stoppedStatuses = setOf("stopped", "interrupted", "cancelled", "canceled")
 /** Kinds T3 does not treat as tool calls, so their text is never scanned for failure phrases. */
 private val nonToolKinds = setOf("notification", "system_notice", "proposed_plan", "todo_list", "compaction", "checkpoint",
-    "handoff", "fork", "thread_created", "run_interrupt_request", "run_interrupt_result")
+    "handoff", "fork", "thread_created", "run_interrupt_request", "run_interrupt_result", "secret_request")
 
 private val ToolActivity.lifecycle: Lifecycle get() = when {
     status == "declined" -> Lifecycle.Declined
@@ -330,6 +330,7 @@ private val t3Tools: Map<String, T3Tool> = buildMap {
     tool("device_open", WorkAction.Device, "Open|Opening|Opened|a device in the Device panel|在设备面板中打开设备")
     tool("device_screenshot", WorkAction.Device, "Take a screenshot of|Taking a screenshot of|Took a screenshot of|the device|截取设备屏幕")
     tool("device_close", WorkAction.Device, "Close|Closing|Closed|a device|关闭设备")
+    tool("request_secret", WorkAction.Other, "Ask for|Asking for|Asked for|a secret|请求凭证")
 }
 
 private val t3ServerAliases = setOf("t3-code", "t3_code", "t3code", "t3-code-direct", "t3_code_direct")

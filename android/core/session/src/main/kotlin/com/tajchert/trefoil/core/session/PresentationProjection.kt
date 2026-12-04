@@ -519,7 +519,8 @@ internal fun toolActivities(projection: JsonObject, items: List<JsonObject> = pr
             .joinToString("\n\n").takeIf { it.isNotBlank() }
         ToolActivity(
             id = item.string("id"), title = item.optionalText("title") ?: item.optionalText("toolName")
-                ?: (if (kind == "notification") item.optionalText("summary") else null) ?: kind.replace('_', ' '),
+                ?: (if (kind == "notification") item.optionalText("summary") else null)
+                ?: (if (kind == "secret_request") item.optionalText("label") else null) ?: kind.replace('_', ' '),
             detail = listOfNotNull(primary.takeIf { it.isNotBlank() }, output, diff, item.detailText("changes"),
                 item.detailText("results"), failure).distinct().joinToString("\n\n"),
             kind = kind, status = item.string("status"), startedAt = item.optionalText("startedAt"),
@@ -542,6 +543,7 @@ internal fun toolActivities(projection: JsonObject, items: List<JsonObject> = pr
             detailTruncated = notificationDetailTruncated(item),
             mcpSignIn = mcpSignInTarget(kind, item, projection.obj("thread").optionalText("id")),
             handoffRequest = if (kind == "handoff_request") handoffRequest(item, projection.obj("thread").string("id"), item.optionalText("_trefoilVisibility")) else null,
+            secretRequest = if (kind == "secret_request") secretRequest(item, projection.obj("thread").string("id"), item.optionalText("_trefoilVisibility")) else null,
         )
     }
 }

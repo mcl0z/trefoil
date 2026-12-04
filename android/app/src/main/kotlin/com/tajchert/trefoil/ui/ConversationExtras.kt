@@ -14,6 +14,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.text.style.TextOverflow
 import com.tajchert.trefoil.core.model.ConversationMessage
 import com.tajchert.trefoil.core.model.RuntimeMode
+import com.tajchert.trefoil.core.model.SecretRequestAnswer
 import com.tajchert.trefoil.core.model.ThreadSummary
 import com.tajchert.trefoil.core.session.ProjectEntryMatch
 import com.tajchert.trefoil.core.session.RollbackTarget
@@ -31,6 +32,7 @@ data class ConversationExtrasUi(
     val onSetRuntimeMode: ((RuntimeMode) -> Unit)? = null,
     val onSetInteractionMode: ((String) -> Unit)? = null,
     val onApproveProposedPlan: ((planId: String?, planMarkdown: String) -> Unit)? = null,
+    val onAnswerSecretRequest: (suspend (threadId: String, turnItemId: String, answer: SecretRequestAnswer) -> Result<Unit>)? = null,
     val resolveRollbackTarget: ((ConversationMessage) -> RollbackTarget?)? = null,
     val onRollbackCheckpoint: (suspend (RollbackTarget, Boolean) -> Result<Unit>)? = null,
     val onEditQueuedMessage: ((runId: String, newText: String) -> Unit)? = null,

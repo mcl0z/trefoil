@@ -2723,6 +2723,36 @@ class T3Client(
         }
     override suspend fun cancelHandoff(threadId: String, turnItemId: String?) =
         handoffMutation(if (turnItemId == null) "keep-here request" else "move decline", requestTimeoutMillis) { threadHandoffCancelPayload(threadId, turnItemId) to "threadHandoff.cancel" }
+    /**
+     * Answers a pending `secret_request` (`secrets.answerRequest`), sent once while writable and never replayed.
+     * Only known server error tags (`SecretRequestError`, `EnvironmentAuthorizationError`) expose their message; any
+     * other error collapses to a generic refusal so typed secrets can never leak into UI or logs.
+     */
+    override suspend fun answerSecretRequest(threadId: String, turnItemId: String, answer: SecretRequestAnswer): Unit = mutating {
+        when (answer) {
+            is SecretRequestAnswer.SaveSecret -> if (answer.secret.trim().isEmpty()) throw SecretRequestRefused("Enter a value first.")
+            is SecretRequestAnswer.SaveValues -> if (answer.values.isEmpty() || answer.values.values.any { it.trim().isEmpty() }) throw SecretRequestRefused("Fill in all required fields.")
+            SecretRequestAnswer.Decline -> Unit
+        }
+        val epoch = synchronized(lifecycleLock) {
+            if (!threadWritable() || !state.value.canWriteThreads) throw SecretRequestRefused("Reconnect to answer this request.")
+            generation
+        }
+        val payload = secretRequestAnswerPayload(threadId, turnItemId, answer)
+        try {
+            rpc("secrets.answerRequest", payload, epoch, guard = ::threadWritable, timeoutMillis = requestTimeoutMillis)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: ServerRejected) {
+            val tag = error.error?.string("_tag")
+            val safeMessage = if (tag == "SecretRequestError" || tag == "EnvironmentAuthorizationError") {
+                error.error?.string("message")?.trim()?.takeIf { it.isNotEmpty() }?.take(300)
+            } else null
+            throw SecretRequestRefused(safeMessage ?: "Could not answer the request. Try again.")
+        } catch (_: Exception) {
+            throw SecretRequestRefused("Could not answer the request. Try again.")
+        }
+    }
     override suspend fun adoptHandoff(environmentId: String, threadId: String) {
         refusableMutation(environmentId, "take-over", "threadHandoff.adopt", threadHandoffAdoptPayload(threadId), HANDOFF_ADOPT_ERROR_TAGS,
             "T3 did not let this thread be taken over.", ::ThreadHandoffRefused)

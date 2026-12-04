@@ -120,6 +120,8 @@ data class ToolActivity(
     val noticeLevel: String? = null,
     /** `handoff_request` items only. */
     val handoffRequest: HandoffRequest? = null,
+    /** `secret_request` items only. */
+    val secretRequest: SecretRequest? = null,
     /** `notification` items only: T3 `detailTruncated`, the full text is read with `orchestration.getTurnItem`. */
     val detailTruncated: Boolean = false,
     /** `system_notice` items only: T3 `mcpSignIn`, an MCP server of the agent waiting for an OAuth sign-in. */
@@ -579,6 +581,8 @@ interface TrefoilClient {
     suspend fun setInteractionMode(mode: String) { error("Interaction mode changes are unavailable") }
     /** Approves an active proposed plan by switching to default mode and dispatching the implementation prompt. */
     suspend fun approveProposedPlan(planId: String?, planMarkdown: String) { error("Plan approval is unavailable") }
+    /** Answers a pending `secret_request` card (`secrets.answerRequest`); never replayed and never logs typed secrets. */
+    suspend fun answerSecretRequest(threadId: String, turnItemId: String, answer: SecretRequestAnswer) { error("Secret requests are unavailable") }
     /** Dispatches `thread.model-selection.set` for the selected thread. */
     suspend fun setModel(model: ModelOption) { error("Model changes are unavailable") }
     /**

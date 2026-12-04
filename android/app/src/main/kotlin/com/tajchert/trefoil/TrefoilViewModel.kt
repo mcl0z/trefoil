@@ -1344,6 +1344,17 @@ class TrefoilViewModel internal constructor(
     fun resumeQueue() = queueOperation("Could not resume the queue. Check the thread status before trying again.") { client.resumeQueue() }
     fun setInteractionMode(mode: String) = mutation("Could not change interaction mode. Check the connection and try again.") { client.setInteractionMode(mode) }
     fun approveProposedPlan(planId: String?, planMarkdown: String) = mutation("Could not approve the plan. Check the thread status before trying again.") { client.approveProposedPlan(planId, planMarkdown) }
+    suspend fun answerSecretRequest(threadId: String, turnItemId: String, answer: SecretRequestAnswer): Result<Unit> =
+        try {
+            mutationsInFlight.tracked { client.answerSecretRequest(threadId, turnItemId, answer) }
+            Result.success(Unit)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: SecretRequestRefused) {
+            Result.failure(error)
+        } catch (_: Exception) {
+            Result.failure(SecretRequestRefused("Could not answer the request. Try again."))
+        }
     fun resolveRollbackTarget(message: ConversationMessage): RollbackTarget? = client.resolveRollbackTargetFor(message)
     suspend fun rollbackCheckpoint(target: RollbackTarget, restoreFiles: Boolean): Result<Unit> = runCatching {
         client.rollbackCheckpoint(target, restoreFiles)

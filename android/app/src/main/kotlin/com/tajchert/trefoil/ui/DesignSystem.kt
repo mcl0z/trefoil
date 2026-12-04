@@ -109,6 +109,9 @@ object TfIcons {
     val Shield by lazy { strokeIcon("shield", "M12 3L5 6v5c0 4.5 3 8.5 7 10 4-1.5 7-5.5 7-10V6z") }
     /** Runtime modes, matching the desktop app: supervised (lock), auto-accept edits (pen), auto (shield check), full access (shield off). */
     val Lock by lazy { strokeIcon("lock", rect(5f, 11f, 14f, 10f, 2f), "M8 11V7a4 4 0 0 1 8 0v4") }
+    /** Password visibility toggles for secret inputs. */
+    val Eye by lazy { strokeIcon("eye", "M2 12s3.8-6.5 10-6.5S22 12 22 12s-3.8 6.5-10 6.5S2 12 2 12z", circle(12f, 12f, 3f)) }
+    val EyeOff by lazy { strokeIcon("eyeOff", "M3 3l18 18", "M10.6 5.2A10.7 10.7 0 0 1 12 5.5c6.2 0 10 6.5 10 6.5a18 18 0 0 1-3.2 4.1", "M6.5 6.8A18.2 18.2 0 0 0 2 12s3.8 6.5 10 6.5a10.4 10.4 0 0 0 4.3-.9") }
     val PenLine by lazy { strokeIcon("penLine", "M13 21h8", "M16.4 3.6a2.1 2.1 0 1 1 3 3L7 19l-4 1 1-4z") }
     val ShieldCheck by lazy { strokeIcon("shieldCheck", SHIELD, "M9 12l2 2 4-4") }
     val ShieldOff by lazy {
