@@ -4,6 +4,7 @@
 package com.tajchert.trefoil.ui
 
 import com.tajchert.trefoil.ui.platform.platformKeyRepeatCount
+import com.tajchert.trefoil.ui.platform.platformReadClipboardAttachmentPaths
 import com.tajchert.trefoil.ui.platform.rememberPlatformMultiFilePicker
 import com.tajchert.trefoil.ui.shell.RegisterShortcut
 import com.tajchert.trefoil.ui.shell.ShortcutId
@@ -584,6 +585,8 @@ internal fun Conversation(
     }
     val extras = LocalConversationExtras.current
     var findOpen by rememberSaveable(state.environment?.id, composerKey) { mutableStateOf(false) }
+    val activeThreadId = if (draft == null) state.selectedThreadId else null
+    var headerIconEditorOpen by rememberSaveable(state.environment?.id, activeThreadId) { mutableStateOf(false) }
     var rewindMessage by remember(state.environment?.id, composerKey) { mutableStateOf<ConversationMessage?>(null) }
     var rewindTarget by remember(state.environment?.id, composerKey) { mutableStateOf<RollbackTarget?>(null) }
     val onRequestRewind: ((ConversationMessage) -> Unit)? = if (!readOnly && draft == null && canSend && state.activeRunId == null && extras.onRollbackCheckpoint != null) {
@@ -640,6 +643,15 @@ internal fun Conversation(
                     }
                 }
             }
+            if (headerIconEditorOpen && activeThreadId != null) {
+                ThreadIconEditorDialog(
+                    environmentId = state.environment?.id,
+                    threadId = activeThreadId,
+                    threadTitle = thread?.title?.ifBlank { tr("Untitled conversation", "无标题对话") } ?: tr("Conversation", "对话"),
+                    fallbackProjectTitle = project?.title ?: thread?.title.orEmpty(),
+                    onDismiss = { headerIconEditorOpen = false },
+                )
+            }
             Column(Modifier.fillMaxSize()) {
                 ConversationHeader(
                     title = if (draft != null) tr("New thread", "新建对话") else thread?.title?.ifBlank { tr("Untitled conversation", "无标题对话") } ?: tr("Conversation", "对话"),
@@ -660,7 +672,10 @@ internal fun Conversation(
                         }
                         actions()
                     },
-                    subtitle = subtitle, otherNeedsYou = otherNeedsYou, navigationIcon = navigationIcon, compact = compactHeight)
+                    subtitle = subtitle, otherNeedsYou = otherNeedsYou, navigationIcon = navigationIcon, compact = compactHeight,
+                    environmentId = state.environment?.id,
+                    threadId = activeThreadId,
+                    onClickIcon = if (activeThreadId != null && !readOnly) ({ headerIconEditorOpen = true }) else null)
                 HorizontalDivider(color = c.line)
                 ConversationFindBarHost(
                     open = findOpen,
@@ -1063,7 +1078,23 @@ internal fun HtmlRenderRow(activity: ToolActivity) {
 }
 
 @Composable
-private fun ConversationHeader(title: String, projectTitle: String?, branch: String?, working: Boolean, workStartedAt: Long?, startingLabel: String? = null, onBack: (() -> Unit)?, actions: @Composable RowScope.() -> Unit, subtitle: String? = null, otherNeedsYou: Int = 0, navigationIcon: (@Composable () -> Unit)? = null, compact: Boolean = false) {
+private fun ConversationHeader(
+    title: String,
+    projectTitle: String?,
+    branch: String?,
+    working: Boolean,
+    workStartedAt: Long?,
+    startingLabel: String? = null,
+    onBack: (() -> Unit)?,
+    actions: @Composable RowScope.() -> Unit,
+    subtitle: String? = null,
+    otherNeedsYou: Int = 0,
+    navigationIcon: (@Composable () -> Unit)? = null,
+    compact: Boolean = false,
+    environmentId: String? = null,
+    threadId: String? = null,
+    onClickIcon: (() -> Unit)? = null,
+) {
     val c = Tf.colors
     val leading = onBack != null || navigationIcon != null
     // Wide pane: a 64dp header like the thread list's, and a 48dp Back target (its start inset shrinks so the glyph and the title stay put).
@@ -1086,7 +1117,24 @@ private fun ConversationHeader(title: String, projectTitle: String?, branch: Str
             Column(Modifier.fillMaxWidth().padding(start = if (leading) 2.dp else 0.dp), verticalArrangement = Arrangement.Center) {
                 if (compact) {
                     // One line: the title, then the (capped) project name and work status; the title takes whatever they leave.
+                    val customizeIconLabel = tr("Customize icon", "自定义图标")
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (threadId != null) {
+                            val avatarFallback = projectTitle ?: title
+                            ThreadAvatarTile(
+                                environmentId = environmentId,
+                                threadId = threadId,
+                                fallbackTitle = avatarFallback,
+                                size = 20.dp,
+                                key = avatarFallback,
+                                modifier = if (onClickIcon != null) {
+                                    Modifier
+                                        .semantics { contentDescription = customizeIconLabel }
+                                        .clickable(role = Role.Button, onClick = onClickIcon)
+                                        .handPointer()
+                                } else Modifier,
+                            )
+                        }
                         Text(title, Modifier.weight(1f, fill = false), style = TrefoilType.rowTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         if (projectTitle != null) Text(projectTitle, Modifier.widthIn(max = 120.dp), style = TrefoilType.meta, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         if (working) {
@@ -1097,9 +1145,27 @@ private fun ConversationHeader(title: String, projectTitle: String?, branch: Str
                 } else {
                     Text(title, style = TrefoilType.rowTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (subtitle != null) Text(subtitle, style = TrefoilType.meta, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (projectTitle != null || working) Row(Modifier.padding(top = 3.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        if (projectTitle != null) {
+                    if (projectTitle != null || threadId != null || working) Row(Modifier.padding(top = 3.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (threadId != null) {
+                            val avatarFallback = projectTitle ?: title
+                            val customizeIconLabel = tr("Customize icon", "自定义图标")
+                            ThreadAvatarTile(
+                                environmentId = environmentId,
+                                threadId = threadId,
+                                fallbackTitle = avatarFallback,
+                                size = 22.dp,
+                                key = avatarFallback,
+                                modifier = if (onClickIcon != null) {
+                                    Modifier
+                                        .semantics { contentDescription = customizeIconLabel }
+                                        .clickable(role = Role.Button, onClick = onClickIcon)
+                                        .handPointer()
+                                } else Modifier,
+                            )
+                        } else if (projectTitle != null) {
                             ProjectTile(projectTitle, size = 20.dp)
+                        }
+                        if (projectTitle != null) {
                             Text(projectTitle, style = TrefoilType.meta, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                             if (branch != null) BranchLabel(branch, Modifier.weight(1f, fill = false))
                         }
@@ -1228,6 +1294,23 @@ internal fun ConversationComposer(
             }
             is SlashMenuAction.InsertText -> edited(applySlashMenuSelection(value, trigger, action.replacement))
         }
+    }
+    val pasteAttachmentKeys = Modifier.onPreviewKeyEvent { event ->
+        if (event.type == KeyEventType.KeyDown &&
+            event.key == Key.V &&
+            (event.isCtrlPressed || event.isMetaPressed) &&
+            !event.isAltPressed &&
+            !event.isShiftPressed &&
+            state.canWrite &&
+            !state.busy &&
+            !waiting
+        ) {
+            val paths = platformReadClipboardAttachmentPaths()
+            if (paths.isNotEmpty()) {
+                onAddAttachmentUris(paths)
+                true
+            } else false
+        } else false
     }
     val slashKeys = Modifier.onPreviewKeyEvent { event ->
         if (slashMenuVisible && event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
@@ -1384,7 +1467,7 @@ internal fun ConversationComposer(
                     BasicTextField(
                         value = value, onValueChange = ::edited, maxLines = if (compactHeight) 2 else 6,
                         textStyle = MaterialTheme.typography.bodyLarge.copy(color = fieldColor), cursorBrush = SolidColor(c.accent),
-                        modifier = slashKeys.then(suggestionKeys).then(enterKeys).then(suggestionSwipe).focusRequester(focus)
+                        modifier = pasteAttachmentKeys.then(slashKeys).then(suggestionKeys).then(enterKeys).then(suggestionSwipe).focusRequester(focus)
                             // The size animation is only for the hint wrapping onto a second line; typed text must grow the field as before.
                             // It clips, so it wraps the field's padding, which has the room the 28dp accept pill overflows a line into.
                             .then(if (text.isEmpty() && !reducedMotion) Modifier.animateContentSize(tween(180)) else Modifier)

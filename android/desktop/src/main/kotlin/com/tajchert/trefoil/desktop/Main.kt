@@ -1,15 +1,38 @@
 package com.tajchert.trefoil.desktop
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import com.tajchert.trefoil.core.model.ConnectionStatus
+import com.tajchert.trefoil.core.model.closesComposer
+import com.tajchert.trefoil.core.model.selectedHandoff
 import com.tajchert.trefoil.handoffUi
 import com.tajchert.trefoil.mcpSignInUi
 import com.tajchert.trefoil.threadAdoption
@@ -21,6 +44,15 @@ import com.tajchert.trefoil.ui.platform.DesktopWindowMetrics
 import com.tajchert.trefoil.ui.platform.LocalDesktopWindowMetrics
 import com.tajchert.trefoil.ui.pr.PullRequestUi
 import com.tajchert.trefoil.ui.settings.SettingsActions
+import java.awt.datatransfer.DataFlavor
+import java.awt.dnd.DnDConstants
+import java.awt.dnd.DropTarget
+import java.awt.dnd.DropTargetAdapter
+import java.awt.dnd.DropTargetDragEvent
+import java.awt.dnd.DropTargetDropEvent
+import java.awt.dnd.DropTargetEvent
+import java.io.File
+import kotlinx.coroutines.launch
 
 fun main() {
     val model = DesktopAppModel()
@@ -34,6 +66,70 @@ fun main() {
             state = windowState,
             title = "Trefoil",
         ) {
+            var draggingFiles by remember { mutableStateOf(false) }
+            val scope = rememberCoroutineScope()
+            DisposableEffect(window, model, scope) {
+                val listener = object : DropTargetAdapter() {
+                    override fun dragEnter(dtde: DropTargetDragEvent) {
+                        if (dtde.isDataFlavorSupported(DataFlavor.javaFileListFlavor)) {
+                            dtde.acceptDrag(DnDConstants.ACTION_COPY)
+                            scope.launch { draggingFiles = true }
+                        } else {
+                            dtde.rejectDrag()
+                        }
+                    }
+
+                    override fun dragOver(dtde: DropTargetDragEvent) {
+                        if (dtde.isDataFlavorSupported(DataFlavor.javaFileListFlavor)) {
+                            dtde.acceptDrag(DnDConstants.ACTION_COPY)
+                            if (!draggingFiles) scope.launch { draggingFiles = true }
+                        } else {
+                            dtde.rejectDrag()
+                        }
+                    }
+
+                    override fun dragExit(dte: DropTargetEvent) {
+                        scope.launch { draggingFiles = false }
+                    }
+
+                    override fun drop(dtde: DropTargetDropEvent) {
+                        scope.launch { draggingFiles = false }
+                        if (!dtde.isDataFlavorSupported(DataFlavor.javaFileListFlavor)) {
+                            dtde.rejectDrop()
+                            return
+                        }
+                        dtde.acceptDrop(DnDConstants.ACTION_COPY)
+                        val handled = runCatching {
+                            val raw = dtde.transferable.getTransferData(DataFlavor.javaFileListFlavor) as? List<*>
+                            val paths = raw.orEmpty()
+                                .filterIsInstance<File>()
+                                .filter { it.exists() && it.isFile }
+                                .map { it.absolutePath }
+                            val currentState = model.state.value
+                            val currentDraft = model.draft.value
+                            val composerKey = currentDraft?.let { draftComposerKey(it) } ?: currentState.selectedThreadId
+                            val canAttach = if (currentDraft != null) {
+                                currentState.canLaunchThreads
+                            } else {
+                                currentState.canWrite && !currentState.selectedHandoff.closesComposer
+                            }
+                            if (composerKey != null && paths.isNotEmpty() && canAttach && !currentState.busy) {
+                                val attachmentKey = currentState.environment?.id?.let { "$it:$composerKey" } ?: composerKey
+                                model.addComposerAttachments(attachmentKey, paths)
+                                true
+                            } else {
+                                false
+                            }
+                        }.getOrDefault(false)
+                        dtde.dropComplete(handled)
+                    }
+                }
+                window.dropTarget = DropTarget(window, DnDConstants.ACTION_COPY, listener, true)
+                onDispose {
+                    draggingFiles = false
+                    window.dropTarget = null
+                }
+            }
             BoxWithConstraints(Modifier.fillMaxSize()) {
                 val metrics = remember(maxWidth, maxHeight) {
                     DesktopWindowMetrics(
@@ -44,7 +140,17 @@ fun main() {
                 val appearance by model.appearance.collectAsState()
                 CompositionLocalProvider(LocalDesktopWindowMetrics provides metrics) {
                     TrefoilTheme(appearance = appearance) {
-                        DesktopAppContent(model)
+                        Box(Modifier.fillMaxSize()) {
+                            DesktopAppContent(model)
+                            AnimatedVisibility(
+                                visible = draggingFiles,
+                                enter = fadeIn(tween(120)),
+                                exit = fadeOut(tween(100)),
+                                modifier = Modifier.fillMaxSize(),
+                            ) {
+                                DesktopDropFilesOverlay()
+                            }
+                        }
                     }
                 }
             }
@@ -93,6 +199,7 @@ private fun DesktopAppContent(model: DesktopAppModel) {
     val workspaceMoves by model.workspaceMoves.state.collectAsState()
     val mcpSignInState by model.mcpSignIn.state.collectAsState()
     val appearance by model.appearance.collectAsState()
+    val threadIcons by model.threadIcons.collectAsState()
     val providerActionBusy by model.providerActionBusy.collectAsState()
     val settingsNotice by model.settingsNotice.collectAsState()
     val settingsActions = remember(hideTestFiles, providerActionBusy, settingsNotice) {
@@ -117,7 +224,7 @@ private fun DesktopAppContent(model: DesktopAppModel) {
             onRunStorageCleanup = model::runStorageCleanup,
             providerActionBusy = providerActionBusy,
             settingsNotice = settingsNotice,
-            appVersionLabel = "v0.28.0-custom.31",
+            appVersionLabel = "v0.28.0-custom.32",
         )
     }
 
@@ -196,10 +303,20 @@ private fun DesktopAppContent(model: DesktopAppModel) {
         )
     }
 
+    val threadIconStore = remember(threadIcons, model) {
+        ThreadIconStoreUi(
+            icons = threadIcons,
+            onSave = model::saveThreadIcon,
+            onClear = model::clearThreadIcon,
+            onImportImage = model::importThreadIconImage,
+        )
+    }
+
     ProvideWindowFold {
         CompositionLocalProvider(
             LocalMcpSignIn provides mcpSignInUi,
             LocalConversationExtras provides conversationExtrasUi,
+            LocalThreadIcons provides threadIconStore,
         ) {
             TrefoilApp(
                 onThreadShown = model::setThreadShown,
@@ -304,6 +421,59 @@ private fun DesktopAppContent(model: DesktopAppModel) {
                 appearance = appearance,
                 settingsActions = settingsActions,
             )
+        }
+    }
+}
+
+@Composable
+private fun DesktopDropFilesOverlay() {
+    val c = Tf.colors
+    val cardShape = RoundedCornerShape(18.dp)
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(c.bg.copy(alpha = 0.52f))
+            .padding(24.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            shape = cardShape,
+            color = c.sheet.copy(alpha = 0.94f),
+            tonalElevation = 2.dp,
+            shadowElevation = 6.dp,
+            modifier = Modifier
+                .clip(cardShape)
+                .drawWithContent {
+                    drawContent()
+                    val strokePx = 1.5.dp.toPx()
+                    val radiusPx = 18.dp.toPx()
+                    drawRoundRect(
+                        color = c.accent.copy(alpha = 0.72f),
+                        cornerRadius = CornerRadius(radiusPx, radiusPx),
+                        style = Stroke(
+                            width = strokePx,
+                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 8f), 0f),
+                        ),
+                    )
+                },
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 36.dp, vertical = 28.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Icon(
+                    imageVector = TfIcons.Attach,
+                    contentDescription = null,
+                    tint = c.accent,
+                    modifier = Modifier.size(28.dp),
+                )
+                Text(
+                    text = tr("Drop files to attach", "松手添加文件为附件"),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = c.text,
+                )
+            }
         }
     }
 }

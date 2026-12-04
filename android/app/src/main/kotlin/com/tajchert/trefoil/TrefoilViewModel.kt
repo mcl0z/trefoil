@@ -2,6 +2,9 @@ package com.tajchert.trefoil
 
 import android.app.Application
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.tajchert.trefoil.core.model.*
@@ -9,8 +12,12 @@ import com.tajchert.trefoil.ui.AttachmentUploadProgress
 import com.tajchert.trefoil.ui.ComposerSubmission
 import com.tajchert.trefoil.ui.PendingComposerAttachment
 import com.tajchert.trefoil.ui.SendOutcome
+import com.tajchert.trefoil.ui.ThreadIconSpec
+import com.tajchert.trefoil.ui.decodeThreadIconSpec
+import com.tajchert.trefoil.ui.encodeThreadIconSpec
 import com.tajchert.trefoil.ui.l10n
 import com.tajchert.trefoil.ui.readDocumentAttachment
+import com.tajchert.trefoil.ui.threadIconKey
 import com.tajchert.trefoil.ui.settings.ClientAppearanceSettings
 import com.tajchert.trefoil.ui.SideChatResult
 import com.tajchert.trefoil.ui.SideChatState
@@ -58,6 +65,9 @@ import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import okhttp3.OkHttpClient
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.coroutineContext
@@ -295,6 +305,8 @@ class TrefoilViewModel internal constructor(
     val agentNotifications: StateFlow<Boolean> = _agentNotifications.asStateFlow()
     private val _appearance = MutableStateFlow(loadAppearanceSettings())
     val appearance: StateFlow<ClientAppearanceSettings> = _appearance.asStateFlow()
+    private val _threadIcons = MutableStateFlow(loadThreadIcons())
+    val threadIcons: StateFlow<Map<String, ThreadIconSpec>> = _threadIcons.asStateFlow()
     private val _providerActionBusy = MutableStateFlow<Set<String>>(emptySet())
     val providerActionBusy: StateFlow<Set<String>> = _providerActionBusy.asStateFlow()
     private val _settingsNotice = MutableStateFlow<String?>(null)
@@ -321,6 +333,107 @@ class TrefoilViewModel internal constructor(
     fun setTodoBarTucked(tucked: Boolean) {
         if (_appearance.value.todoBarTucked != tucked) {
             updateAppearance(_appearance.value.copy(todoBarTucked = tucked))
+        }
+    }
+
+    private fun loadThreadIcons(): Map<String, ThreadIconSpec> = buildMap {
+        for ((k, v) in prefs.all) {
+            if (k.startsWith(THREAD_ICON_PREFIX) && v is String) {
+                val iconKey = k.removePrefix(THREAD_ICON_PREFIX)
+                val spec = decodeThreadIconSpec(v)
+                if (iconKey.isNotEmpty() && spec != null) put(iconKey, spec)
+            }
+        }
+    }
+
+    private fun cleanupUnusedThreadIconFile(old: ThreadIconSpec?) {
+        val oldImage = old as? ThreadIconSpec.ImageFile ?: return
+        val iconsDir = runCatching { File(getApplication<Application>().filesDir, "thread_icons").canonicalFile }.getOrNull() ?: return
+        val oldFile = runCatching { File(oldImage.path).canonicalFile }.getOrNull() ?: return
+        val inPrivateDir = oldFile.parentFile == iconsDir || oldFile.path.startsWith(iconsDir.path + File.separator)
+        if (!inPrivateDir) return
+        val stillReferenced = _threadIcons.value.values.any { spec ->
+            spec is ThreadIconSpec.ImageFile &&
+                (spec.path == oldImage.path || runCatching { File(spec.path).canonicalFile }.getOrNull() == oldFile)
+        }
+        if (!stillReferenced) {
+            runCatching { oldFile.delete() }
+        }
+    }
+
+    fun saveThreadIcon(environmentId: String?, threadId: String, spec: ThreadIconSpec) {
+        val key = threadIconKey(environmentId, threadId)
+        val old = _threadIcons.value[key]
+        prefs.edit().putString("$THREAD_ICON_PREFIX$key", encodeThreadIconSpec(spec)).apply()
+        _threadIcons.update { it + (key to spec) }
+        if (old != spec) cleanupUnusedThreadIconFile(old)
+    }
+
+    fun clearThreadIcon(environmentId: String?, threadId: String) {
+        val key = threadIconKey(environmentId, threadId)
+        val old = _threadIcons.value[key]
+        prefs.edit().remove("$THREAD_ICON_PREFIX$key").apply()
+        _threadIcons.update { it - key }
+        cleanupUnusedThreadIconFile(old)
+    }
+
+    suspend fun importThreadIconImage(sourceUriOrPath: String): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val raw = sourceUriOrPath.trim()
+            require(raw.isNotEmpty()) { "Empty image source" }
+            val app = getApplication<Application>()
+            val isUri = raw.startsWith("content://", ignoreCase = true) || raw.startsWith("file://", ignoreCase = true)
+            fun openStream() = if (isUri) {
+                app.contentResolver.openInputStream(Uri.parse(raw))
+            } else {
+                val file = File(raw)
+                if (file.isFile) FileInputStream(file) else null
+            }
+
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            openStream()?.use { BitmapFactory.decodeStream(it, null, bounds) }
+                ?: error("Could not open image source")
+            require(bounds.outWidth > 0 && bounds.outHeight > 0) { "Unsupported or invalid image" }
+
+            var sampleSize = 1
+            val targetDecodeSize = 512
+            while (bounds.outWidth / (sampleSize * 2) >= targetDecodeSize &&
+                bounds.outHeight / (sampleSize * 2) >= targetDecodeSize
+            ) {
+                sampleSize *= 2
+            }
+
+            val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            val decoded = openStream()?.use { BitmapFactory.decodeStream(it, null, decodeOpts) }
+                ?: error("Could not decode image")
+
+            var cropped: Bitmap? = null
+            var scaled: Bitmap? = null
+            try {
+                val side = minOf(decoded.width, decoded.height)
+                val left = (decoded.width - side) / 2
+                val top = (decoded.height - side) / 2
+                cropped = if (left == 0 && top == 0 && decoded.width == side && decoded.height == side) {
+                    decoded
+                } else {
+                    Bitmap.createBitmap(decoded, left, top, side, side)
+                }
+                scaled = if (cropped.width == 256 && cropped.height == 256) {
+                    cropped
+                } else {
+                    Bitmap.createScaledBitmap(cropped, 256, 256, true)
+                }
+                val dir = File(app.filesDir, "thread_icons").apply { mkdirs() }
+                val outFile = File(dir, "${UUID.randomUUID()}.png")
+                FileOutputStream(outFile).use { out ->
+                    check(scaled.compress(Bitmap.CompressFormat.PNG, 100, out)) { "Failed to write icon PNG" }
+                }
+                outFile.absolutePath
+            } finally {
+                if (scaled != null && scaled !== cropped && scaled !== decoded && !scaled.isRecycled) scaled.recycle()
+                if (cropped != null && cropped !== decoded && !cropped.isRecycled) cropped.recycle()
+                if (!decoded.isRecycled) decoded.recycle()
+            }
         }
     }
 
@@ -2089,6 +2202,7 @@ class TrefoilViewModel internal constructor(
         const val LAST_ENVIRONMENT = "lastEnvironmentId"
         const val LAST_THREAD_PREFIX = "lastThreadId_"
         const val APPEARANCE_PREFIX = "appearance_"
+        const val THREAD_ICON_PREFIX = "thread_icon_"
         const val THREAD_SNAPSHOT_SAVE_DEBOUNCE_MS = 1_500L
         const val KEEP_CONNECTED = "keepConnectedInBackground"
         const val AGENT_NOTIFICATIONS = "agentNotifications"

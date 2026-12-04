@@ -18,17 +18,25 @@ import com.tajchert.trefoil.ui.platform.platformOpenExternalUrl
 import com.tajchert.trefoil.ui.ports.PortForwardCoordinator
 import com.tajchert.trefoil.ui.pr.PullRequestSender
 import com.tajchert.trefoil.ui.screens.ScreenSessionCoordinator
+import java.awt.RenderingHints
+import java.awt.image.BufferedImage
+import java.io.ByteArrayInputStream
 import java.io.File
 import java.net.URI
 import java.net.URLEncoder
 import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.util.Properties
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
+import javax.imageio.ImageIO
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import okhttp3.OkHttpClient
+import org.jetbrains.skia.EncodedImageFormat
+import org.jetbrains.skia.Image as SkiaImage
 
 /**
  * Desktop application state & session controller driving the exact same shared [TrefoilApp] UI
@@ -81,6 +89,11 @@ internal class DesktopAppModel(
     val hideTestFiles: StateFlow<Boolean> = _hideTestFiles.asStateFlow()
     private val _appearance = MutableStateFlow(loadAppearanceSettings())
     val appearance: StateFlow<ClientAppearanceSettings> = _appearance.asStateFlow()
+    private val threadIconsFile = File(dataDir, "thread-icons.properties")
+    private val threadIconsDir = File(dataDir, "thread_icons")
+    private val threadIconsLock = Any()
+    private val _threadIcons = MutableStateFlow(loadThreadIcons())
+    val threadIcons: StateFlow<Map<String, ThreadIconSpec>> = _threadIcons.asStateFlow()
     private val _providerActionBusy = MutableStateFlow<Set<String>>(emptySet())
     val providerActionBusy: StateFlow<Set<String>> = _providerActionBusy.asStateFlow()
     private val _settingsNotice = MutableStateFlow<String?>(null)
@@ -104,6 +117,118 @@ internal class DesktopAppModel(
     fun setTodoBarTucked(tucked: Boolean) {
         if (_appearance.value.todoBarTucked != tucked) {
             updateAppearance(_appearance.value.copy(todoBarTucked = tucked))
+        }
+    }
+
+    private fun loadThreadIcons(): Map<String, ThreadIconSpec> = synchronized(threadIconsLock) {
+        if (!threadIconsFile.isFile) return@synchronized emptyMap()
+        runCatching {
+            val props = Properties()
+            threadIconsFile.bufferedReader(Charsets.UTF_8).use { props.load(it) }
+            buildMap {
+                for (key in props.stringPropertyNames()) {
+                    val raw = props.getProperty(key) ?: continue
+                    decodeThreadIconSpec(raw)?.let { put(key, it) }
+                }
+            }
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun persistThreadIcons(map: Map<String, ThreadIconSpec>) {
+        synchronized(threadIconsLock) {
+            runCatching {
+                dataDir.mkdirs()
+                val props = Properties()
+                map.forEach { (k, v) -> props.setProperty(k, encodeThreadIconSpec(v)) }
+                val tmp = File(dataDir, "${threadIconsFile.name}.tmp")
+                tmp.bufferedWriter(Charsets.UTF_8).use { props.store(it, "Trefoil Custom Thread Icons") }
+                try {
+                    Files.move(tmp.toPath(), threadIconsFile.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+                } catch (_: Exception) {
+                    Files.move(tmp.toPath(), threadIconsFile.toPath(), StandardCopyOption.REPLACE_EXISTING)
+                }
+            }
+            pruneUnusedThreadIconFilesLocked(map)
+        }
+    }
+
+    private fun pruneUnusedThreadIconFilesLocked(active: Map<String, ThreadIconSpec>) {
+        runCatching {
+            if (!threadIconsDir.isDirectory) return
+            val referenced = active.values
+                .filterIsInstance<ThreadIconSpec.ImageFile>()
+                .mapNotNull { runCatching { File(it.path).canonicalPath }.getOrNull() }
+                .toSet()
+            threadIconsDir.listFiles()?.forEach { file ->
+                if (file.isFile) {
+                    val canonical = runCatching { file.canonicalPath }.getOrNull()
+                    if (canonical != null && canonical !in referenced) {
+                        runCatching { file.delete() }
+                    }
+                }
+            }
+        }
+    }
+
+    fun saveThreadIcon(environmentId: String?, threadId: String, spec: ThreadIconSpec) {
+        val key = threadIconKey(environmentId, threadId)
+        val next = _threadIcons.updateAndGet { it + (key to spec) }
+        persistThreadIcons(next)
+    }
+
+    fun clearThreadIcon(environmentId: String?, threadId: String) {
+        val key = threadIconKey(environmentId, threadId)
+        val fallbackKey = threadIconKey(null, threadId)
+        val next = _threadIcons.updateAndGet { it - key - fallbackKey }
+        persistThreadIcons(next)
+    }
+
+    suspend fun importThreadIconImage(sourcePath: String): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val trimmed = sourcePath.trim().removeSurrounding("\"").removeSurrounding("'")
+            require(trimmed.isNotEmpty()) { l10n("Please choose an image file.", "请选择图片文件。") }
+            val file = if (trimmed.startsWith("file://", ignoreCase = true)) {
+                File(URI(trimmed))
+            } else {
+                File(trimmed)
+            }
+            require(file.isFile && file.canRead()) { l10n("Image file not found.", "找不到该图片文件。") }
+
+            val decoded: BufferedImage = ImageIO.read(file) ?: run {
+                val bytes = file.readBytes()
+                val pngBytes = SkiaImage.makeFromEncoded(bytes).use { skia ->
+                    skia.encodeToData(EncodedImageFormat.PNG)?.use { it.bytes }
+                } ?: error(l10n("Unsupported image format.", "不支持的图片格式。"))
+                ByteArrayInputStream(pngBytes).use { ImageIO.read(it) }
+                    ?: error(l10n("Could not decode image.", "无法解码该图片。"))
+            }
+
+            val srcW = decoded.width
+            val srcH = decoded.height
+            require(srcW > 0 && srcH > 0) { l10n("Invalid image dimensions.", "图片尺寸无效。") }
+
+            val side = minOf(srcW, srcH)
+            val cropX = (srcW - side) / 2
+            val cropY = (srcH - side) / 2
+            val targetSize = 256
+            val scaled = BufferedImage(targetSize, targetSize, BufferedImage.TYPE_INT_ARGB)
+            val g = scaled.createGraphics()
+            try {
+                g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC)
+                g.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY)
+                g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+                g.drawImage(decoded, 0, 0, targetSize, targetSize, cropX, cropY, cropX + side, cropY + side, null)
+            } finally {
+                g.dispose()
+            }
+
+            threadIconsDir.mkdirs()
+            val dest = File(threadIconsDir, "${UUID.randomUUID()}.png")
+            val ok = ImageIO.write(scaled, "png", dest)
+            require(ok && dest.isFile && dest.length() > 0L) {
+                l10n("Could not save icon image.", "无法保存图标图片。")
+            }
+            dest.absolutePath
         }
     }
 

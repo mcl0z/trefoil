@@ -18,12 +18,17 @@ import java.awt.Cursor
 import java.awt.Desktop
 import java.awt.FileDialog
 import java.awt.Frame
+import java.awt.Image
 import java.awt.Toolkit
+import java.awt.datatransfer.DataFlavor
 import java.awt.datatransfer.StringSelection
+import java.awt.image.BufferedImage
 import java.io.File
+import java.io.FilenameFilter
 import java.net.URI
 import java.util.Calendar
 import java.util.Locale
+import javax.imageio.ImageIO
 import javax.swing.SwingUtilities
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -141,6 +146,70 @@ internal fun rememberPlatformMultiFilePicker(onPicked: (List<String>) -> Unit): 
             }
         }
     }
+}
+
+private val ICON_IMAGE_EXTENSIONS = setOf("png", "jpg", "jpeg", "webp", "gif", "bmp")
+
+@Composable
+internal fun rememberPlatformSingleImagePicker(onPicked: (String) -> Unit): () -> Unit {
+    val currentOnPicked by rememberUpdatedState(onPicked)
+    return remember {
+        {
+            SwingUtilities.invokeLater {
+                val dialog = FileDialog(null as Frame?, "Select Image", FileDialog.LOAD).apply {
+                    isMultipleMode = false
+                    filenameFilter = FilenameFilter { _, name ->
+                        name.substringAfterLast('.', "").lowercase(Locale.ROOT) in ICON_IMAGE_EXTENSIONS
+                    }
+                    isVisible = true
+                }
+                val file = dialog.files?.firstOrNull()
+                dialog.dispose()
+                if (file != null && file.isFile) currentOnPicked(file.absolutePath)
+            }
+        }
+    }
+}
+
+/**
+ * Reads copied files (`javaFileListFlavor`) or a copied bitmap (`imageFlavor`) from the desktop system clipboard.
+ * Returns empty when the clipboard holds only plain text so standard text paste keeps working untouched.
+ */
+internal fun platformReadClipboardAttachmentPaths(): List<String> = runCatching<List<String>> {
+    val clipboard = Toolkit.getDefaultToolkit().systemClipboard
+    val contents = clipboard.getContents(null) ?: return@runCatching emptyList()
+    if (contents.isDataFlavorSupported(DataFlavor.javaFileListFlavor)) {
+        val raw = contents.getTransferData(DataFlavor.javaFileListFlavor) as? List<*>
+        val files = raw.orEmpty()
+            .filterIsInstance<File>()
+            .filter { it.isFile && it.canRead() }
+            .map { it.absolutePath }
+        if (files.isNotEmpty()) return@runCatching files
+    }
+    if (contents.isDataFlavorSupported(DataFlavor.imageFlavor)) {
+        val image = contents.getTransferData(DataFlavor.imageFlavor) as? Image ?: return@runCatching emptyList()
+        val buffered = toBufferedImage(image) ?: return@runCatching emptyList()
+        val out = File.createTempFile("trefoil-clipboard-", ".png").apply { deleteOnExit() }
+        if (ImageIO.write(buffered, "png", out) && out.isFile && out.length() > 0L) {
+            return@runCatching listOf(out.absolutePath)
+        }
+    }
+    emptyList()
+}.getOrDefault(emptyList())
+
+private fun toBufferedImage(image: Image): BufferedImage? {
+    if (image is BufferedImage) return image
+    val width = image.getWidth(null)
+    val height = image.getHeight(null)
+    if (width <= 0 || height <= 0) return null
+    val buffered = BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB)
+    val g = buffered.createGraphics()
+    try {
+        g.drawImage(image, 0, 0, null)
+    } finally {
+        g.dispose()
+    }
+    return buffered
 }
 
 @Composable

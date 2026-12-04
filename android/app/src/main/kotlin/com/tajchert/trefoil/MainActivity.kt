@@ -45,6 +45,8 @@ import com.tajchert.trefoil.ui.settings.SettingsActions
 import com.tajchert.trefoil.ui.ConversationExtrasUi
 import com.tajchert.trefoil.ui.LocalConversationExtras
 import com.tajchert.trefoil.ui.LocalMcpSignIn
+import com.tajchert.trefoil.ui.LocalThreadIcons
+import com.tajchert.trefoil.ui.ThreadIconStoreUi
 import androidx.compose.runtime.CompositionLocalProvider
 import com.tajchert.trefoil.ui.issues.IssuesUi
 import com.tajchert.trefoil.notifications.AgentAlertNotifier
@@ -314,6 +316,15 @@ class MainActivity : ComponentActivity() {
                 )
             }
             val appearance by model.appearance.collectAsStateWithLifecycle()
+            val threadIcons by model.threadIcons.collectAsStateWithLifecycle()
+            val threadIconStore = remember(threadIcons, model) {
+                ThreadIconStoreUi(
+                    icons = threadIcons,
+                    onSave = model::saveThreadIcon,
+                    onClear = model::clearThreadIcon,
+                    onImportImage = model::importThreadIconImage,
+                )
+            }
             val providerActionBusy by model.providerActionBusy.collectAsStateWithLifecycle()
             val settingsNotice by model.settingsNotice.collectAsStateWithLifecycle()
             val settingsActions = remember(keepConnected, agentNotifications, hideTestFiles, providerActionBusy, settingsNotice) {
@@ -338,10 +349,15 @@ class MainActivity : ComponentActivity() {
                     onRunStorageCleanup = model::runStorageCleanup,
                     providerActionBusy = providerActionBusy,
                     settingsNotice = settingsNotice,
-                    appVersionLabel = "v0.28.0-custom.31",
+                    appVersionLabel = "v0.28.0-custom.32",
                 )
             }
-            ProvideWindowFold { CompositionLocalProvider(LocalMcpSignIn provides mcpSignInUi, LocalConversationExtras provides conversationExtrasUi) { TrefoilApp(
+            ProvideWindowFold {
+                CompositionLocalProvider(
+                    LocalMcpSignIn provides mcpSignInUi,
+                    LocalConversationExtras provides conversationExtrasUi,
+                    LocalThreadIcons provides threadIconStore,
+                ) { TrefoilApp(
                 onThreadShown = model::setThreadShown,
                 onHtmlPreviewTheme = model::setHtmlPreviewTheme,
                 usageOpenRequest = usageRequest,
@@ -436,7 +452,8 @@ class MainActivity : ComponentActivity() {
                 pullRequests = pullRequestUi,
                 appearance = appearance,
                 settingsActions = settingsActions,
-            ) } }
+            ) }
+            }
         }
     }
 }

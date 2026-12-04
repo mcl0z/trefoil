@@ -41,6 +41,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import com.tajchert.trefoil.R
 import com.tajchert.trefoil.ui.shareText
+import java.io.File
+import java.io.FileInputStream
 import java.util.Calendar
 import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
@@ -152,14 +154,18 @@ internal fun rememberPlatformLocalImageThumbnail(uriString: String, isImage: Boo
     LaunchedEffect(uriString) {
         bitmap = withContext(Dispatchers.IO) {
             runCatching {
-                val uri = Uri.parse(uriString)
+                val openStream: () -> java.io.InputStream? = if (uriString.startsWith("/")) {
+                    { File(uriString).takeIf { it.isFile }?.let(::FileInputStream) }
+                } else {
+                    { context.contentResolver.openInputStream(Uri.parse(uriString)) }
+                }
                 val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+                openStream()?.use { BitmapFactory.decodeStream(it, null, bounds) }
                 if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
                 var sample = 1
                 while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= maxEdgePx) sample *= 2
                 val opts = BitmapFactory.Options().apply { inSampleSize = sample }
-                context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }?.asImageBitmap()
+                openStream()?.use { BitmapFactory.decodeStream(it, null, opts) }?.asImageBitmap()
             }.getOrNull()
         }
     }
@@ -173,6 +179,17 @@ internal fun rememberPlatformMultiFilePicker(onPicked: (List<String>) -> Unit): 
     }
     return remember(launcher) { { launcher.launch(arrayOf("*/*")) } }
 }
+
+@Composable
+internal fun rememberPlatformSingleImagePicker(onPicked: (String) -> Unit): () -> Unit {
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) onPicked(uri.toString())
+    }
+    return remember(launcher) { { launcher.launch(arrayOf("image/*")) } }
+}
+
+/** Reads file paths or an image from the system clipboard on Desktop; Android leaves paste to the IME. */
+internal fun platformReadClipboardAttachmentPaths(): List<String> = emptyList()
 
 @Composable
 internal fun rememberPlatformSingleTextFilePicker(

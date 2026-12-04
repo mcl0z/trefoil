@@ -80,6 +80,7 @@ internal fun ThreadActionsDropdown(
         var snooze by rememberSaveable { mutableStateOf(false) }
         var customSnooze by rememberSaveable { mutableStateOf(false) }
         var runtimeModeOpen by rememberSaveable { mutableStateOf(false) }
+        var iconEditorOpen by rememberSaveable { mutableStateOf(false) }
         var confirmDelete by rememberSaveable { mutableStateOf(false) }
         val clipboard = LocalClipboardManager.current
         val isArchived = thread.archived || thread.archivedAt != null
@@ -145,7 +146,12 @@ internal fun ThreadActionsDropdown(
                     onClick = { close(); onSetInteractionMode.invoke(nextMode.wire) },
                 )
             }
-            if (onOpenAgents != null || onOpenChanges != null || onContinueElsewhere != null || onChangeProject != null || canSetRuntimeMode || canTogglePlan) HorizontalDivider()
+            DropdownMenuItem(
+                text = { Text(tr("Custom icon", "自定义图标")) },
+                leadingIcon = { Icon(TfIcons.Sparkle, null, Modifier.size(18.dp), tint = Tf.colors.muted) },
+                onClick = { close(); iconEditorOpen = true },
+            )
+            HorizontalDivider()
             DropdownMenuItem(text = { Text(if (thread.settledOverride == "settled") tr("Un-settle", "恢复对话") else tr("Settle", "结束对话")) }, enabled = writable,
                 onClick = { act(if (thread.settledOverride == "settled") ThreadAction.Unsettle else ThreadAction.Settle) })
             DropdownMenuItem(text = { Text(if (thread.pinnedAt != null) tr("Unpin", "取消置顶") else tr("Pin", "置顶")) }, enabled = configured,
@@ -204,6 +210,16 @@ internal fun ThreadActionsDropdown(
                 },
                 confirmButton = {},
                 dismissButton = { TextButton(onClick = { runtimeModeOpen = false }) { Text(tr("Cancel", "取消")) } },
+            )
+        }
+        if (iconEditorOpen) {
+            val fallbackProjectTitle = state.projects.firstOrNull { it.id == thread.projectId }?.title ?: "?"
+            ThreadIconEditorDialog(
+                environmentId = environmentId,
+                threadId = thread.id,
+                threadTitle = thread.title,
+                fallbackProjectTitle = fallbackProjectTitle,
+                onDismiss = { iconEditorOpen = false },
             )
         }
         if (confirmDelete) DeleteThreadConfirmDialog(

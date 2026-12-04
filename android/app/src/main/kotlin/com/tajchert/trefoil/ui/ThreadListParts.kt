@@ -329,7 +329,14 @@ internal fun ThreadRow(state: ClientState, thread: ThreadSummary, project: Proje
                 .background(when { selected -> c.s2; hovered -> c.s2.copy(alpha = .55f); else -> Color.Transparent }, RoundedCornerShape(12.dp))
                 .padding(horizontal = 12.dp, vertical = if (compact) 8.dp else 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.Top) {
-                ProjectTile(project?.title ?: "?", size = if (compact) 32.dp else 40.dp, key = project?.id ?: thread.projectId, capFontScale = tabletChrome)
+                ThreadAvatarTile(
+                    environmentId = state.environment?.id,
+                    threadId = thread.id,
+                    fallbackTitle = project?.title ?: "?",
+                    size = if (compact) 32.dp else 40.dp,
+                    key = project?.id ?: thread.projectId,
+                    capFontScale = tabletChrome,
+                )
                 Column(Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(title, Modifier.weight(1f), style = TrefoilType.rowTitle, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
