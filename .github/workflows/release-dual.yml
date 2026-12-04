@@ -36,7 +36,7 @@ jobs:
           gradle-home-cache-cleanup: true
       - name: Build Android Release APK
         working-directory: android
-        run: ./gradlew :app:assembleRelease --no-daemon -Dkotlin.daemon.jvm.options=-Xmx4g
+        run: ./gradlew :app:assembleRelease --no-daemon -Dorg.gradle.jvmargs=-Xmx3g -Dkotlin.daemon.jvm.options=-Xmx7g
       - name: Upload Android APK artifact
         uses: actions/upload-artifact@v4
         with:
@@ -64,7 +64,7 @@ jobs:
       - name: Build Windows Portable & MSI
         shell: bash
         working-directory: android
-        run: ./gradlew :desktop:createDistributable :desktop:packageMsi --no-daemon "-Dkotlin.daemon.jvm.options=-Xmx4g"
+        run: ./gradlew :desktop:createDistributable :desktop:packageMsi --no-daemon "-Dorg.gradle.jvmargs=-Xmx3g" "-Dkotlin.daemon.jvm.options=-Xmx7g"
       - name: Package Windows Portable ZIP
         shell: pwsh
         run: |
