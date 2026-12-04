@@ -16,6 +16,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.tajchert.trefoil.ui.adaptive.AdaptiveSpec
 import com.tajchert.trefoil.ui.platform.platformIsSoftKeyboardKeyEvent
+import com.tajchert.trefoil.ui.settings.ChatWidthMode
 
 /**
  * How the conversation lays itself out inside the pane it is given, decided from the CONTAINER width only (never the window).
@@ -45,10 +46,23 @@ internal data class ConversationLayout(
 /** Fraction of the column a user bubble may take at most, like the phone's 86%: keeps a bubble from filling a narrow column. */
 private const val BubbleColumnFraction = .86f
 
-internal fun conversationLayoutFor(containerWidthDp: Float): ConversationLayout {
+/** Matches T3 Code desktop CSS (`--chat-content-max-width`): 46rem (~760dp), 72rem (~1120dp), or 100%. */
+private const val ChatWidthComfortableDp = 760f
+private const val ChatWidthWideDp = 1120f
+
+internal fun conversationLayoutFor(
+    containerWidthDp: Float,
+    chatWidth: ChatWidthMode = ChatWidthMode.Comfortable,
+): ConversationLayout {
     if (containerWidthDp < AdaptiveSpec.MediumMinWidth) return ConversationLayout.Phone
-    val side = 20f
-    val column = (containerWidthDp - 2 * side).coerceAtLeast(0f)
+    val side = 24f
+    val available = (containerWidthDp - 2 * side).coerceAtLeast(0f)
+    val maxColumn = when (chatWidth) {
+        ChatWidthMode.Comfortable -> ChatWidthComfortableDp
+        ChatWidthMode.Wide -> ChatWidthWideDp
+        ChatWidthMode.Full -> Float.MAX_VALUE
+    }
+    val column = minOf(maxColumn, available)
     return ConversationLayout(
         wide = true, containerWidth = containerWidthDp, columnWidth = column, sidePadding = side,
         proseMax = column, bubbleMax = column * BubbleColumnFraction,
@@ -79,7 +93,7 @@ internal fun ProseBlock(content: @Composable () -> Unit) {
 internal fun ReadingDock(phoneHorizontal: Dp = 0.dp, top: Dp = 0.dp, bottom: Dp = 0.dp, content: @Composable ColumnScope.() -> Unit) {
     val layout = LocalConversationLayout.current
     Box(Modifier.fillMaxWidth(), contentAlignment = if (layout.wide) Alignment.TopCenter else Alignment.TopStart) {
-        val width = if (layout.wide) Modifier.widthIn(max = (layout.columnWidth + 2 * layout.sidePadding).dp) else Modifier
+        val width = if (layout.wide) Modifier.widthIn(max = (layout.columnWidth + 2 * layout.sidePadding).dp).fillMaxWidth() else Modifier.fillMaxWidth()
         Column(width.padding(start = if (layout.wide) layout.sidePadding.dp else phoneHorizontal, end = if (layout.wide) layout.sidePadding.dp else phoneHorizontal, top = top, bottom = bottom), content = content)
     }
 }

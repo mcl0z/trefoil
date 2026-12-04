@@ -606,8 +606,9 @@ internal fun Conversation(
         )
     }
     // The layout follows the width of the pane this conversation is given, never the window: a pane under 600dp is the phone UI.
+    val chatWidth = com.tajchert.trefoil.ui.settings.LocalClientAppearance.current.chatWidth
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val layout = remember(maxWidth) { conversationLayoutFor(maxWidth.value) }
+        val layout = remember(maxWidth, chatWidth) { conversationLayoutFor(maxWidth.value, chatWidth) }
         val compactHeight = LocalCompactHeight.current
         CompositionLocalProvider(
             LocalFileDownloadUi provides fileDownloadUi,
