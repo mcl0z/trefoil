@@ -203,4 +203,12 @@ class SubagentPresentationTest {
         assertNull(subagentOpenThreadId(agent("a").copy(childThreadId = " ")))
         assertNull(subagentOpenThreadId(agent("a").copy(childThreadId = null, remoteChild = SubagentRemoteChild("env", "t", "Box"))))
     }
+
+    @Test fun idleOnlyRosterShowsIdlePillInsteadOfZeroDone() {
+        val agents = (1..4).map { agent("a$it", "idle") }
+        val r = subagentRoster(listOf(active), agents)!!
+        assertEquals(0, r.liveCount)
+        assertEquals(0, r.settledCount)
+        assertEquals(SubagentPill("4 idle", "4 agents idle"), subagentPill(r))
+    }
 }

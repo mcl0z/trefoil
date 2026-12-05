@@ -1135,7 +1135,7 @@ internal fun AgentsChip(pill: SubagentPill, onClick: () -> Unit) {
         modifier = Modifier.padding(end = 2.dp).focusRing(androidx.compose.foundation.shape.RoundedCornerShape(16.dp)).handPointer().semantics { contentDescription = pill.accessibilityLabel; role = Role.Button }) {
         Row(Modifier.height(32.dp).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Icon(TfIcons.Agents, null, Modifier.size(16.dp))
-            Text(pill.label, style = TrefoilType.meta.copy(color = c.text), maxLines = 1)
+            Text(localizedSubagentPillLabel(pill.label), style = TrefoilType.meta.copy(color = c.text), maxLines = 1)
         }
     }
 }

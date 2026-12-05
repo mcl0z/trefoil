@@ -63,7 +63,18 @@ internal fun subagentPill(roster: SubagentRoster?): SubagentPill? {
     if (!roster.turnActive && !roster.latestTurn && roster.liveCount == 0 && roster.subagents.none { it.workflow != null }) return null
     val total = roster.subagents.size
     if (roster.liveCount > 0) return SubagentPill("${roster.liveCount}/$total", "${roster.liveCount} of $total agents working")
+    val idleCount = roster.subagents.count { it.status == "idle" }
+    if (roster.settledCount == 0 && idleCount > 0) {
+        return SubagentPill("$idleCount idle", "$idleCount ${if (idleCount == 1) "agent" else "agents"} idle")
+    }
     return SubagentPill("${roster.settledCount} done", "${roster.settledCount} ${if (roster.settledCount == 1) "agent" else "agents"} done")
+}
+
+/** Localizes the compact pill label (`"4 done"` -> `"4 已完成"`, `"4 idle"` -> `"4 空闲"`) for UI chrome. */
+internal fun localizedSubagentPillLabel(label: String): String = when {
+    label.endsWith(" done") -> l10n(label, "${label.removeSuffix(" done")} 已完成")
+    label.endsWith(" idle") -> l10n(label, "${label.removeSuffix(" idle")} 空闲")
+    else -> label
 }
 
 private val SUBAGENT_PREFIX = Regex("^Subagent:\\s*", RegexOption.IGNORE_CASE)

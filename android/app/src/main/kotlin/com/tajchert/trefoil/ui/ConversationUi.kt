@@ -870,16 +870,17 @@ internal fun Conversation(
                         }
                         val hasVisibleEntries = shown.any { !it.isInvisibleEmptyWorkGroup() }
                         val hasVisibleAfter = shownAfter.any { !it.isInvisibleEmptyWorkGroup() }
-                        itemsIndexed(liveTurn.orphanSubagents, key = { _, it -> "subagent:${it.id}" }) { index, agent ->
-                            val top = when {
-                                index > 0 -> 8.dp
+                        if (liveTurn.orphanSubagents.isNotEmpty()) {
+                            val orphanTop = when {
                                 hasVisibleAfter -> 10.dp
                                 headerAt != null -> 0.dp // WorkingTurnHeader bottom already provides 10.dp
                                 hasVisibleEntries -> 10.dp
                                 else -> 0.dp
                             }
-                            Box(if (top > 0.dp) Modifier.padding(top = top) else Modifier) {
-                                ProseBlock { SubagentTimelineRow(agent, onOpenThread, onOpenAgents) }
+                            item(key = "orphan-subagents") {
+                                Box(if (orphanTop > 0.dp) Modifier.padding(top = orphanTop) else Modifier) {
+                                    ProseBlock { SubagentGroupRows(liveTurn.orphanSubagents, orphanSubagentGroupKey(state.activeRunId, liveTurn.orphanSubagents), onOpenThread, onOpenAgents) }
+                                }
                             }
                         }
                         if (compactionUi.needsSyntheticDivider) {

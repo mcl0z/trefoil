@@ -307,11 +307,7 @@ internal fun ComposerAgentsPill(
             label = "composer-agents-dot",
         )
     }
-    val displayLabel = if (pill.label.endsWith(" done")) {
-        tr(pill.label, "${pill.label.removeSuffix(" done")} 已完成")
-    } else {
-        pill.label
-    }
+    val displayLabel = localizedSubagentPillLabel(pill.label)
     Surface(
         modifier = modifier
             .testTag("composer-agents-pill")
@@ -410,10 +406,12 @@ internal fun BackgroundWorkRow(
         val countLabel = tr("${matchedAgents.size} subagents", "${matchedAgents.size} 个子代理")
         val statusSummary = remember(matchedAgents, spinning, isChineseLocale()) {
             val activeCount = if (spinning) matchedAgents.count { it.isActive }.coerceAtLeast(1) else 0
+            val idleCount = matchedAgents.count { it.status == "idle" }
             val completedCount = matchedAgents.count { subagentTone(it.status) == SubagentTone.Completed }
             val failedCount = matchedAgents.count { subagentTone(it.status) == SubagentTone.Failed }
             buildList {
                 if (activeCount > 0) add(l10n("$activeCount running", "$activeCount 个运行中"))
+                if (idleCount > 0) add(l10n("$idleCount idle", "$idleCount 个空闲"))
                 if (completedCount > 0) add(l10n("$completedCount completed", "$completedCount 个已完成"))
                 if (failedCount > 0) add(l10n("$failedCount failed", "$failedCount 个失败"))
             }.joinToString(" · ").ifEmpty { work.title }
@@ -746,12 +744,30 @@ internal fun BackgroundWorkRow(
 internal fun SubagentActivityRows(activities: List<ToolActivity>, subagents: List<Subagent>, onOpenThread: ((String) -> Unit)?, onOpenAgents: (() -> Unit)?) {
     val agents = remember(activities, subagents) { subagentsForGroup(activities, subagents) }
     if (agents.isEmpty()) return
+    val groupKey = remember(activities, agents) { activities.firstOrNull()?.id ?: agents.first().id }
+    SubagentGroupRows(agents, groupKey, onOpenThread, onOpenAgents)
+}
+
+internal fun orphanSubagentGroupKey(activeRunId: String?, agents: List<Subagent>): String =
+    "orphan:${activeRunId ?: agents.firstOrNull()?.id.orEmpty()}"
+
+/**
+ * Renders 1 subagent inline, or collapses 2+ subagents (both inline `subagent` tool groups and
+ * roster-only `orphanSubagents`) into a single expandable summary row.
+ */
+@Composable
+internal fun SubagentGroupRows(
+    agents: List<Subagent>,
+    groupKey: String,
+    onOpenThread: ((String) -> Unit)?,
+    onOpenAgents: (() -> Unit)?,
+) {
+    if (agents.isEmpty()) return
     if (agents.size == 1) {
         SubagentTimelineRow(agents.single(), onOpenThread, onOpenAgents)
         return
     }
     val c = Tf.colors
-    val groupKey = remember(activities) { activities.firstOrNull()?.id ?: agents.first().id }
     var expanded by rememberSaveable(groupKey) { mutableStateOf(false) }
     val anyActive = remember(agents) { agents.any { it.isActive } }
     val anyFailed = remember(agents) { agents.any { subagentTone(it.status) == SubagentTone.Failed } }
@@ -759,11 +775,13 @@ internal fun SubagentActivityRows(activities: List<ToolActivity>, subagents: Lis
     val label = tr("${agents.size} subagents", "${agents.size} 个子代理")
     val statusSummary = remember(agents, isChineseLocale()) {
         val activeCount = agents.count { it.isActive }
+        val idleCount = agents.count { it.status == "idle" }
         val completedCount = agents.count { subagentTone(it.status) == SubagentTone.Completed }
         val failedCount = agents.count { subagentTone(it.status) == SubagentTone.Failed }
-        val stoppedCount = agents.size - activeCount - completedCount - failedCount
+        val stoppedCount = agents.size - activeCount - idleCount - completedCount - failedCount
         buildList {
             if (activeCount > 0) add(l10n("$activeCount running", "$activeCount 运行中"))
+            if (idleCount > 0) add(l10n("$idleCount idle", "$idleCount 空闲"))
             if (completedCount > 0) add(l10n("$completedCount completed", "$completedCount 已完成"))
             if (failedCount > 0) add(l10n("$failedCount failed", "$failedCount 失败"))
             if (stoppedCount > 0) add(l10n("$stoppedCount stopped", "$stoppedCount 已停止"))
